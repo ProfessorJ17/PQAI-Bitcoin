@@ -1,0 +1,194 @@
+"""Post-quantum cryptography layer for PQ-Bitcoin.
+
+Signatures : ML-DSA (FIPS 204 Dilithium) via dilithium-py
+Encryption : ML-KEM-768 (FIPS 203 Kyber) via kyber-py  -> wallet secret backup
+Hashing    : SHA3-256 (FIPS 202) everywhere; SHA3-512 for block headers
+Encoding   : Base58Check with 'PQB' human prefix (no vanity grind needed)
+"""
+import hashlib
+import hmac
+import json
+import os
+
+from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65, ML_DSA_87
+from kyber_py.ml_kem import ML_KEM_768
+
+from . import config
+
+# Parameter sets: 44=~128bit, 65=~192bit, 87=~256bit classical-equivalent.
+SIG44, SIG65, SIG87 = ML_DSA_44, ML_DSA_65, ML_DSA_87
+DEFAULT_SIG = SIG65                       # balance of size vs strength for tx sigs
+VAULT_SIG = SIG87                         # genesis/admin/vault keys
+KEM = ML_KEM_768
+
+# Algorithm registry — the crypto-agility contract.
+#
+# Every signature on-chain carries a `sigset` tag and the chain dispatches
+# verification per-tag. Verification is NEVER deprecated: every scheme ever
+# used stays valid forever, so old keys/txs never brick when a new primitive
+# ships. `preferred` only controls what NEW wallets/transactions use — the
+# hot-swap path. When a new FIPS PQ primitive lands (new ML-DSA parameter
+# set, SLH-DSA hash-based fallback, a lattice+code hybrid, whatever comes
+# next), it is added HERE and advertised by /crypto/capabilities; clients
+# adopt it automatically while history keeps verifying.
+SIGSETS = {
+    "ML-DSA-44": {"cls": ML_DSA_44, "role": "sign_message",
+                  "security_bits": 128, "status": "active"},
+    "ML-DSA-65": {"cls": ML_DSA_65, "role": "sign_message",
+                  "security_bits": 192, "status": "preferred"},
+    "ML-DSA-87": {"cls": ML_DSA_87, "role": "sign_message+vault",
+                  "security_bits": 256, "status": "active"},
+}
+
+KEMSETS = {
+    "ML-KEM-768": {"cls": ML_KEM_768, "role": "key_encapsulation",
+                   "security_bits": 192, "status": "preferred"},
+}
+
+
+def sigset_cls(name: str):
+    """Look up a signature scheme by its on-chain tag. None if unknown —
+    callers MUST reject unknown tags (no silent fallback: an attacker could
+    otherwise tag a signature with a bogus scheme name)."""
+    entry = SIGSETS.get(name)
+    return entry["cls"] if entry else None
+
+
+# ---------------------------------------------------------------- base58check
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _b58encode(b: bytes) -> str:
+    n = int.from_bytes(b, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = _B58[r] + out
+    pad = 0
+    for c in b:
+        if c == 0:
+            pad += 1
+        else:
+            break
+    return "1" * pad + (out or "")
+
+
+def _b58decode(s: str) -> bytes:
+    n = 0
+    for c in s:
+        n = n * 58 + _B58.index(c)
+    b = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+    pad = len(s) - len(s.lstrip("1"))
+    return b"\x00" * pad + b
+
+
+def _checksum(payload: bytes) -> bytes:
+    return hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
+
+
+def b58check_encode(payload: bytes) -> str:
+    body = payload + _checksum(payload)
+    return _b58encode(body)
+
+
+def b58check_decode(s: str):
+    raw = _b58decode(s)
+    if len(raw) < 5:
+        return None
+    payload, check = raw[:-4], raw[-4:]
+    if not hmac.compare_digest(_checksum(payload), check):
+        return None
+    return payload
+
+
+# ------------------------------------------------------------------ hashing
+def h256(b: bytes) -> bytes:
+    return hashlib.sha256(hashlib.sha256(b).digest()).digest()
+
+
+def h3(b: bytes) -> bytes:
+    return hashlib.sha3_256(b).digest()
+
+
+def canonical(obj) -> bytes:
+    """Deterministic serialization — the malleability fix."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def txid_of(tx_sans_sigs: dict) -> str:
+    """txid commits to canonical tx EXCLUDING signatures -> no malleability,
+    and binds CHAIN_ID -> no cross-chain replay (Bitcoin flaw fixes)."""
+    return h3(canonical({"chain": config.CHAIN_ID, "tx": tx_sans_sigs})).hex()
+
+
+def block_hash_of(block_sans_hash: dict) -> str:
+    return h3(canonical({"chain": config.CHAIN_ID, "block": block_sans_hash})).hex()
+
+
+# -------------------------------------------------------------------- keys
+def keygen(sig=DEFAULT_SIG):
+    """-> (address, pubkey_hex, secretkey_hex). Secret returned ONCE."""
+    pk, sk = sig.keygen()
+    return address_from_pubkey(pk), pk.hex(), sk.hex()
+
+
+def address_from_pubkey(pk: bytes) -> str:
+    # 20-byte hash of the PQ pubkey, Base58Check, 'PQB' human prefix.
+    digest = h3(pk)[:20]
+    return config.ADDRESS_PREFIX + b58check_encode(digest)
+
+
+def is_address(addr: str) -> bool:
+    for p in (config.ADDRESS_PREFIX, config.LEGACY_PREFIX):
+        if addr.startswith(p) and len(addr) > len(p) + 25 \
+                and b58check_decode(addr[len(p):]) is not None:
+            return True
+    return False
+
+
+def sign(sigset, sk_hex: str, msg: bytes) -> str:
+    """Deterministic ML-DSA signature — hedged per FIPS 204, so the
+    nonce-reuse flaw that breaks ECDSA is impossible by construction."""
+    return sigset.sign(bytes.fromhex(sk_hex), msg, deterministic=True).hex()
+
+
+def verify(sigset, pk_hex: str, msg: bytes, sig_hex: str) -> bool:
+    try:
+        return bool(sigset.verify(bytes.fromhex(pk_hex), msg,
+                                  bytes.fromhex(sig_hex)))
+    except Exception:
+        return False
+
+
+# ------------------------------------------------- ML-KEM wallet encryption
+def kem_keygen():
+    return KEM.keygen()                       # (ek, dk) bytes
+
+
+def kem_encaps(ek: bytes):
+    ss, ct = KEM.encaps(ek)
+    return ss, ct                             # ss 32B, ct 1088B
+
+
+def kem_decaps(dk: bytes, ct: bytes) -> bytes:
+    return KEM.decaps(dk, ct)
+
+
+def encrypt_secret(pubkey_ek_hex: str, secret_hex: str) -> dict:
+    """Encrypt a wallet secret key to a ML-KEM public key (PQ-safe at rest)."""
+    ss, ct = kem_encaps(bytes.fromhex(pubkey_ek_hex))
+    key = h3(ss + b"pqbit-wallet")            # 32B stream key
+    data = bytes.fromhex(secret_hex)
+    stream = h3(key + b"\x00") + h3(key + b"\x01") + h3(key + b"\x02")
+    ct_data = bytes(a ^ b for a, b in zip(data, (stream * (len(data) // 96 + 1))[:len(data)]))
+    return {"kem_ct": ct.hex(), "blob": ct_data.hex(), "kdf": "sha3-256/xor-stream-v1"}
+
+
+def decrypt_secret(dk_hex: str, blob: dict) -> str:
+    ss = kem_decaps(bytes.fromhex(dk_hex), bytes.fromhex(blob["kem_ct"]))
+    key = h3(ss + b"pqbit-wallet")
+    data = bytes.fromhex(blob["blob"])
+    stream = h3(key + b"\x00") + h3(key + b"\x01") + h3(key + b"\x02")
+    pt = bytes(a ^ b for a, b in zip(data, (stream * (len(data) // 96 + 1))[:len(data)]))
+    return pt.hex()

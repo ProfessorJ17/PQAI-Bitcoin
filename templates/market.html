@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Q-BitCoin Market</title>
+    <style>
+        :root {
+            --background-color-light: #f4f4f4;
+            --text-color-light: #333;
+            --container-bg-light: #fff;
+            --container-shadow-light: rgba(0, 0, 0, 0.1);
+            --section-bg-light: #e9ecef;
+            --border-color-light: #ddd;
+            --primary-color-light: #007bff;
+            --primary-hover-light: #0056b3;
+            --wallet-card-bg-light: #f8f9fa;
+            --wallet-card-border-light: #e2e6ea;
+            --transaction-item-bg-light: #ffffff;
+            --transaction-item-border-light: #eee;
+            --table-header-bg-light: #f2f2f2;
+
+            --background-color-dark: #222;
+            --text-color-dark: #eee;
+            --container-bg-dark: #333;
+            --container-shadow-dark: rgba(255, 255, 255, 0.1);
+            --section-bg-dark: #444;
+            --border-color-dark: #555;
+            --primary-color-dark: #0056b3;
+            --primary-hover-dark: #007bff;
+            --wallet-card-bg-dark: #555;
+            --wallet-card-border-dark: #666;
+            --transaction-item-bg-dark: #444;
+            --transaction-item-border-dark: #666;
+            --table-header-bg-dark: #666;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            transition: background-color 0.3s, color 0.3s;
+        }
+
+        /* Light Mode (default) */
+        body {
+            background-color: var(--background-color-light);
+            color: var(--text-color-light);
+        }
+        .container {
+            background-color: var(--container-bg-light);
+            box-shadow: 0 0 10px var(--container-shadow-light);
+        }
+        h1, h2, h3 {
+            color: var(--primary-hover-light);
+        }
+        .section {
+            border: 1px solid var(--border-color-light);
+            background-color: var(--section-bg-light);
+        }
+        button {
+            background-color: var(--primary-color-light);
+        }
+        button:hover {
+            background-color: var(--primary-hover-light);
+        }
+        .wallet-card {
+            background-color: var(--wallet-card-bg-light);
+            border: 1px solid var(--wallet-card-border-light);
+        }
+        .transaction-item {
+            background-color: var(--transaction-item-bg-light);
+            border: 1px solid var(--transaction-item-border-light);
+        }
+        .order-book th {
+            background-color: var(--table-header-bg-light);
+        }
+
+        /* Dark Mode */
+        body.dark-mode {
+            background-color: var(--background-color-dark);
+            color: var(--text-color-dark);
+        }
+        body.dark-mode .container {
+            background-color: var(--container-bg-dark);
+            box-shadow: 0 0 10px var(--container-shadow-dark);
+        }
+        body.dark-mode h1, body.dark-mode h2, body.dark-mode h3 {
+            color: var(--primary-hover-dark);
+        }
+        body.dark-mode .section {
+            border: 1px solid var(--border-color-dark);
+            background-color: var(--section-bg-dark);
+        }
+        body.dark-mode button {
+            background-color: var(--primary-color-dark);
+        }
+        body.dark-mode button:hover {
+            background-color: var(--primary-hover-dark);
+        }
+        body.dark-mode .wallet-card {
+            background-color: var(--wallet-card-bg-dark);
+            border: 1px solid var(--wallet-card-border-dark);
+        }
+        body.dark-mode .transaction-item {
+            background-color: var(--transaction-item-bg-dark);
+            border: 1px solid var(--transaction-item-border-dark);
+        }
+        body.dark-mode .order-book th {
+            background-color: var(--table-header-bg-dark);
+        }
+
+        /* Common styles */
+        .container { max-width: 900px; margin: 0 auto; padding: 20px; border-radius: 8px; }
+        h1, h2, h3 { }
+        .section { margin-bottom: 20px; padding: 15px; border-radius: 5px; }
+        .stat-item { margin-bottom: 10px; display: flex; align-items: center; }
+        .stat-item strong { width: 180px; margin-right: 10px; }
+        .top-menu button { margin-right: 10px; }
+        button { color: white; padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; margin-right: 5px; }
+        .transaction-list { margin-top: 15px; border-top: 1px solid #ccc; padding-top: 10px; }
+        .transaction-item.sent { border-left: 5px solid #dc3545; }
+        .transaction-item.received { border-left: 5px solid #28a745; }
+        .transaction-item.mined { border-left: 5px solid #ffc107; }
+        .order-book table { width: 100%; border-collapse: collapse; }
+        .order-book th, .order-book td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="top-menu">
+            <button onclick="window.location.href='/'">Home</button>
+            <button onclick="window.location.href='/quantachain_data'">QuantaChain Data</button>
+            <button onclick="window.location.href='/account'">Account</button>
+            <button onclick="window.location.href='/coins_plus'">Coins+</button>
+            <button onclick="window.location.href='/market'">Market</button>
+            <button onclick="window.location.href='/tokens'">Tokens</button>
+            <button id="theme-toggler">☀️</button>
+        </div>
+        <h1>Q-BitCoin Market</h1>
+
+        <div id="messages" class="message" style="display: none;"></div>
+
+        <div class="section">
+            <h2>Buy Q-BitCoin</h2>
+            <p>Purchase a set amount of Q-BitCoin directly from the treasury. The coins will be sent to your selected address after payment confirmation.</p>
+            <div class="stat-item"><strong>Package:</strong> 28,800 QBTC</div>
+            <div class="stat-item"><strong>Price:</strong> $5.00 USD</div>
+            <br>
+            <label for="buy-address-select">Select your address to receive the QBTC:</label>
+            <select id="buy-address-select"></select>
+            <button id="place-buy-order">Buy Now</button>
+        </div>
+
+        <div class="section">
+            <h2>Create a Sell Order</h2>
+            <p>List your own Q-BitCoin for sale on the market. Your coins will be held in a secure on-chain escrow until a buyer completes a purchase.</p>
+            <form id="create-sell-order-form">
+                <div class="form-group">
+                    <label for="sell-from-address">Select your address to sell from:</label>
+                    <select id="sell-from-address"></select>
+                </div>
+                <div class="form-group">
+                    <label for="qbtc-to-sell">Amount of QBTC to sell:</label>
+                    <input type="number" id="qbtc-to-sell" step="0.00000001" required>
+                </div>
+                <div class="form-group">
+                    <label for="price-usd">Price in USD for the total amount:</label>
+                    <input type="number" id="price-usd" step="0.01" required>
+                </div>
+                <button type="submit">Create Sell Order</button>
+            </form>
+        </div>
+
+        <div class="order-book">
+            <h2>Community Sell Orders</h2>
+            <table id="community-sell-orders">
+                <thead>
+                    <tr>
+                        <th>Seller</th>
+                        <th>Amount (QBTC)</th>
+                        <th>Price (USD)</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- Sell orders will be populated here -->
+                </tbody>
+            </table>
+        </div>
+
+        <div class="order-book">
+            <h2>Recent Treasury Sales</h2>
+            <table id="market-ledger">
+                <thead>
+                    <tr>
+                        <th>Timestamp</th>
+                        <th>Buyer Address</th>
+                        <th>Amount</th>
+                        <th>Price</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+
+        <div class="section">
+            <h2>Market Statistics</h2>
+            <div id="market-stats"></div>
+        </div>
+
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-auth.js"></script>
+    <script src="https://js.stripe.com/v3/"></script>
+    <script>
+        // --- INITIALIZATION ---
+        const firebaseConfig = {
+          apiKey: "AIzaSyAuchlY4jt-szhMwR63i9ALP2_rKZDUkwE",
+          authDomain: "qcoin-mainnet.firebaseapp.com",
+          projectId: "qcoin-mainnet",
+        };
+        firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const stripe = Stripe('pk_live_mXFfmvQGIfArBYB4CSRltVYZ');
+
+        // --- CORE FUNCTIONS ---
+        function showMessage(message, isError = false) {
+            const messagesDiv = document.getElementById('messages');
+            messagesDiv.textContent = message;
+            messagesDiv.style.display = 'block';
+            messagesDiv.className = `section ${isError ? 'error' : 'success'}`;
+        }
+        
+        // --- AUTH STATE ---
+        auth.onAuthStateChanged(user => {
+            if (user) {
+                fetchWalletAddresses();
+                fetchCommunitySellOrders();
+            } else {
+                document.getElementById('buy-address-select').innerHTML = '<option value="">Log in</option>';
+                document.getElementById('sell-from-address').innerHTML = '<option value="">Log in</option>';
+            }
+        });
+
+        // --- DATA FETCHING ---
+        async function fetchWalletAddresses() {
+            const uid = auth.currentUser.uid;
+            if (!uid) return;
+
+            try {
+                const response = await fetch(`/wallet/addresses?uid=${uid}`);
+                const data = await response.json();
+                const buySelect = document.getElementById('buy-address-select');
+                const sellSelect = document.getElementById('sell-from-address');
+                buySelect.innerHTML = '';
+                sellSelect.innerHTML = '';
+
+                if (data.addresses && data.addresses.length > 0) {
+                    data.addresses.forEach(addr => {
+                        const option = document.createElement('option');
+                        option.value = addr.address;
+                        option.textContent = `${addr.address} (${addr.balance.toFixed(4)} QBTC)`;
+                        buySelect.appendChild(option.cloneNode(true));
+                        sellSelect.appendChild(option);
+                    });
+                } else {
+                    const msg = '<option value="">No addresses found. Please generate one.</option>';
+                    buySelect.innerHTML = msg;
+                    sellSelect.innerHTML = msg;
+                }
+            } catch (error) {
+                 showMessage('Error fetching wallet addresses: ' + error, true);
+            }
+        }
+
+        async function fetchCommunitySellOrders() {
+            const tableBody = document.getElementById('community-sell-orders').getElementsByTagName('tbody')[0];
+            tableBody.innerHTML = '<tr><td colspan="4">Loading...</td></tr>';
+            try {
+                const response = await fetch('/market/sell-orders');
+                const orders = await response.json();
+                tableBody.innerHTML = '';
+                if (orders && orders.length > 0) {
+                    orders.forEach(order => {
+                        const row = tableBody.insertRow();
+                        row.innerHTML = `
+                            <td>${order.seller}</td>
+                            <td>${order.amount}</td>
+                            <td>${order.price.toFixed(2)}</td>
+                            <td><button onclick="buyFromPeer('${order.id}')">Buy</button></td>
+                        `;
+                    });
+                } else {
+                    tableBody.innerHTML = '<tr><td colspan="4">No community sell orders are active.</td></tr>';
+                }
+            } catch (error) {
+                tableBody.innerHTML = '<tr><td colspan="4">Error loading sell orders.</td></tr>';
+            }
+        }
+
+        // --- EVENT LISTENERS & ACTIONS ---
+
+        // Buy from Treasury
+        document.getElementById('place-buy-order').addEventListener('click', async () => {
+            const recipient_address = document.getElementById('buy-address-select').value;
+            if (!recipient_address) {
+                showMessage('Please select a recipient address.', true);
+                return;
+            }
+            createCheckout({ recipient_address: recipient_address, order_type: 'treasury' });
+        });
+
+        // Create a new Sell Order
+        document.getElementById('create-sell-order-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const seller_address = document.getElementById('sell-from-address').value;
+            const amount = document.getElementById('qbtc-to-sell').value;
+            const price = document.getElementById('price-usd').value;
+
+            if (!seller_address) {
+                showMessage('Please select an address to sell from.', true);
+                return;
+            }
+
+            try {
+                const response = await fetch('/market/sell-order', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ seller_address, amount, price })
+                });
+                const result = await response.json();
+                if (response.ok) {
+                    showMessage(result.message, false);
+                    fetchWalletAddresses(); // Refresh balances
+                    fetchCommunitySellOrders(); // Refresh sell order list
+                } else {
+                    showMessage(result.error, true);
+                }
+            } catch (error) {
+                showMessage('Error creating sell order: ' + error, true);
+            }
+        });
+
+        // Buy from a Peer
+        async function buyFromPeer(orderId) {
+            const recipient_address = document.getElementById('buy-address-select').value;
+            if (!recipient_address) {
+                showMessage('Please select your address in the "Buy Q-BitCoin" section to receive the coins.', true);
+                return;
+            }
+            createCheckout({ recipient_address: recipient_address, order_id: orderId, order_type: 'peer' });
+        }
+
+        async function createCheckout(data) {
+            try {
+                const response = await fetch('/create-checkout-session', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data),
+                });
+                const session = await response.json();
+                if (session.error) {
+                    showMessage(session.error, true);
+                } else {
+                    const result = await stripe.redirectToCheckout({ sessionId: session.id });
+                    if (result.error) showMessage(result.error.message, true);
+                }
+            } catch (error) {
+                showMessage('Error creating checkout session: ' + error, true);
+            }
+        }
+
+        // --- THEME TOGGLER ---
+        function toggleTheme() {
+            const body = document.body;
+            const isDarkMode = body.classList.toggle('dark-mode');
+            document.getElementById('theme-toggler').textContent = isDarkMode ? '🌙' : '☀️';
+            localStorage.setItem('theme', isDarkMode ? 'dark' : 'light');
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const themeToggler = document.getElementById('theme-toggler');
+            if (themeToggler) themeToggler.addEventListener('click', toggleTheme);
+            const savedTheme = localStorage.getItem('theme');
+            if (savedTheme === 'dark') {
+                document.body.classList.add('dark-mode');
+                if (themeToggler) themeToggler.textContent = '🌙';
+            } else {
+                if (themeToggler) themeToggler.textContent = '☀️';
+            }
+        });
+    </script>
+</body>
+</html>

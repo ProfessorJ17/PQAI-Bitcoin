@@ -1,0 +1,11 @@
+-- Journal begins at Wed 2025-07-30 21:39:17 UTC. --
+Aug 01 23:52:33 qcoin-vm python[27817]: 2025-08-01 23:52:33,922 INFO: Processing block 36 for total_coins_mined. Reward: 3301.0 (Type: <class 'float'>)
+Aug 01 23:52:33 qcoin-vm python[27817]: 2025-08-01 23:52:33,922 INFO: [REWARD_DEBUG] get_block_reward for index 37 calculated as: 3301
+Aug 01 23:52:33 qcoin-vm python[27817]: 2025-08-01 23:52:33,922 INFO: QCoin Stats: Total Mined=126205.0001, Total Traded=2.0, Total Tx=1
+Aug 01 23:52:33 qcoin-vm python[27817]: 2025-08-01 23:52:33,922 INFO: Type of total_coins_mined before jsonify: <class 'float'>
+Aug 01 23:52:33 qcoin-vm python[27817]: 2025-08-01 23:52:33,922 INFO: [GET_QCOIN_STATS] total_transactions_count before jsonify: 1
+Aug 01 23:52:34 qcoin-vm python[27817]: 2025-08-01 23:52:34,009 INFO: Backend: For address 16tkQBgrJfvUM8HBHK9ed8eUNT4iXjeGRn, balance is 99028.0
+Aug 01 23:52:34 qcoin-vm python[27817]: 2025-08-01 23:52:34,010 INFO: Backend: For address 1EQSqWUUenZj6mzcX1oQx24Ne4ndt5LJxM, balance is 2.0
+Aug 01 23:52:34 qcoin-vm python[27817]: 2025-08-01 23:52:34,011 INFO: Backend: For address 18HM5mbxb35Gt1DuCrmDSzF6RG37Z6ti6z, balance is 0.0
+Aug 01 23:52:34 qcoin-vm python[27817]: 2025-08-01 23:52:34,011 INFO: Backend: For address 1CZzTcRn28x1iHfVkXyY2QB2USypBPHGao, balance is 16505.0
+Aug 01 23:52:34 qcoin-vm python[27817]: 2025-08-01 23:52:34,012 INFO: Backend: For address 1BTNNrpn7ZZB2UGfB6n7SC949W8GB8DedQ, balance is 0.0

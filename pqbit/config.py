@@ -1,0 +1,97 @@
+"""PQ-Bitcoin chain configuration — every consensus/economy knob lives here
+and is admin-overridable via the settings table (see admin.py)."""
+
+# --- Identity ---
+CHAIN_ID = "PQBITCOIN-MAINNET-1"          # replay-protection domain, change per network
+CHAIN_NAME = "PQ-Bitcoin"
+TICKER = "PQB"
+ADDRESS_PREFIX = "PQB"                    # human-readable addr prefix: PQB1...
+LEGACY_PREFIX = "QBC"                     # accept QBC* addresses as aliases
+
+# --- Units ---
+COIN = 1_000_000_000_000                  # 1 PQB = 1e12 base units (12 decimals —
+                                        # 1 coin splits cleanly across 1e12 miners)
+MAX_MONEY = 1_000_000_000 * COIN          # 1e21 base units total supply
+
+# --- PoP consensus (Proof of Participation) ---
+EPOCH_SECONDS = 3                         # one epoch = one potential block window
+# Every epoch: emission + carried pot is split EQUALLY among unique miners
+# that submitted >=1 valid share inside that epoch's window.
+SHARE_TARGET_BITS = 20                    # share PoW target ~2^20 hashes avg (tunable)
+# Shares are SHA3-256(chain_id || epoch || miner || nonce) < target.
+CHECKPOINT_EVERY_EPOCHS = 100             # ~5 min: produce a block even if idle
+MEMPOOL_TX_PER_BLOCK = 500
+
+# --- Emission ---
+# Flat 1 PQB per epoch (~10.5M PQB/yr, ~95yr to cap). No halvings — inflation
+# tapers naturally as supply grows. TAIL_EMISSION keeps a trickle alive
+# after the cap so miners stay incentivized (fee market still primary).
+GENESIS_REWARD = 1 * COIN
+HALVING_INTERVAL_EPOCHS = 10**18          # effectively disabled (flat emission)
+TAIL_EMISSION_PER_EPOCH = 0               # base units; admin-tunable post-cap
+
+# --- Fair launch ---
+# FAIR_LAUNCH=True -> genesis allocates NOTHING; every coin enters via
+# block rewards only (the resilient-launch checklist). Flip BEFORE first
+# chain init — genesis is written once and is immutable afterwards.
+FAIR_LAUNCH = False
+
+# --- Genesis premine (PQB base units) ---
+GENESIS_ALLOCATIONS = {
+    "Qatoshi":   11_000 * COIN,
+    "Creator":  653_110 * COIN,
+    "Treasury": 2_000_000 * COIN,
+    "Pool":     1_000_000 * COIN,
+}
+GENESIS_RHD = {                            # Rhodium tokens seeded to Treasury
+    "Treasury": 7_700 * COIN,
+}
+
+# --- Persistence ---
+import os
+DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+DB_PATH = os.path.join(DATA_DIR, "pqbit_chain.db")
+VAULT_PATH = os.path.join(DATA_DIR, "genesis_vault.json")  # LOCAL ONLY - never commit
+
+# --- Payout batching (ledger-bloat fix) ---
+# Equal-split rewards accumulate per miner and only become UTXOs when they
+# reach PAYOUT_THRESHOLD or PAYOUT_BATCH_EPOCHS elapse. Prevents millions of
+# dust UTXOs when many miners share each epoch.
+PAYOUT_THRESHOLD = 1_000_000_000          # 0.001 PQB in base units
+PAYOUT_BATCH_EPOCHS = 1_440               # flush all pending every ~72 min
+
+# --- State pruning (node-hardware resilience) ---
+# Nodes only NEED the UTXO set + pending liabilities; full block/tx history
+# is archival. PRUNE_KEEP_BLOCKS=0 disables; N keeps last N blocks.
+PRUNE_KEEP_BLOCKS = 0                     # e.g. 525_600 (~5yr of checkpoints)
+PRUNE_SPENT_UTXOS = False                 # also drop spent UTXO rows (audit loss)
+
+# --- Fees ---
+MIN_TX_FEE = 1_000                        # base units (1e-9 PQB); fee joins epoch pot
+FEE_PER_OUTPUT = 100
+
+# --- External rails ---
+BTC_CONFIRMATIONS_REQUIRED = 2
+BTC_API_BASE = "https://mempool.space/api"   # Esplora-compatible; swap for own node later
+FIAT_ORACLE_URL = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd"
+ORACLE_CACHE_SECONDS = 30
+RHD_PRICE_USD = 5.00                        # Rhodium token price (Stripe)
+
+# --- RHD redemption ("$5 of PQB, anytime" voucher) ---
+# User burns RHD to the provably-unspendable burn address, then redeems:
+#   False (default): USD credit auto-applied on next PQB Stripe checkout
+#   True:            Treasury sends PQB worth $5/RHD at spot pqb_usd_price,
+#                    gated by the reserve check in redeem.py
+RHD_ONCHAIN_REDEEM = False
+RHD_RESERVE_MULTIPLE = 2.0      # Treasury PQB value >= RHD liability x this
+
+# --- Assets ---
+ASSET_PQB = "PQB"
+ASSET_RHD = "RHD"
+VALID_ASSETS = (ASSET_PQB, ASSET_RHD)
+
+# strict input bounds — caps mempool/CPU/DB growth from hostile txs
+MAX_TX_INPUTS = 64
+MAX_TX_OUTPUTS = 64
+MAX_SIG_HEX = 20_000        # ML-DSA-87 sig ~9.2k hex chars; headroom for growth
+MAX_PUBKEY_HEX = 6_000      # ML-DSA-87 pk ~5.2k hex chars

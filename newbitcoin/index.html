@@ -1,0 +1,537 @@
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PQ-Bitcoin - Post-Quantum Blockchain</title>
+    <link rel="icon" type="image/svg+xml" href="assets/pqbit-logo.svg">
+    <link rel="stylesheet" href="styles.css">
+    
+    <!-- Firebase SDK (Compat for ease of use with existing code) -->
+    <!-- Use non-module compat builds to expose global 'firebase' for app.js -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script>
+        // Firebase configuration — mainframe-e3b13 (PQ-Bitcoin auth project)
+        const firebaseConfig = {
+          apiKey: "AIzaSyDYXyAmDC_HF4scI21VeLlS4aM2k2RJ1Wc",
+          authDomain: "mainframe-e3b13.firebaseapp.com",
+          projectId: "mainframe-e3b13",
+          storageBucket: "mainframe-e3b13.firebasestorage.app",
+          messagingSenderId: "85561924382",
+          appId: "1:85561924382:web:5d5eddda04a466ec56870f",
+          measurementId: "G-N2Q017PZXB"
+        };
+        // Initialize Firebase (compat) and expose to window for app.js usage
+        if (!firebase.apps.length) {
+            firebase.initializeApp(firebaseConfig);
+        }
+        window.firebaseApp = firebase.app();
+        window.auth = firebase.auth();
+
+        // Ensure email/password sign-in persists across reloads
+        // Note: This runs before app.js bootstraps.
+        if (window.auth && window.firebaseApp) {
+            window.auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch((e) => {
+                console.warn('[QCOIN] Failed to set auth persistence:', e?.message || e);
+            });
+        }
+
+        window.db = firebase.firestore();
+    </script>
+    
+    <!-- Stripe -->
+    <script src="https://js.stripe.com/v3/"></script>
+    
+    <!-- Chart.js for analytics -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- Import map removed: crypto.js is now self-contained to avoid CDN CORS/404 issues -->
+</head>
+<body>
+    <div class="app-container">
+        <!-- Navigation -->
+        <nav class="sidebar">
+            <div class="logo">
+                <img class="logo-icon" src="assets/pqbit-logo.svg" alt="PQ-Bitcoin" width="50" height="50">
+                <h1>PQ-Bitcoin</h1>
+            </div>
+            
+            <ul class="nav-menu">
+                <li class="nav-item active" data-tab="dashboard">
+                    <span class="nav-icon">📊</span>
+                    <span>Dashboard</span>
+                </li>
+                <li class="nav-item" data-tab="wallet">
+                    <span class="nav-icon">👛</span>
+                    <span>Wallet</span>
+                </li>
+                <li class="nav-item" data-tab="mining">
+                    <span class="nav-icon">⛏️</span>
+                    <span>Mining</span>
+                </li>
+                <li class="nav-item" data-tab="marketplace">
+                    <span class="nav-icon">🏪</span>
+                    <span>Marketplace</span>
+                </li>
+                <li class="nav-item" data-tab="transactions">
+                    <span class="nav-icon">💸</span>
+                    <span>Transactions</span>
+                </li>
+                <li class="nav-item" data-tab="quantachain">
+                    <span class="nav-icon">🔎</span>
+                    <span>Explorer</span>
+                </li>
+            </ul>
+            
+            <div class="user-section">
+                <div class="user-info" id="userInfo" style="display: none;">
+                    <div class="user-avatar"></div>
+                    <div class="user-details">
+                        <div class="username" id="username"></div>
+                        <div class="user-status">Online</div>
+                    </div>
+                </div>
+                <button class="logout-btn" id="logoutBtn" style="display: none;">Logout</button>
+            </div>
+        </nav>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Auth Screen -->
+            <div class="tab-content" id="auth-screen">
+                <div class="auth-container">
+                    <div class="auth-card">
+                        <div class="auth-header">
+                            <img class="logo-large" src="assets/pqbit-logo.svg" alt="PQ-Bitcoin" width="80" height="80">
+                            <h2>Welcome to PQ-Bitcoin</h2>
+                            <p>Post-quantum blockchain — ML-DSA secured, Proof-of-Participation consensus</p>
+                        </div>
+                        
+                        <div class="auth-tabs">
+                            <button class="auth-tab active" data-auth="login">Login</button>
+                            <button class="auth-tab" data-auth="register">Register</button>
+                        </div>
+                        
+                        <form class="auth-form" id="authForm">
+                            <div class="form-group">
+                                <input type="email" id="email" placeholder="Email" required>
+                            </div>
+                            <div class="form-group">
+                                <input type="password" id="password" placeholder="Password" required>
+                            </div>
+                            <div class="form-group" id="confirmPasswordGroup" style="display: none;">
+                                <input type="password" id="confirmPassword" placeholder="Confirm Password">
+                            </div>
+                            <button type="submit" class="auth-btn" id="authBtn">Login</button>
+                        </form>
+
+                        <!-- OAuth/Helpers -->
+                        <div style="display:flex; align-items:center; gap:12px; margin:16px 0;">
+                            <div style="flex:1; height:1px; background: var(--glass-border);"></div>
+                            <div style="color: var(--text-secondary); font-size:0.9rem;">or</div>
+                            <div style="flex:1; height:1px; background: var(--glass-border);"></div>
+                        </div>
+                        
+                        <button id="resetPasswordBtn" class="primary-btn" style="background: var(--glass-bg); color: var(--text-primary); border:1px solid var(--glass-border);">
+                            Forgot password?
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Dashboard -->
+            <div class="tab-content active" id="dashboard">
+                <div class="dashboard-header">
+                    <h2>Dashboard</h2>
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-icon">💰</div>
+                            <div class="stat-info">
+                                <div class="stat-value" id="totalBalance">0.00</div>
+                                <div class="stat-label">PQB Balance</div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon">⛏️</div>
+                            <div class="stat-info">
+                                <div class="stat-value" id="miningRewards">0.00</div>
+                                <div class="stat-label">Mining Rewards</div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon">📈</div>
+                            <div class="stat-info">
+                                <div class="stat-value" id="marketValue">$0.00</div>
+                                <div class="stat-label">Portfolio Value</div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon">🔗</div>
+                            <div class="stat-info">
+                                <div class="stat-value" id="blockHeight">0</div>
+                                <div class="stat-label">Block Height</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="dashboard-content">
+                    <div class="chart-container">
+                        <h3>Balance History</h3>
+                        <canvas id="balanceChart"></canvas>
+                    </div>
+                    
+                    <div class="recent-activity">
+                        <h3>Recent Activity</h3>
+                        <div class="activity-list" id="recentActivity">
+                            <div class="activity-item">
+                                <div class="activity-icon">⛏️</div>
+                                <div class="activity-info">
+                                    <div class="activity-title">Block Mined</div>
+                                    <div class="activity-time">2 minutes ago</div>
+                                </div>
+                                <div class="activity-amount">+12.5 Q</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Wallet -->
+            <div class="tab-content" id="wallet">
+                <div class="wallet-header">
+                    <h2>Wallet Management</h2>
+                    <button class="primary-btn" id="generateWalletBtn">Generate New Address</button>
+                </div>
+                
+                <div class="wallet-grid">
+                    <div class="wallet-addresses">
+                        <h3>Your Addresses</h3>
+                        <div class="address-list" id="addressList">
+                            <!-- Addresses will be populated here -->
+                        </div>
+                    </div>
+                    
+                    <div class="send-transaction">
+                        <h3>Send PQ-Bitcoin</h3>
+                        <form class="transaction-form" id="sendForm">
+                            <div class="form-group">
+                                <label>From Address</label>
+                                <select id="fromAddress" required></select>
+                            </div>
+                            <div class="form-group">
+                                <label>To Address</label>
+                                <input type="text" id="toAddress" placeholder="Recipient address" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Amount</label>
+                                <input type="number" id="amount" placeholder="0.00" step="0.01" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Passphrase</label>
+                                <input type="password" id="passphrase" placeholder="Enter your passphrase" required>
+                            </div>
+                            <button type="submit" class="primary-btn">Send Transaction</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Mining -->
+            <div class="tab-content" id="mining">
+                <div class="mining-header">
+                    <h2>Mining Center</h2>
+                    <div class="mining-status" id="miningStatus">
+                        <span class="status-indicator offline"></span>
+                        <span>Offline</span>
+                    </div>
+                </div>
+                
+                <div class="mining-controls">
+                    <div class="form-group">
+                        <label for="miningAddress">Mining Payout Address</label>
+                        <select id="miningAddress"></select>
+                    </div>
+                    <button class="mining-btn" id="startMiningBtn">Start Mining</button>
+                    <button class="mining-btn secondary" id="stopMiningBtn" style="display: none;">Stop Mining</button>
+                </div>
+                
+                <div class="mining-stats">
+                    <div class="mining-card">
+                        <h3>Mining Statistics</h3>
+                        <div class="mining-grid">
+                            <div class="mining-stat">
+                                <div class="stat-label">Hash Rate</div>
+                                <div class="stat-value" id="hashRate">0 H/s</div>
+                            </div>
+                            <div class="mining-stat">
+                                <div class="stat-label">Shares Submitted</div>
+                                <div class="stat-value" id="sharesSubmitted">0</div>
+                            </div>
+                            <div class="mining-stat">
+                                <div class="stat-label">Pool Difficulty</div>
+                                <div class="stat-value" id="poolDifficulty">N/A</div>
+                            </div>
+                            <div class="mining-stat">
+                                <div class="stat-label">Active Miners</div>
+                                <div class="stat-value" id="activeMiners">0</div>
+                            </div>
+                            <div class="mining-stat">
+                                <div class="stat-label">Pool Balance</div>
+                                <div class="stat-value" id="poolBalance">0.00 Q</div>
+                            </div>
+                            <div class="mining-stat">
+                                <div class="stat-label">Next Payout</div>
+                                <div class="stat-value" id="nextPayout">00:00</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Marketplace -->
+            <div class="tab-content" id="marketplace">
+                <div class="marketplace-header">
+                    <h2>PQ-Bitcoin Marketplace</h2>
+                    <div class="marketplace-tabs">
+                        <button class="market-tab active" data-market="treasury">Treasury</button>
+                        <button class="market-tab" data-market="p2p">P2P Market</button>
+                        <button class="market-tab" data-market="sell">Create Order</button>
+                    </div>
+                </div>
+                
+                <!-- Treasury Sales -->
+                <div class="market-content active" id="treasury-market">
+                    <div class="treasury-card">
+                        <h3>Buy from Treasury</h3>
+                        <div class="treasury-info">
+                            <div class="price-display">
+                                <span class="price">$0.10</span>
+                                <span class="unit">per PQB</span>
+                            </div>
+                            <div class="treasury-form">
+                                <div class="form-group">
+                                    <label>Amount (PQB)</label>
+                                    <input type="number" id="treasuryAmount" placeholder="100" step="1" min="1">
+                                </div>
+                                <div class="form-group">
+                                    <label>Total Cost</label>
+                                    <div class="cost-display" id="treasuryCost">$0.00</div>
+                                </div>
+                                <button class="primary-btn" id="buyFromTreasuryBtn">Buy PQB</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- P2P Market -->
+                <div class="market-content" id="p2p-market">
+                    <div class="market-orders">
+                        <h3>Available Orders</h3>
+                        <div class="orders-list" id="ordersList">
+                            <!-- Orders will be populated here -->
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Create Sell Order -->
+                <div class="market-content" id="sell-market">
+                    <div class="create-order-card">
+                        <h3>Create Sell Order</h3>
+                        <form class="order-form" id="createOrderForm">
+                            <div class="form-group">
+                                <label>Amount (PQB)</label>
+                                <input type="number" id="sellAmount" placeholder="10.00" step="0.01" min="0.01" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Price per PQB ($)</label>
+                                <input type="number" id="sellPrice" placeholder="0.15" step="0.01" min="0.01" required>
+                            </div>
+                            <div class="form-group">
+                                <label>From Address</label>
+                                <select id="sellFromAddress" required></select>
+                            </div>
+                            <div class="order-summary">
+                                <div class="summary-row">
+                                    <span>Total Revenue:</span>
+                                    <span id="totalRevenue">$0.00</span>
+                                </div>
+                                <div class="summary-row">
+                                    <span>Platform Fee (10%):</span>
+                                    <span id="platformFee">$0.00</span>
+                                </div>
+                                <div class="summary-row total">
+                                    <span>You Receive:</span>
+                                    <span id="youReceive">$0.00</span>
+                                </div>
+                            </div>
+                            <button type="submit" class="primary-btn">Create Order</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Transactions -->
+            <div class="tab-content" id="transactions">
+                <div class="transactions-header">
+                    <h2>Transaction History</h2>
+                    <div class="transaction-filters">
+                        <select id="transactionFilter">
+                            <option value="all">All Transactions</option>
+                            <option value="sent">Sent</option>
+                            <option value="received">Received</option>
+                            <option value="mining">Mining Rewards</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="transactions-list" id="transactionsList">
+                    <!-- Transactions will be populated here -->
+                </div>
+            </div>
+
+            <!-- Mining Pool -->
+            <div class="tab-content" id="pool" style="display:none;">
+                <div class="pool-header">
+                    <h2>Mining Pool Management</h2>
+                    <button class="primary-btn" id="processPayoutsBtn">Process Pending Payouts</button>
+                </div>
+                
+                <div class="pool-content">
+                    <div class="pool-stats-card">
+                        <h3>Pool Statistics</h3>
+                        <div class="pool-grid">
+                            <div class="pool-stat">
+                                <div class="stat-label">Pool Balance</div>
+                                <div class="stat-value" id="poolBalance">0.00 Q</div>
+                            </div>
+                            <div class="pool-stat">
+                                <div class="stat-label">Pending Payouts</div>
+                                <div class="stat-value" id="pendingPayouts">0</div>
+                            </div>
+                            <div class="pool-stat">
+                                <div class="stat-label">Total Distributed</div>
+                                <div class="stat-value" id="totalDistributed">0.00 Q</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="payout-history">
+                        <h3>Recent Payouts</h3>
+                        <div class="payout-list" id="payoutList">
+                            <!-- Payout history will be populated here -->
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PQ-Bitcoin Explorer -->
+            <div class="tab-content" id="quantachain">
+                <div class="marketplace-header">
+                    <h2>PQ-Bitcoin Explorer</h2>
+                </div>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-icon">⛓️</div>
+                        <div class="stat-info">
+                            <div class="stat-value" id="qcBlockHeight">0</div>
+                            <div class="stat-label">Block Height</div>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">🧱</div>
+                        <div class="stat-info">
+                            <div class="stat-value" id="qcTotalTx">0</div>
+                            <div class="stat-label">Total Transactions</div>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">🪙</div>
+                        <div class="stat-info">
+                            <div class="stat-value" id="qcSupply">0 Q</div>
+                            <div class="stat-label">Estimated Supply</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="dashboard-content" style="grid-template-columns: 1fr 1fr;">
+                    <div class="chart-container">
+                        <h3>Recent Blocks</h3>
+                        <div id="qcBlocksList"></div>
+                        <button class="primary-btn" id="qcLoadMoreBlocksBtn" style="margin-top:1rem;">Load More Blocks</button>
+                    </div>
+                    <div class="recent-activity">
+                        <h3>Recent Transactions</h3>
+                        <div id="qcTxList"></div>
+                        <button class="primary-btn" id="qcLoadMoreTxBtn" style="margin-top:1rem;">Load More Transactions</button>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Modals -->
+    <div class="modal" id="walletModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Generate New Wallet</h3>
+                <button class="close-btn" onclick="closeModal('walletModal')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <form id="walletGenerationForm">
+                    <div class="form-group">
+                        <label>Passphrase</label>
+                        <div class="passphrase-input-group">
+                            <input type="password" id="walletPassphrase" placeholder="Enter a secure passphrase" required>
+                            <button type="button" class="visibility-btn" id="togglePassphraseVisibilityBtn">Show</button>
+                            <button type="button" class="suggest-btn" id="suggestPassphraseBtn">Suggest</button>
+                        </div>
+                        <small>This passphrase encrypts your private key. Store it securely and do not lose it.</small>
+                    </div>
+                    <button type="submit" class="primary-btn">Generate Wallet</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">Processing...</div>
+    </div>
+
+    <!-- Scripts -->
+	<script>
+		// Global config: point UI to live API by default (can be overridden via localStorage)
+		window.__QCOIN_CONFIG__ = {
+			// Prefer localStorage override; fallback to domain policy
+			apiBase: (localStorage.getItem('qcoin_api_base')
+				|| (location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? 'http://localhost:5000/api' :
+				(location.hostname.endsWith('welcome-back.online') ? 'https://api.welcome-back.online/api' : (window.location.origin + '/api')))),
+			// Use test key on HTTP localhost; override via localStorage for production
+			stripePublishableKey: (localStorage.getItem('qcoin_stripe_pk') || (location.protocol === 'http:' ? 'pk_test_your_stripe_key' : ''))
+		};
+
+		// Deployment readiness hints (optional console logs)
+		(function(){
+			const apiBase = localStorage.getItem('qcoin_api_base') || (window.__QCOIN_CONFIG__ && window.__QCOIN_CONFIG__.apiBase) || (window.location.origin + '/api');
+			if (!/^https?:\/\//.test(apiBase)) {
+				console.warn('[QCOIN] apiBase looks unusual:', apiBase);
+			}
+			const stripePk = (window.__QCOIN_CONFIG__ && window.__QCOIN_CONFIG__.stripePublishableKey) || localStorage.getItem('qcoin_stripe_pk') || 'pk_test_your_stripe_key';
+			if ((/pk_test_|your_stripe_key/.test(stripePk))) {
+				console.warn('[QCOIN] Using test/placeholder Stripe publishable key. Set window.__QCOIN_CONFIG__.stripePublishableKey for production.');
+			}
+		})();
+	</script>
+    <!-- Expose in-browser crypto utilities (ECDSA, SHA-256) -->
+    <script src="pqcrypto.js?v=1"></script>
+    <script src="crypto.js?v=5"></script>
+    <!-- miningWorker.js is loaded by mining.js via new Worker(); no need to preload here -->
+    <script src="app.js?v=5"></script>
+    <script src="wallet.js?v=5"></script>
+    <script src="mining.js?v=5"></script>
+    <script src="marketplace.js?v=5"></script>
+</body>
+</html>

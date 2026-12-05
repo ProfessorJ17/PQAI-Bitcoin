@@ -1,0 +1,4 @@
+# Minimal ingress for the quick tunnel — no hostname rules so every
+# request proxies to the local PQB API regardless of Host header.
+ingress:
+  - service: http://localhost:5000

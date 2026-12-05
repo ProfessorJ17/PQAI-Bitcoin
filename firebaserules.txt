@@ -1,0 +1,45 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Users collection:
+    // - Authenticated users can read/update their own profile (based on UID).
+    // - No one can delete user profiles.
+    // - Creation is handled by Firebase Auth, not directly via Firestore rules.
+    match /users/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create: if request.auth != null && request.auth.uid == userId;
+      allow update: if request.auth != null && request.auth.uid == userId &&
+                   // Prevent direct client-side modification of coin_balance and credit_balance
+                   (!("coin_balance" in request.resource.data) || request.resource.data.coin_balance == resource.data.coin_balance) &&
+                   (!("credit_balance" in request.resource.data) || request.resource.data.credit_balance == resource.data.credit_balance);
+      allow delete: if false; // Changed to 'if false'
+    }
+
+    // Blocks collection:
+    // - Anyone can read blocks (public blockchain data).
+    // - Only the server (via Admin SDK) can create/update/delete blocks.
+    match /blocks/{blockId} {
+      allow read: if true; // Added 'if true'
+      allow write: if false; // Added 'if false'
+    }
+
+    // Transactions collection:
+    // - Anyone can read transactions (public blockchain data).
+    // - Only the server (via Admin SDK) can create/update/delete transactions.
+    match /transactions/{transactionId} {
+      allow read: if true; // Added 'if true'
+      allow write: if false; // Added 'if false'
+    }
+
+    // Market Orders collection:
+    // - Anyone can read market orders (public market data).
+    // - Only the server (via Admin SDK) can create/update/delete market orders.
+    match /market_orders/{orderId} {
+      allow read: if true; // Added 'if true'
+      allow write: if false; // Added 'if false'
+    }
+
+    // Wallet Addresses (conceptual, stored in users collection for now)
+    // - Handled by user rules above.
+  }

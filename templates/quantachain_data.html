@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Q-BitCoin QuantaChain Data</title>
+    <style>
+        :root {
+            --background-color-light: #f4f4f4;
+            --text-color-light: #333;
+            --container-bg-light: #fff;
+            --container-shadow-light: rgba(0, 0, 0, 0.1);
+            --section-bg-light: #e9ecef;
+            --border-color-light: #ddd;
+            --primary-color-light: #007bff;
+            --primary-hover-light: #0056b3;
+            --block-entry-bg-light: #f8f9fa;
+            --block-entry-border-light: #e2e6ea;
+
+            --background-color-dark: #222;
+            --text-color-dark: #eee;
+            --container-bg-dark: #333;
+            --container-shadow-dark: rgba(255, 255, 255, 0.1);
+            --section-bg-dark: #444;
+            --border-color-dark: #555;
+            --primary-color-dark: #0056b3;
+            --primary-hover-dark: #007bff;
+            --block-entry-bg-dark: #555;
+            --block-entry-border-dark: #666;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            transition: background-color 0.3s, color 0.3s;
+        }
+
+        /* Light Mode (default) */
+        body {
+            background-color: var(--background-color-light);
+            color: var(--text-color-light);
+        }
+        .container {
+            background-color: var(--container-bg-light);
+            box-shadow: 0 0 10px var(--container-shadow-light);
+        }
+        h1, h2 {
+            color: var(--primary-hover-light);
+        }
+        .section {
+            border: 1px solid var(--border-color-light);
+            background-color: var(--section-bg-light);
+        }
+        input, select, button {
+            border: 1px solid var(--border-color-light);
+        }
+        button {
+            background-color: var(--primary-color-light);
+        }
+        button:hover {
+            background-color: var(--primary-hover-light);
+        }
+        .block-entry, .transaction-entry {
+            background-color: var(--block-entry-bg-light);
+            border: 1px solid var(--block-entry-border-light);
+        }
+
+        /* Dark Mode */
+        body.dark-mode {
+            background-color: var(--background-color-dark);
+            color: var(--text-color-dark);
+        }
+        body.dark-mode .container {
+            background-color: var(--container-bg-dark);
+            box-shadow: 0 0 10px var(--container-shadow-dark);
+        }
+        body.dark-mode h1, body.dark-mode h2 {
+            color: var(--primary-hover-dark);
+        }
+        body.dark-mode .section {
+            border: 1px solid var(--border-color-dark);
+            background-color: var(--section-bg-dark);
+        }
+        body.dark-mode input, body.dark-mode select, body.dark-mode button {
+            border: 1px solid var(--border-color-dark);
+            color: var(--text-color-dark);
+            background-color: var(--section-bg-dark);
+        }
+        body.dark-mode button {
+            background-color: var(--primary-color-dark);
+        }
+        body.dark-mode button:hover {
+            background-color: var(--primary-hover-dark);
+        }
+        body.dark-mode .block-entry, body.dark-mode .transaction-entry {
+            background-color: var(--block-entry-bg-dark);
+            border: 1px solid var(--block-entry-border-dark);
+        }
+
+        /* Common styles */
+        .container { max-width: 900px; margin: 0 auto; padding: 20px; border-radius: 8px; }
+        h1, h2 { }
+        .section { margin-bottom: 20px; padding: 15px; border-radius: 5px; }
+        button { padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; margin-right: 5px; color: white; }
+        .block-entry div, .transaction-entry div { margin-bottom: 5px; }
+        .block-entry strong, .transaction-entry strong { display: inline-block; width: 120px; }
+        .pagination-controls { margin-top: 20px; text-align: center; }
+        .pagination-controls button { margin: 0 5px; }
+        .search-bar { margin-bottom: 20px; }
+        .search-bar input[type="text"] { width: 70%; padding: 10px; border-radius: 4px; margin-right: 10px; }
+        .top-menu button { margin-right: 10px; }
+
+        .modal {
+            position: fixed;
+            z-index: 1;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            overflow: auto;
+            background-color: rgba(0,0,0,0.4);
+        }
+
+        .modal-content {
+            background-color: #fefefe;
+            margin: 15% auto;
+            padding: 20px;
+            border: 1px solid #888;
+            width: 80%;
+        }
+
+        .close-button {
+            color: #aaa;
+            float: right;
+            font-size: 28px;
+            font-weight: bold;
+        }
+
+        .close-button:hover,
+        .close-button:focus {
+            color: black;
+            text-decoration: none;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="top-menu">
+            <button onclick="window.location.href='/'">Home</button>
+            <button onclick="window.location.href='/quantachain_data'">QuantaChain Data</button>
+            
+            <button onclick="window.location.href='/account'">Account</button>
+            <button onclick="window.location.href='/coins_plus'">Coins+</button>
+            <button onclick="window.location.href='/market'">Market</button>
+            <button id="theme-toggler">☀️</button>
+        </div>
+        <h1>Q-BitCoin-Node v 1.0 - QuantaChain Data</h1>
+
+        <div id="messages" class="section" style="display: none;"></div>
+
+        <div class="search-bar">
+            <input type="text" id="search-input" placeholder="Search block hash, miner, or transaction ID">
+            <button id="search-button">Search</button>
+        </div>
+
+        <div id="block-modal" class="modal" style="display:none;">
+            <div class="modal-content">
+                <span class="close-button">&times;</span>
+                <h2>Block Details</h2>
+                <div id="block-details"></div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h3>Blockchain Data</h3>...
+            <div id="blocks-list"></div>
+            <div class="pagination-controls">
+                <button id="prev-page">Previous</button>
+                <span id="page-info"></span>
+                <button id="next-page">Next</button>
+            </div>
+        </div>
+
+        <div class="section">
+            <h3>Transactions (from displayed blocks)</h3>
+            <div id="transactions-list"></div>
+        </div>
+    </div>
+
+    <script>
+        let currentPage = 1;
+        const blocksPerPage = 10;
+        let currentSearchQuery = '';
+
+        function showMessage(message, isError = false) {
+            const messagesDiv = document.getElementById('messages');
+            messagesDiv.textContent = message;
+            messagesDiv.style.display = 'block';
+            messagesDiv.className = `section ${isError ? 'error' : 'success'}`;
+        }
+
+        async function fetchBlockchain() {
+            try {
+                const response = await fetch(`/chain?page=${currentPage}&limit=${blocksPerPage}&search_query=${currentSearchQuery}`);
+                const data = await response.json();
+                if (response.ok) {
+                    displayBlocks(data.chain);
+                    displayTransactions(data.chain);
+                    updatePaginationControls(data.current_page, data.total_pages);
+                } else {
+                    showMessage(`Failed to fetch blockchain: ${data.message || response.statusText}`, true);
+                }
+            } catch (error) {
+                showMessage("Blockchain fetch error: " + error, true);
+            }
+        }
+
+        function displayBlocks(blocks) {
+            const blocksListDiv = document.getElementById('blocks-list');
+            blocksListDiv.innerHTML = '';
+            if (blocks.length === 0) {
+                blocksListDiv.innerHTML = '<p>No blocks to display.</p>';
+                return;
+            }
+            blocks.forEach(block => {
+                const blockDiv = document.createElement('div');
+                blockDiv.classList.add('block-entry');
+                blockDiv.innerHTML = `
+                    <div><strong>Index:</strong> ${block.index}</div>
+                    <div><strong>Hash:</strong> <a href="#" onclick="fetchBlock('${block.hash}')">${block.hash}</a></div>
+                    <div><strong>Previous Hash:</strong> <a href="#" onclick="fetchBlock('${block.previous_hash}')">${block.previous_hash}</a></div>
+                    <div><strong>Timestamp:</strong> ${new Date(block.timestamp * 1000).toLocaleString()}</div>
+                    <div><strong>Miner:</strong> <a href="/account?address=${block.miner}">${block.miner}</a></div>
+                    <div><strong>Reward:</strong> ${parseFloat(block.reward).toFixed(12)} Q-BitCoin</div>
+                    <div><strong>Difficulty:</strong> ${block.difficulty}</div>
+                    <div><strong>Nonce:</strong> ${block.nonce}</div>
+                    <div><strong>Tx Root:</strong> ${block.txRoot}</div>
+                    <div><strong>Transactions:</strong> ${block.transactions.length}</div>
+                `;
+                blocksListDiv.appendChild(blockDiv);
+            });
+        }
+
+        function displayTransactions(blocks) {
+            const transactionsListDiv = document.getElementById('transactions-list');
+            transactionsListDiv.innerHTML = '';
+            let allTransactions = [];
+            blocks.forEach(block => {
+                block.transactions.forEach(tx => {
+                    allTransactions.push(tx);
+                });
+            });
+
+            if (allTransactions.length === 0) {
+                transactionsListDiv.innerHTML = '<p>No transactions in displayed blocks.</p>';
+                return;
+            }
+
+            allTransactions.forEach(tx => {
+                const txDiv = document.createElement('div');
+                txDiv.classList.add('transaction-entry');
+                txDiv.innerHTML = `
+                    <div><strong>ID:</strong> ${tx.id}</div>
+                    <div><strong>Sender:</strong> <a href="/account?address=${tx.sender}">${tx.sender}</a></div>
+                    <div><strong>Recipient:</strong> <a href="/account?address=${tx.recipient}">${tx.recipient}</a></div>
+                    <div><strong>Amount:</strong> ${parseFloat(tx.amount).toFixed(12)} Q-BitCoin</div>
+                    <div><strong>Timestamp:</strong> ${new Date(tx.timestamp * 1000).toLocaleString()}</div>
+                    <div><strong>Confirmed:</strong> ${tx.confirmed ? 'Yes' : 'No'}</div>
+                `;
+                transactionsListDiv.appendChild(txDiv);
+            });
+        }
+
+        function updatePaginationControls(currentPage, totalPages) {
+            const pageInfoSpan = document.getElementById('page-info');
+            pageInfoSpan.innerHTML = ''; // Clear previous content
+
+            const prevButton = document.getElementById('prev-page');
+            const nextButton = document.getElementById('next-page');
+
+            prevButton.disabled = currentPage === 1;
+            nextButton.disabled = currentPage === totalPages;
+
+            const maxPagesToShow = 5; // Number of page buttons to show directly
+            let startPage = Math.max(1, currentPage - Math.floor(maxPagesToShow / 2));
+            let endPage = Math.min(totalPages, startPage + maxPagesToShow - 1);
+
+            if (endPage - startPage + 1 < maxPagesToShow) {
+                startPage = Math.max(1, totalPages - maxPagesToShow + 1);
+            }
+
+            // Add first page and ellipsis if necessary
+            if (startPage > 1) {
+                const firstPageButton = document.createElement('button');
+                firstPageButton.textContent = '1';
+                firstPageButton.onclick = () => {
+                    currentPage = 1;
+                    fetchBlockchain();
+                };
+                pageInfoSpan.appendChild(firstPageButton);
+                if (startPage > 2) {
+                    const ellipsis = document.createElement('span');
+                    ellipsis.textContent = ' ... ';
+                    pageInfoSpan.appendChild(ellipsis);
+                }
+            }
+
+            // Add page numbers
+            for (let i = startPage; i <= endPage; i++) {
+                const pageButton = document.createElement('button');
+                pageButton.textContent = i;
+                pageButton.disabled = i === currentPage;
+                pageButton.onclick = () => {
+                    currentPage = i;
+                    fetchBlockchain();
+                };
+                pageInfoSpan.appendChild(pageButton);
+            }
+
+            // Add ellipsis and last page if necessary
+            if (endPage < totalPages) {
+                if (endPage < totalPages - 1) {
+                    const ellipsis = document.createElement('span');
+                    ellipsis.textContent = ' ... ';
+                    pageInfoSpan.appendChild(ellipsis);
+                }
+                const lastPageButton = document.createElement('button');
+                lastPageButton.textContent = totalPages;
+                lastPageButton.onclick = () => {
+                    currentPage = totalPages;
+                    fetchBlockchain();
+                };
+                pageInfoSpan.appendChild(lastPageButton);
+            }
+        }
+
+        async function fetchBlock(blockHash) {
+            try {
+                const response = await fetch(`/block/${blockHash}`);
+                const block = await response.json();
+                if (response.ok) {
+                    const blockDetailsDiv = document.getElementById('block-details');
+                    blockDetailsDiv.innerHTML = `
+                        <div><strong>Index:</strong> ${block.index}</div>
+                        <div><strong>Hash:</strong> ${block.hash}</div>
+                        <div><strong>Previous Hash:</strong> ${block.previous_hash}</div>
+                        <div><strong>Timestamp:</strong> ${new Date(block.timestamp * 1000).toLocaleString()}</div>
+                        <div><strong>Miner:</strong> <a href="/account?address=${block.miner}">${block.miner}</a></div>
+                        <div><strong>Reward:</strong> ${parseFloat(block.reward).toFixed(12)} Q-BitCoin</div>
+                        <div><strong>Difficulty:</strong> ${block.difficulty}</div>
+                        <div><strong>Nonce:</strong> ${block.nonce}</div>
+                        <div><strong>Tx Root:</strong> ${block.txRoot}</div>
+                        <div><strong>Transactions:</strong> ${block.transactions.length}</div>
+                    `;
+                    document.getElementById('block-modal').style.display = 'block';
+                } else {
+                    showMessage(`Failed to fetch block: ${block.message || response.statusText}`, true);
+                }
+            } catch (error) {
+                showMessage("Block fetch error: " + error, true);
+            }
+        }
+
+        // --- Theme Toggler ---
+        function toggleTheme() {
+            const body = document.body;
+            const container = document.querySelector('.container');
+            const isDarkMode = body.classList.toggle('dark-mode');
+            document.getElementById('theme-toggler').textContent = isDarkMode ? '🌙' : '☀️';
+            if(isDarkMode) {
+                body.style.backgroundColor = '#222';
+                body.style.color = '#eee';
+                container.style.backgroundColor = '#333';
+                container.style.boxShadow = '0 0 10px rgba(255, 255, 255, 0.1)';
+            } else {
+                body.style.backgroundColor = '#f4f4f4';
+                body.style.color = '#333';
+                container.style.backgroundColor = '#fff';
+                container.style.boxShadow = '0 0 10px rgba(0, 0, 0, 0.1)';
+            }
+            localStorage.setItem('theme', isDarkMode ? 'dark' : 'light'); // Save preference
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchBlockchain();
+
+            document.querySelector('.close-button').addEventListener('click', () => {
+                document.getElementById('block-modal').style.display = 'none';
+            });
+
+            window.addEventListener('click', (event) => {
+                if (event.target == document.getElementById('block-modal')) {
+                    document.getElementById('block-modal').style.display = 'none';
+                }
+            });
+
+            document.getElementById('prev-page').addEventListener('click', () => {
+                if (currentPage > 1) {
+                    currentPage--;
+                    fetchBlockchain();
+                }
+            });
+
+            document.getElementById('next-page').addEventListener('click', () => {
+                currentPage++;
+                fetchBlockchain();
+            });
+
+            document.getElementById('search-button').addEventListener('click', () => {
+                currentSearchQuery = document.getElementById('search-input').value;
+                currentPage = 1; // Reset to first page on new search
+                fetchBlockchain();
+            });
+
+            document.getElementById('search-input').addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') {
+                    document.getElementById('search-button').click();
+                }
+            });
+
+            // Add event listener for theme toggler
+            const themeToggler = document.getElementById('theme-toggler');
+            if (themeToggler) {
+                themeToggler.addEventListener('click', toggleTheme);
+            }
+
+            // Apply saved theme on load
+            const savedTheme = localStorage.getItem('theme');
+            if (savedTheme === 'dark') {
+                document.body.classList.add('dark-mode');
+                if (themeToggler) {
+                    themeToggler.textContent = '🌙';
+                }
+            } else {
+                if (themeToggler) {
+                    themeToggler.textContent = '☀️';
+                }
+            }
+        });
+    </script>
+</body>
+</html>

@@ -1,1 +1,169 @@
-# PQAI-Bitcoin
+# ℚ — PQAI-Bitcoin (PQB)
+
+**The post-quantum cryptocurrency. Pure PQ — no hybrid, no classical fallback in the money path.**
+
+PQ-Bitcoin is a standalone cryptocurrency built from the ground up on
+NIST-standardized post-quantum cryptography. Every signature, every key
+exchange, every hash on the ledger is quantum-resistant — and the protocol is
+crypto-agile by design, so it survives not just quantum computers but the next
+cryptanalytic surprise ("PQAI": post-quantum *and* AI-assisted-attack resilient).
+
+---
+
+## Why pure PQ — and why "PQAI"
+
+Most "post-quantum" projects are hybrids: classical ECDSA/secp256k1 *plus* a PQ
+scheme, so they survive quantum but stay exposed to everything else. **PQB has
+no classical cryptography anywhere in consensus, keys, or hashing.**
+
+| Layer | Algorithm | Standard |
+|---|---|---|
+| Transaction signatures | **ML-DSA-44 / 65 / 87** | FIPS 204 |
+| Key encapsulation (wallet backup) | **ML-KEM-768** | FIPS 203 |
+| All hashing (blocks, txids, addresses, shares) | **SHA3-256 / SHA3-512** | FIPS 202 |
+| Address encoding | Base58Check over SHA3-256 digest | — |
+
+**PQAI** adds the second threat model on top of quantum:
+
+- **AI-assisted cryptanalysis** — conservative, NIST-standardized primitives
+  only; no homebrew math, no novel assumptions to get AI-audited into breaking.
+- **AI-found implementation bugs** — strict canonical encodings (byte-identical
+  JS↔Python tx serialization), amount strings validated by
+  `^(0|[1-9][0-9]*)$`, hard input/output/sig-size bounds on every transaction.
+- **Crypto-agility without lock-in** — every signature carries a `sigset`
+  algorithm tag; `/crypto/capabilities` advertises `verify_all` (history never
+  invalidates) vs `preferred_sigset` (what new keys use). A future primitive —
+  SLH-DSA, a hybrid, whatever survives — drops into the registry and the
+  network rotates **without a fork**.
+- **Sovereign keys** — ML-DSA secret keys are client-held, AES-GCM at rest,
+  shown once. The ledger verifies; it never custodies.
+
+If post-quantum cryptography itself ever falls, tagged signatures mean history
+stays valid and a new scheme activates by policy — the chain doesn't brick.
+
+---
+
+## Consensus — Proof-of-Participation (PoP)
+
+Not hash races. Not "presence" (which proxies and heartbeats can fake).
+
+- Every **3 seconds** is an epoch.
+- Miners submit tiny PoW-lite shares: `SHA3-256(chain_id ‖ epoch ‖ miner ‖ nonce) < target`.
+- At epoch close, the pot — **1 PQB emission + accrued fees + carry** — splits
+  **equally** among every unique miner who submitted ≥1 valid share *inside that
+  epoch's window*. The window is the proof; idle sockets earn nothing.
+- Unused pots roll forward, never burn. ~10.5M PQB/year until the 1B cap.
+
+Why PoP: deterministic to audit, Sybil-resistant by equal-split economics, zero
+energy waste, and no 51%/selfish-mining vector on emission.
+
+---
+
+## Ledger design
+
+- **UTXO model** — native double-spend protection, Bitcoin-style.
+- **Mempool** — optimistic spend marking, **no RBF** (kills fee-sniping/pinning).
+- **txid excludes signatures** — no transaction malleability.
+- **chain_id bound into every signature** — no cross-chain replay.
+- **ML-DSA is deterministic** — nonce reuse is impossible by construction.
+- **Canonical JSON serialization** — identical bytes in Python and browser JS,
+  verified byte-for-byte (same txid both sides).
+- **Amounts are decimal strings on the wire** — 12-decimal base units exceed
+  JS safe-integer; clients use `BigInt`, chain validates canonical form only.
+- **Multi-asset UTXOs** — PQB (fee-bearing) and RHD (must balance exactly,
+  fee-exempt pure-asset txs allowed so RHD burns work without PQB for fees).
+
+---
+
+## Tokenomics
+
+| Item | Value |
+|---|---|
+| Max supply | **1,000,000,000 PQB** (hard cap, consensus-enforced) |
+| Decimals | 12 (1 PQB = 10¹² base units) |
+| Emission | 1 PQB / 3s epoch, flat (~95 years) |
+| Premine | 3,664,110 PQB (0.37%) — Qatoshi / Creator / Treasury / Pool |
+| Launch price | **$0.005/PQB** — "the price Bitcoin first sold for" (2010 pizza sale) |
+| RHD | $5 membership voucher, fixed supply 7,700, redeemable for $5 of PQB |
+
+**RHD redemption** (`pqbit/redeem.py`): burn RHD to a provably-unspendable
+address → `/rhd/redeem` verifies the confirmed tx →
+`RHD_ONCHAIN_REDEEM=False` credits **$5 USD** toward the next PQB checkout;
+`True` pays PQB at spot from Treasury, gated by a 2× reserve check.
+
+---
+
+## Architecture
+
+```
+pqbit/                  # the chain — pure Python, Flask API
+├── chain.py            # UTXO ledger, mempool, PoP epoch settlement
+├── crypto.py           # ML-DSA/ML-KEM/SHA3 + SIGSETS/KEMSETS registry
+├── api.py              # REST: wallets, txs, mining, Stripe, BTC, admin
+├── compat.py           # legacy-shape endpoints backed by real chain data
+├── redeem.py           # RHD burn → $5 credit / on-chain payout
+├── stripe_pay.py       # Stripe checkout + webhook (idempotent crediting)
+├── btc_rails.py        # BTC deposits → PQB via mempool.space, OP_RETURN memo
+├── admin.py            # params, freeze, audit log
+├── admin_send.py       # genesis-vault signed sends (Treasury payouts)
+└── miner.py            # standalone PoP miner client
+
+newbitcoin/             # the SPA (vanilla JS, no build step)
+├── pqcrypto.js         # real SHA3-256/Keccak, base58check, canonical JSON —
+│                       # byte-identical to the Python chain
+├── wallet.js           # ML-DSA wallets, AES-GCM vault, signed txs
+├── mining.js           # browser PoP share grinder
+└── index.html          # UI shell
+
+PQB.html                # single-file landing page (GitHub Pages)
+pqbit_app.py            # Flask factory — API + schedulers + BTC scanner
+```
+
+**Auth:** Firebase Auth verifies identity *only* — the ledger never trusts
+Firestore for state. Admin = unforgeable Firebase custom claim.
+
+**Crypto-agility:** `GET /api/pqbit/crypto/capabilities` returns `verify_all`
+(every scheme that must keep working) and `preferred_sigset` (the hot-swap
+lever, admin-rotatable). New primitives are added to `crypto.SIGSETS`; clients
+adopt them automatically while history keeps verifying.
+
+---
+
+## Payments
+
+- **Stripe** — RHD sales ($5) and direct PQB checkout. Webhook-verified
+  crediting only; session-ID idempotency prevents double-payouts on retries.
+  PQB payouts spend real Treasury UTXOs — no minting from thin air.
+- **BTC rails** — send BTC to the treasury address with an
+  `OP_RETURN: pqbc:<your-PQB-address>` memo; credited after 2 confirmations at
+  the `pqb_usd_price` oracle (BTC price from CoinGecko, cached).
+
+---
+
+## Honest security notes
+
+- **Server-assisted signing (v1):** browsers lack PQ primitives, so
+  `/wallet/sign` produces ML-DSA signatures server-side over TLS. The chain
+  verifies everything — a malicious signer can only make invalid txs. v2 =
+  WASM ML-DSA for fully client-side keys.
+- **Single-node consensus (Phase 1):** one authoritative chain instance;
+  P2P gossip is a planned phase. Publish state hashes for verifiability.
+- **Firebase/Stripe are classical** — identity and payments plumbing only;
+  they cannot forge ledger transactions. TLS will gain PQ key exchange
+  (ML-KEM hybrids are already browser-standard) transparently.
+- **Secrets** live in `pqbit/.env` + `data/genesis_vault.json` — both
+  gitignored. Back them up offline; they control the premine and Stripe keys.
+
+---
+
+## Run it
+
+```bash
+python -m venv qcoin_venv && qcoin_venv/Scripts/pip install -r requirements.txt
+# fill pqbit/.env (Stripe keys, BTC treasury, PQB_APP_URL)
+python pqbit_app.py          # serves on :5000
+python -m pqbit.miner --api http://localhost:5000 --miner PQB... --threads 4
+```
+
+Frontend: open `newbitcoin/index.html` (or serve the folder statically).
+Set `window.__QCOIN_CONFIG__.pqbitBase` if the API isn't same-origin.

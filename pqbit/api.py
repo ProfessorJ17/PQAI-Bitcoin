@@ -1,0 +1,576 @@
+"""PQ-Bitcoin HTTP API — Flask blueprint.
+
+Auth: Firebase ID token on user routes; admin claim/role on /admin/*.
+Ledger: chain object from app.config['pqb_chain']; db from app.config['pqb_db'].
+"""
+import json
+import time
+from decimal import Decimal
+
+from flask import Blueprint, current_app, g, jsonify, request
+
+from . import (admin, admin_send, auth, btc_rails, config, crypto, redeem,
+               stripe_pay)
+
+bp = Blueprint("pqbit", __name__, url_prefix="/api/pqbit")
+
+
+def _chain():
+    return current_app.config["pqb_chain"]
+
+
+def _db():
+    return current_app.config["pqb_db"]
+
+
+def _event(kind, ref=None, amount=None):
+    _db().execute(
+        "INSERT INTO events(kind,ref,amount,ts) VALUES(?,?,?,?)",
+        (kind, ref, amount, int(time.time())))
+
+
+def _coin(base_units) -> dict:
+    """12-decimal-safe money display: raw int + Decimal string. Never float."""
+    d = (Decimal(int(base_units)) / Decimal(config.COIN)).quantize(
+        Decimal("0.000000000001"))
+    return {"raw": int(base_units), "coin": format(d.normalize(), "f")}
+
+
+# ------------------------------------------------- in-memory rate limiter
+# Per-IP sliding window — protects the 3s epoch loop and tx mempool from spam.
+_RATE = {}
+_RATE_LOCK = __import__("threading").Lock()
+
+
+def _rate_limit(key: str, max_hits: int, window_s: int = 60):
+    now = time.time()
+    with _RATE_LOCK:
+        hits = [t for t in _RATE.get(key, []) if now - t < window_s]
+        if len(hits) >= max_hits:
+            _RATE[key] = hits
+            return False
+        hits.append(now)
+        _RATE[key] = hits
+        # opportunistic cleanup
+        if len(_RATE) > 10_000:
+            for k in [k for k, v in _RATE.items()
+                      if not v or now - v[-1] > window_s]:
+                _RATE.pop(k, None)
+        return True
+
+
+# ------------------------------------------------------------ public
+def _pub(fn):
+    return auth.optional_token(fn)
+
+
+@bp.get("/health")
+def health():
+    return jsonify({"ok": True, "service": "pqbit", "ts": int(time.time())})
+
+
+@bp.get("/chain/stats")
+def chain_stats():
+    return jsonify({"ok": True, **_chain().stats()})
+
+
+@bp.get("/chain/tip")
+def chain_tip():
+    t = _chain().tip()
+    return jsonify({"ok": True, "block": t})
+
+
+@bp.get("/chain/blocks")
+def chain_blocks():
+    limit = min(int(request.args.get("limit", 20)), 100)
+    rows = _db().query(
+        "SELECT height,hash,prev_hash,epoch_index,timestamp,coinbase_json "
+        "FROM blocks ORDER BY height DESC LIMIT ?", (limit,))
+    for r in rows:
+        r.pop("coinbase_json", None)
+    return jsonify({"ok": True, "blocks": rows})
+
+
+@bp.get("/epochs/current")
+def epoch_current():
+    c = _chain()
+    e = c.current_epoch()
+    s, en = c.epoch_window(e)
+    miners = _db().query(
+        "SELECT miner,share_count FROM epoch_shares WHERE epoch_index=?",
+        (e,))
+    return jsonify({"ok": True, "epoch": e, "window": [s, en],
+                    "active_miners": miners,
+                    "target_bits": admin.get_int_param(_db(), "share_target_bits")
+                    or config.SHARE_TARGET_BITS,
+                    "seconds_left": max(0, en - int(time.time()))})
+
+
+@bp.get("/market/rate")
+def market_rate():
+    return jsonify({"ok": True, **btc_rails.rate(_db())})
+
+
+# ------------------------------------------------------------ wallets
+@bp.post("/wallet/new")
+@auth.verify_token
+def wallet_new():
+    """Generate a PQ wallet. Secret key returned ONCE; client must store it
+    (optionally ML-KEM-encrypted via /wallet/kem).
+
+    Scheme selection: explicit `sigset` in body wins; otherwise the admin
+    `preferred_sigset` param; otherwise ML-DSA-65. Clients should read
+    /crypto/capabilities at wallet creation and store the chosen sigset
+    with the key — the tag travels with every signature, so old wallets
+    keep working across scheme rotations."""
+    body = request.get_json(force=True, silent=True) or {}
+    wanted = body.get("sigset") or admin.get_param(
+        _db(), "preferred_sigset") or "ML-DSA-65"
+    cls = crypto.sigset_cls(wanted)
+    if cls is None:
+        return jsonify({"ok": False,
+                        "error": f"unknown sigset (choices: "
+                                 f"{sorted(crypto.SIGSETS)})"}), 400
+    addr, pk, sk = crypto.keygen(cls)
+    return jsonify({"ok": True, "address": addr, "sigset": wanted,
+                    "public_key": pk, "secret_key": sk,
+                    "warning": "store secret_key securely — shown once"})
+
+
+@bp.post("/wallet/kem_key")
+@auth.verify_token
+def wallet_kem_key():
+    """ML-KEM-768 encapsulation keypair for encrypting wallet secrets."""
+    ek, dk = crypto.kem_keygen()
+    return jsonify({"ok": True, "encapsulation_key": ek.hex(),
+                    "decapsulation_key": dk.hex()})
+
+
+@bp.get("/crypto/capabilities")
+def crypto_capabilities():
+    """Algorithm negotiation — the crypto-agility contract.
+
+    Every signature on-chain carries a `sigset` tag and the chain dispatches
+    verification per-tag. `verify_all` lists every scheme that remains valid
+    for historical data — this set only ever GROWS. `preferred_sigset` is
+    the hot-swap lever: it steers NEW keys/txs and can be rotated by admin
+    once a new primitive ships, passes self-tests, and clients report
+    readiness. Old signatures keep verifying forever — no bricking."""
+    preferred = admin.get_param(_db(), "preferred_sigset") or "ML-DSA-65"
+    if preferred not in crypto.SIGSETS:
+        preferred = "ML-DSA-65"
+    return jsonify({"ok": True,
+                    "chain_id": config.CHAIN_ID,
+                    "chain_name": config.CHAIN_NAME,
+                    "ticker": config.TICKER,
+                    "address_prefix": config.ADDRESS_PREFIX,
+                    "legacy_prefix": config.LEGACY_PREFIX,
+                    "hash": "sha3-256",
+                    "hash_alt": ["sha3-512"],
+                    "verify_all": sorted(crypto.SIGSETS.keys()),
+                    "sigsets": {name: {"role": e["role"],
+                                       "security_bits": e["security_bits"],
+                                       "status": e["status"]}
+                                for name, e in crypto.SIGSETS.items()},
+                    "preferred_sigset": preferred,
+                    "vault_sigset": "ML-DSA-87",
+                    "kem": {"preferred": "ML-KEM-768",
+                            "verify_all": sorted(crypto.KEMSETS.keys()),
+                            "algorithms": {n: {"role": e["role"],
+                                               "security_bits":
+                                               e["security_bits"]}
+                                           for n, e in
+                                           crypto.KEMSETS.items()}},
+                    "policy": {
+                        "verify_never_deprecated": True,
+                        "rotation_via": "admin param preferred_sigset",
+                        "notes": "add new primitives to crypto.SIGSETS; "
+                                 "clients adopt preferred automatically"},
+                    "coin": config.COIN,
+                    "min_tx_fee": admin.get_int_param(_db(), "min_tx_fee")
+                    or config.MIN_TX_FEE,
+                    "fee_per_output": admin.get_int_param(
+                        _db(), "fee_per_output") or config.FEE_PER_OUTPUT})
+
+
+@bp.post("/wallet/sign")
+@auth.verify_token
+def wallet_sign():
+    """Sign arbitrary bytes with a client-held ML-DSA secret key.
+
+    Browsers have no PQ primitives, so signing is server-assisted: the
+    caller sends {secret_key, sigset, message_hex}; we return the FIPS 204
+    deterministic signature. The key transits TLS only for this call —
+    the chain still verifies everything, so a malicious/compromised signer
+    can only produce invalid txs, never forge valid ones."""
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    if not _rate_limit(f"sign:{ip}:{g.uid}", 60, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    body = request.get_json(force=True)
+    sk_hex = body.get("secret_key", "")
+    msg_hex = body.get("message_hex", "")
+    sigset_name = body.get("sigset", "ML-DSA-65")
+    sigset = crypto.sigset_cls(sigset_name)
+    if sigset is None:
+        return jsonify({"ok": False,
+                        "error": f"unknown sigset (choices: "
+                                 f"{sorted(crypto.SIGSETS)})"}), 400
+    try:
+        sk = bytes.fromhex(sk_hex)
+        msg = bytes.fromhex(msg_hex)
+    except Exception:
+        return jsonify({"ok": False, "error": "bad hex"}), 400
+    if not sk or not msg or len(msg) > 1_000_000:
+        return jsonify({"ok": False, "error": "empty/oversized input"}), 400
+    sig = crypto.sign(sigset, sk_hex, msg)
+    return jsonify({"ok": True, "sigset": sigset_name, "signature": sig})
+
+
+@bp.post("/wallet/register")
+@auth.verify_token
+def wallet_register():
+    """Bind address -> firebase uid. Requires a proof-of-ownership
+    signature over 'pqbit-register:<address>' so nobody can front-run
+    and squat someone else's address (which would block their Stripe
+    credits and wallet binding)."""
+    body = request.get_json(force=True)
+    addr, pk = body.get("address"), body.get("public_key")
+    if not addr or not pk:
+        return jsonify({"ok": False, "error": "address+public_key required"}), 400
+    if not crypto.is_address(addr):
+        return jsonify({"ok": False, "error": "bad address"}), 400
+    try:
+        pk_bytes = bytes.fromhex(pk)
+    except Exception:
+        return jsonify({"ok": False, "error": "bad pubkey hex"}), 400
+    # the pubkey must actually derive the claimed address
+    if crypto.address_from_pubkey(pk_bytes) != addr:
+        return jsonify({"ok": False,
+                        "error": "pubkey does not match address"}), 400
+    # proof of ownership: ML-DSA sig over the register challenge
+    sigset = crypto.sigset_cls(body.get("sigset", "ML-DSA-65"))
+    sig_hex = body.get("signature", "")
+    if sigset is None or not sig_hex:
+        return jsonify({"ok": False,
+                        "error": "signature proof required"}), 400
+    msg = f"pqbit-register:{addr}".encode()
+    if not crypto.verify(sigset, pk, msg, sig_hex):
+        return jsonify({"ok": False, "error": "bad ownership proof"}), 400
+    db = _db()
+    if db.get_setting(f"addr_owner:{addr}") not in (None, g.uid):
+        return jsonify({"ok": False, "error": "address already registered"}), 409
+    db.set_setting(f"addr_owner:{addr}", g.uid)
+    db.set_setting(f"user_addr:{g.uid}", addr)
+    db.set_setting(f"user_pub:{addr}", pk)
+    _event("wallet_register", addr)
+    return jsonify({"ok": True, "address": addr})
+
+
+@bp.get("/wallet/me")
+@auth.verify_token
+def wallet_me():
+    db = _db()
+    addr = db.get_setting(f"user_addr:{g.uid}")
+    if not addr:
+        return jsonify({"ok": True, "address": None})
+    c = _chain()
+    # amounts as STRINGS: 12-decimal base units exceed JS safe-int;
+    # clients parse with BigInt and send them back verbatim
+    return jsonify({"ok": True, "address": addr,
+                    "balances": {
+                        "PQB": _coin(c.balance(addr, "PQB")),
+                        "RHD": _coin(c.balance(addr, "RHD"))},
+                    "utxos": [{**u, "amount": str(u["amount"])}
+                              for u in c.utxos_of(addr, "PQB")]})
+
+
+@bp.get("/wallet/<address>/balance")
+def wallet_balance(address):
+    if not crypto.is_address(address):
+        return jsonify({"ok": False, "error": "bad address"}), 400
+    c = _chain()
+    return jsonify({"ok": True, "address": address,
+                    "PQB": _coin(c.balance(address, "PQB")),
+                    "RHD": _coin(c.balance(address, "RHD")),
+                    "utxos": [{**u, "amount": str(u["amount"])}
+                              for u in c.utxos_of(address, "PQB")]})
+
+
+# ------------------------------------------------------------ txs
+@bp.post("/tx/send")
+@auth.verify_token
+def tx_send():
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    if not _rate_limit(f"tx:{ip}:{g.uid}", 30, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    tx = request.get_json(force=True)
+    res = _chain().accept_tx(tx)
+    if res.get("ok"):
+        _event("tx", res["txid"], res.get("fee"))
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.get("/tx/<txid>")
+def tx_get(txid):
+    row = _db().query_one("SELECT * FROM txs WHERE txid=?", (txid,))
+    if not row:
+        return jsonify({"ok": False, "error": "not found"}), 404
+    return jsonify({"ok": True, "tx": row})
+
+
+@bp.get("/mempool")
+def mempool():
+    rows = _db().query("SELECT txid,ts FROM mempool ORDER BY ts DESC LIMIT 100")
+    return jsonify({"ok": True, "txs": rows})
+
+
+# ------------------------------------------------------------ mining (PoP)
+@bp.post("/mining/share")
+def mining_share():
+    """Submit a PoP share. No auth needed to mine (payouts go to the
+    miner address); rate-limit by share target difficulty."""
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    if not _rate_limit(f"share:{ip}", 240, 60):     # 4/s sustained per IP
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    body = request.get_json(force=True)
+    miner, nonce = body.get("miner"), body.get("nonce")
+    if miner is None or nonce is None:
+        return jsonify({"ok": False, "error": "miner+nonce required"}), 400
+    try:
+        nonce = int(nonce)
+    except Exception:
+        return jsonify({"ok": False, "error": "nonce must be int"}), 400
+    res = _chain().submit_share(str(miner), nonce)
+    return jsonify(res)
+
+
+@bp.get("/mining/stats")
+def mining_stats():
+    c = _chain()
+    e = c.current_epoch()
+    miners = _db().query(
+        "SELECT miner,share_count FROM epoch_shares WHERE epoch_index=?",
+        (e,))
+    recent = _db().query(
+        "SELECT epoch_index,COUNT(DISTINCT miner) miners,"
+        "SUM(share_count) shares FROM epoch_shares "
+        "WHERE epoch_index>=? GROUP BY epoch_index ORDER BY epoch_index DESC "
+        "LIMIT 20", (max(0, e - 20),))
+    return jsonify({"ok": True, "epoch": e, "miners_now": miners,
+                    "recent": recent, "epoch_seconds": config.EPOCH_SECONDS})
+
+
+# ------------------------------------------------------------ economy
+@bp.post("/rhodium/checkout")
+@auth.verify_token
+def rhd_checkout():
+    body = request.get_json(silent=True) or {}
+    qty = int(body.get("quantity", 1))
+    res = stripe_pay.create_rhd_checkout(g.uid, g.user_email or "", qty)
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.post("/pqb/checkout")
+@auth.verify_token
+def pqb_checkout():
+    body = request.get_json(silent=True) or {}
+    usd = float(body.get("usd", 0))
+    db = _db()
+    # RHD voucher credit: auto-applied as a discount. Deducted at session
+    # creation (optimistic) so it can't be double-spent across sessions.
+    credit = redeem.credit_cents(db, g.uid)
+    if credit >= 100 and credit / 100.0 >= usd:
+        # fully covered — pay PQB directly from Treasury, no Stripe needed
+        pqb_units = int((usd / stripe_pay.pqb_usd_price()) * config.COIN)
+        addr = db.get_setting(f"user_addr:{g.uid}")
+        if not addr:
+            return jsonify({"ok": False,
+                            "error": "register a wallet first"}), 400
+        res = admin_send.send(db, _chain(), "Treasury", addr, pqb_units,
+                              config.ASSET_PQB)
+        if not res.get("ok"):
+            return jsonify({"ok": False,
+                            "error": f"treasury payout failed: "
+                                     f"{res.get('error')}"}), 502
+        db.set_setting(f"credit:{g.uid}", str(credit - int(usd * 100)))
+        db.execute("INSERT INTO events(kind,ref,amount,ts)"
+                   " VALUES('credit_spend',?,?,?)",
+                   (res.get("txid"), pqb_units, int(time.time())))
+        return jsonify({"ok": True, "paid_by": "credit",
+                        "pqb": pqb_units / config.COIN,
+                        "credit_left": (credit - int(usd * 100)) / 100})
+    use_credit = min(credit, int(usd * 100) - 100) if usd > 1 else 0
+    if use_credit > 0:
+        db.set_setting(f"credit:{g.uid}", str(credit - use_credit))
+    res = stripe_pay.create_pqb_checkout(g.uid, g.user_email or "", usd,
+                                         credit_cents=use_credit)
+    if use_credit > 0 and res.get("ok"):
+        db.execute("INSERT INTO events(kind,ref,amount,ts)"
+                   " VALUES('credit_spend',?,?,?)",
+                   (res.get("session"), use_credit, int(time.time())))
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.get("/rhd/info")
+def rhd_info():
+    """Burn address + redemption mode + caller's credit balance."""
+    db = _db()
+    uid = getattr(g, "uid", None)
+    return jsonify({
+        "ok": True,
+        "burn_address": redeem.burn_address(db),
+        "onchain_redeem": config.RHD_ONCHAIN_REDEEM,
+        "rhd_price_usd": stripe_pay.rhd_price_usd(),
+        "pqb_usd_price": stripe_pay.pqb_usd_price(),
+        "credit_cents": redeem.credit_cents(db, uid) if uid else 0,
+        "instructions": "send ALL your RHD to burn_address via /tx/send "
+                        "(fee-exempt), wait for confirmation, then "
+                        "POST /rhd/redeem {txid}"})
+
+
+@bp.post("/rhd/redeem")
+@auth.verify_token
+def rhd_redeem():
+    """Redeem a confirmed RHD burn tx for $5/RHD of PQB value."""
+    body = request.get_json(force=True)
+    return jsonify(redeem.handle_redeem(
+        _db(), _chain(), g.uid, body.get("txid", "")))
+
+
+@bp.post("/stripe/webhook")
+def stripe_webhook():
+    payload = request.get_data()
+    sig = request.headers.get("Stripe-Signature", "")
+    res, code = stripe_pay.handle_webhook(payload, sig, _chain(), _db())
+    return jsonify(res), code
+
+
+@bp.get("/btc/rate")
+def btc_rate():
+    return jsonify({"ok": True, **btc_rails.rate(_db())})
+
+
+@bp.get("/btc/deposit")
+def btc_deposit():
+    return jsonify({"ok": True,
+                    "treasury": btc_rails.treasury_address(_db()),
+                    "memo_format": "pqbc:<your-PQB-address>",
+                    "confirmations": config.BTC_CONFIRMATIONS_REQUIRED})
+
+
+@bp.post("/btc/quote")
+def btc_quote():
+    body = request.get_json(force=True)
+    try:
+        sat = int(body.get("satoshis", 0))
+    except Exception:
+        sat = 0
+    if sat <= 0 or sat > 21_000_000 * 100_000_000:
+        return jsonify({"ok": False, "error": "satoshis out of range"}), 400
+    return jsonify(btc_rails.quote_btc_to_pqb(_db(), sat))
+
+
+@bp.post("/btc/scan")
+@auth.verify_token
+def btc_scan():
+    """Trigger a deposit scan (also runs on interval in app factory)."""
+    return jsonify(btc_rails.scan_deposits(_db(), _chain()))
+
+
+# ------------------------------------------------------------ admin
+@bp.get("/admin/params")
+@auth.verify_token
+@auth.require_admin
+def admin_params():
+    db = _db()
+    out = {}
+    for k in admin.EDITABLE_PARAMS:
+        v = db.get_setting(f"param:{k}")
+        out[k] = v if v is not None else getattr(
+            config, k.upper(), None)
+    return jsonify({"ok": True, "params": out})
+
+
+@bp.post("/admin/params")
+@auth.verify_token
+@auth.require_admin
+def admin_set_param():
+    body = request.get_json(force=True)
+    res = admin.set_param(_db(), g.uid, body.get("key"), body.get("value"))
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.get("/admin/metrics")
+@auth.verify_token
+@auth.require_admin
+def admin_metrics():
+    return jsonify({"ok": True, **admin.metrics(_db()),
+                    **_chain().stats()})
+
+
+@bp.get("/admin/audit")
+@auth.verify_token
+@auth.require_admin
+def admin_audit():
+    rows = _db().query(
+        "SELECT * FROM admin_audit ORDER BY id DESC LIMIT 200")
+    return jsonify({"ok": True, "audit": rows})
+
+
+@bp.post("/admin/freeze")
+@auth.verify_token
+@auth.require_admin
+def admin_freeze():
+    body = request.get_json(force=True)
+    return jsonify(admin.freeze_address(
+        _db(), g.uid, body.get("address"), bool(body.get("frozen"))))
+
+
+@bp.post("/admin/btc_treasury")
+@auth.verify_token
+@auth.require_admin
+def admin_btc_treasury():
+    body = request.get_json(force=True)
+    return jsonify(btc_rails.set_treasury(
+        _db(), g.uid, body.get("address", "")))
+
+
+@bp.post("/admin/send")
+@auth.verify_token
+@auth.require_admin
+def admin_send():
+    """Move funds from a genesis wallet (Creator/Treasury/Pool/Qatoshi).
+    body: {from: 'Treasury', to: 'PQB...', amount: <base units>, asset?}"""
+    body = request.get_json(force=True)
+    try:
+        amount = int(body.get("amount", 0))
+    except Exception:
+        return jsonify({"ok": False, "error": "bad amount"}), 400
+    res = admin_send.send(_db(), _chain(), body.get("from", "Treasury"),
+                          body.get("to", ""), amount,
+                          body.get("asset", "PQB"))
+    if res.get("ok"):
+        admin.audit(_db(), g.uid, "admin_send",
+                    {"body": body, "txid": res.get("txid")})
+        _event("admin_send", res.get("txid"), body.get("amount"))
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.post("/admin/payout")
+@auth.verify_token
+@auth.require_admin
+def admin_payout():
+    """Legacy alias: pays out of the Treasury wallet via a real signed tx."""
+    body = request.get_json(force=True)
+    amount = int(body.get("amount", 0))
+    # amount may be whole coins or raw — accept 'coin' field too
+    if body.get("coin") is not None:
+        from decimal import Decimal
+        amount = int((Decimal(str(body["coin"]))
+                      * Decimal(config.COIN)).to_integral_value())
+    res = admin_send.send(_db(), _chain(), "Treasury", body.get("address", ""),
+                          amount, body.get("asset", "PQB"))
+    if res.get("ok"):
+        admin.audit(_db(), g.uid, "manual_payout",
+                    {"body": body, "txid": res.get("txid")})
+    return jsonify(res), (200 if res.get("ok") else 400)

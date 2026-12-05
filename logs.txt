@@ -1,0 +1,49 @@
+orderofanarchy@qcoin-vm:~$ sudo mv /tmp/routes.py /home/modda/BitCoin/BitCoin/app/routes.py
+orderofanarchy@qcoin-vm:~$ sudo chown modda:modda /home/modda/BitCoin/BitCoin/app/routes.py
+orderofanarchy@qcoin-vm:~$ sudo systemctl restart qcoin
+orderofanarchy@qcoin-vm:~$ journalctl -u qcoin --since "5 minutes ago"
+-- Journal begins at Wed 2025-07-30 21:39:17 UTC, ends at Wed 2025-08-06 04:04:44 UTC. --
+Aug 06 03:59:59 qcoin-vm python[3166]: 2025-08-06 03:59:59,196 DEBUG: Looking up "https://www.googleapis.com/robot/v1/>
+Aug 06 03:59:59 qcoin-vm python[3166]: 2025-08-06 03:59:59,197 DEBUG: Current age based on date: 2248
+Aug 06 03:59:59 qcoin-vm python[3166]: 2025-08-06 03:59:59,198 DEBUG: Freshness lifetime from max-age: 20288
+Aug 06 03:59:59 qcoin-vm python[3166]: 2025-08-06 03:59:59,198 DEBUG: The response is "fresh", returning cached respon>
+Aug 06 03:59:59 qcoin-vm python[3166]: 2025-08-06 03:59:59,198 DEBUG: 20288 > 2248
+Aug 06 03:59:59 qcoin-vm python[3166]: 2025-08-06 03:59:59,302 INFO: [REWARD_DEBUG] get_block_reward for index 3 calcu>
+Aug 06 04:00:29 qcoin-vm python[3166]: 2025-08-06 04:00:29,446 DEBUG: Looking up "https://www.googleapis.com/robot/v1/>
+Aug 06 04:00:29 qcoin-vm python[3166]: 2025-08-06 04:00:29,447 DEBUG: Current age based on date: 2278
+Aug 06 04:00:29 qcoin-vm python[3166]: 2025-08-06 04:00:29,447 DEBUG: Freshness lifetime from max-age: 20288
+Aug 06 04:00:29 qcoin-vm python[3166]: 2025-08-06 04:00:29,447 DEBUG: The response is "fresh", returning cached respon>
+Aug 06 04:00:29 qcoin-vm python[3166]: 2025-08-06 04:00:29,447 DEBUG: 20288 > 2278
+Aug 06 04:00:29 qcoin-vm python[3166]: 2025-08-06 04:00:29,548 INFO: [REWARD_DEBUG] get_block_reward for index 3 calcu>
+Aug 06 04:00:59 qcoin-vm python[3166]: 2025-08-06 04:00:59,742 DEBUG: Looking up "https://www.googleapis.com/robot/v1/>
+Aug 06 04:00:59 qcoin-vm python[3166]: 2025-08-06 04:00:59,744 DEBUG: Current age based on date: 2308
+Aug 06 04:00:59 qcoin-vm python[3166]: 2025-08-06 04:00:59,744 DEBUG: Freshness lifetime from max-age: 20288
+Aug 06 04:00:59 qcoin-vm python[3166]: 2025-08-06 04:00:59,745 DEBUG: The response is "fresh", returning cached respon>
+Aug 06 04:00:59 qcoin-vm python[3166]: 2025-08-06 04:00:59,745 DEBUG: 20288 > 2308
+Aug 06 04:00:59 qcoin-vm python[3166]: 2025-08-06 04:00:59,855 INFO: [REWARD_DEBUG] get_block_reward for index 3 calcu>
+Aug 06 04:04:37 qcoin-vm systemd[1]: Stopping Q-Coin Flask Application...
+Aug 06 04:04:37 qcoin-vm systemd[1]: qcoin.service: Succeeded.
+Aug 06 04:04:37 qcoin-vm systemd[1]: Stopped Q-Coin Flask Application.
+Aug 06 04:04:37 qcoin-vm systemd[1]: qcoin.service: Consumed 3.532s CPU time.
+Aug 06 04:04:37 qcoin-vm systemd[1]: Started Q-Coin Flask Application.
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,572 INFO: --- Blockchain Initialization Start ---
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,634 INFO: Firebase Admin SDK initialized successfully.
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,635 INFO: Attempting to load blockchain from Firestore...
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,635 INFO: Loading blockchain from Firestore...
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,805 DEBUG: Starting new HTTPS connection (1): oauth2.google>
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,830 DEBUG: https://oauth2.googleapis.com:443 "POST /token H>
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,894 INFO: [LOAD_FROM_FIRESTORE] Loaded block 1. Reward: 106>
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,894 INFO: [LOAD_FROM_FIRESTORE] Loaded block 2. Reward: 110>
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,894 INFO: Blockchain loaded from Firestore. 2 blocks found.
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,894 INFO: Initial total_coins_mined calculated: 21734.0
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,933 INFO: Loaded 2 UTXOs from Firestore.
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,933 INFO: Loading RHD20 balances from Firestore...
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,978 INFO: Loaded 0 RHD20 balance entries.
+Aug 06 04:04:43 qcoin-vm python[3792]: 2025-08-06 04:04:43,978 INFO: Loading QRC20 data from Firestore...
+Aug 06 04:04:44 qcoin-vm python[3792]: 2025-08-06 04:04:44,026 INFO: Loaded 0 QRC20 tokens into registry.
+Aug 06 04:04:44 qcoin-vm python[3792]: 2025-08-06 04:04:44,073 INFO: Loaded QRC20 balances for 0 tokens.
+Aug 06 04:04:44 qcoin-vm python[3792]: 2025-08-06 04:04:44,205 INFO: Escrow monitoring thread started.
+Aug 06 04:04:44 qcoin-vm python[3792]: 2025-08-06 04:04:44,210 INFO: Serving on http://0.0.0.0:5000
+Aug 06 04:04:44 qcoin-vm python[3792]: /home/modda/BitCoin/BitCoin/qcoin_venv/lib/python3.9/site-packages/google/cloud>
+Aug 06 04:04:44 qcoin-vm python[3792]:   return query.where(field_path, op_string, value)
+lines 12-44/44 (END)

@@ -1,0 +1,7 @@
+flask==3.0.0
+flask-cors==4.0.0
+firebase-admin==6.5.0
+ecdsa==0.18.0
+base58==2.1.1
+requests==2.31.0
+google-cloud-firestore==2.14.0
