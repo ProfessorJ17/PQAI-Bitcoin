@@ -1,0 +1,17 @@
+[Unit]
+Description=Q-Coin P2P Node Service
+After=network.target
+
+[Service]
+User=modda
+Group=modda
+WorkingDirectory=/home/modda/BitCoin/BitCoin
+EnvironmentFile=/home/modda/BitCoin/BitCoin/.env
+ExecStart=/home/modda/BitCoin/BitCoin/qcoin_venv/bin/python3 /home/modda/BitCoin/BitCoin/node.py
+Restart=always
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

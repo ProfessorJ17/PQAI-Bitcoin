@@ -1,0 +1,20 @@
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Pytest cache
+.pytest_cache/
+
+# Logs
+*.log
+
+# Node modules
+node_modules/
+
+# Virtual environment
+qcoin_venv/
+
+# Executables and archives
+*.exe
+*.zip

@@ -1,0 +1,25 @@
+[Unit]
+Description=Gunicorn instance to serve Q-Coin
+After=network.target
+
+[Service]
+User=modda
+Group=www-data
+UMask=0007
+WorkingDirectory=/home/modda/BitCoin/BitCoin
+# This is the key fix: systemd will create /run/gunicorn and set its owner to modda:modda
+RuntimeDirectory=gunicorn
+# This is the correct way to load environment variables
+EnvironmentFile=/home/modda/BitCoin/BitCoin/.env
+# Gunicorn will now bind its socket in the directory created by systemd
+ExecStart=/home/modda/BitCoin/BitCoin/qcoin_venv/bin/gunicorn --workers 3 --bind 127.0.0.1:8000 main:app
+ExecStop=/bin/kill -s TERM $MAINPID
+ExecReload=/bin/kill -s HUP $MAINPID
+KillMode=mixed
+TimeoutStopSec=5
+PrivateTmp=true
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

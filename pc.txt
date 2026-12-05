@@ -1,0 +1,7 @@
+Compute Engine API	575	0	167	730	
+Cloud Monitoring API					
+Cloud OS Login API					
+Cloud Resource Manager API					
+Dialogflow API					
+Identity Toolkit API					
+Network Management API	

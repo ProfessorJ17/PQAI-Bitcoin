@@ -1,0 +1,76 @@
+C:/GeminiCLI/BitCoin/
+├───app.py: Main Flask application file, handles web routes and integrates blockchain logic.
+├───btc.py: Contains the core blockchain logic, including block creation, hashing, and difficulty adjustment.
+├───firebaserules.txt: Firebase security rules for the QCoin project.
+├───Framework.txt: (Description needed - likely related to project framework or setup)
+├───info.txt: (Description needed - likely general information or notes)
+├───minechain.txt: (Description needed - possibly related to mining process or chain data)
+├───miningerror.log: Log file for mining-related errors.
+├───miningerror.txt: Text file for mining-related errors or notes.
+├───network.py: Handles peer-to-peer networking for the blockchain.
+├───package-lock.json: Records the exact versions of npm package dependencies.
+├───package.json: Defines project metadata and lists npm dependencies.
+├───qcoin-mainnet-firebase-adminsdk-fbsvc-05bc8c6e51.json: Firebase Admin SDK private key for authentication.
+├───README.md: Project README file (Markdown format).
+├───README2.md: Another README file.
+├───server_debug.log: Debug log for the server.
+├───stripe_1.28.0_windows_x86_64.zip: Stripe CLI executable for Windows.
+├───test_wallet.py: Unit tests for the wallet functionality.
+├───wallet.py: Handles wallet operations, including key generation, signing, and address management.
+├───whitepaper.md: QCoin whitepaper (Markdown format).
+├───__pycache__/ : Directory for Python bytecode cache files.
+│   ├───btc.cpython-312.pyc: Compiled Python bytecode for btc.py.
+│   ├───network.cpython-312.pyc: Compiled Python bytecode for network.py.
+│   └───wallet.cpython-312.pyc: Compiled Python bytecode for wallet.py.
+├───node_modules/ : Contains third-party JavaScript libraries and dependencies installed by npm.
+│   ├───bn.js/ : (JavaScript library)
+│   ├───brorand/ : (JavaScript library)
+│   ├───elliptic/ : Elliptic curve cryptography library for JavaScript.
+│   ├───hash.js/ : (JavaScript library)
+│   ├───hmac-drbg/ : (JavaScript library)
+│   ├───inherits/ : (JavaScript library)
+│   ├───minimalistic-assert/ : (JavaScript library)
+│   ├───minimalistic-crypto-utils/ : (JavaScript library)
+│   └───.package-lock.json: (npm internal file)
+├───qcoin_venv/ : Python virtual environment for the project.
+│   ├───pyvenv.cfg: Configuration file for the virtual environment.
+│   ├───Include/ : Contains C header files for Python development (usually empty in a typical venv).
+│   ├───Lib/ : Contains Python libraries for the virtual environment.
+│   │   └───site-packages/ : Installed Python packages for the virtual environment. (Contains many subdirectories for various Python libraries like firebase-admin, flask, requests, etc.)
+│   └───Scripts/ : Executable scripts for the virtual environment (e.g., activate, python.exe, pip.exe).
+│       ├───activate: Script to activate the virtual environment (bash/zsh).
+│       ├───activate.bat: Script to activate the virtual environment (Windows Command Prompt).
+│       ├───Activate.ps1: Script to activate the virtual environment (PowerShell).
+│       ├───deactivate.bat: Script to deactivate the virtual environment (Windows Command Prompt).
+│       ├───doesitcache.exe: (Executable)
+│       ├───falcon-bench.exe: (Executable)
+│       ├───falcon-inspect-app.exe: (Executable)
+│       ├───falcon-print-routes.exe: (Executable)
+│       ├───fixup_firestore_admin_v1_keywords.py: Python script for Firestore admin keywords.
+│       ├───fixup_firestore_v1_keywords.py: Python script for Firestore keywords.
+│       ├───flask.exe: Executable for Flask.
+│       ├───httpx.exe: Executable for httpx.
+│       ├───normalizer.exe: (Executable)
+│       ├───pip.exe: Executable for pip package installer.
+│       ├───pip3.12.exe: Version-specific executable for pip.
+│       ├───pip3.exe: Version-specific executable for pip.
+│       ├───pyrsa-decrypt.exe: (Executable)
+│       ├───pyrsa-encrypt.exe: (Executable)
+│       ├───pyrsa-keygen.exe: (Executable)
+│       ├───pyrsa-priv2pub.exe: (Executable)
+│       ├───pyrsa-sign.exe: (Executable)
+│       ├───pyrsa-verify.exe: (Executable)
+│       ├───python.exe: Python interpreter executable.
+│       ├───pythonw.exe: Python interpreter executable (no console).
+│       └───__pycache__/ : Python bytecode cache for scripts.
+│           ├───fixup_firestore_admin_v1_keywords.cpython-312.pyc: Compiled Python bytecode.
+│           └───fixup_firestore_v1_keywords.cpython-312.pyc: Compiled Python bytecode.
+├───stripecli/ : Contains the Stripe CLI executable.
+│   └───stripe.exe: Stripe command-line interface executable.
+└───templates/ : Contains HTML template files for the web interface.
+    ├───account.html: HTML template for user account page.
+    ├───coins_plus.html: HTML template for purchasing QCoin.
+    ├───Mainframe.html: Main HTML template for the QCoin web interface.
+    ├───market.html: HTML template for the QCoin market page.
+    ├───pc.txt: Text file for debugging output and notes.
+    └───timechain_data.html: HTML template for displaying timechain data.
