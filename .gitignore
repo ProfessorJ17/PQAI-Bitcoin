@@ -24,3 +24,4 @@ stripecli/
 *.zip
 setup_service.sh
 VIEWONLY/app2.py
+install-pqb-tunnel.bat

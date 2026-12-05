@@ -131,9 +131,11 @@ adopt them automatically while history keeps verifying.
 
 ## Payments
 
-- **Stripe** — RHD sales ($5) and direct PQB checkout. Webhook-verified
-  crediting only; session-ID idempotency prevents double-payouts on retries.
-  PQB payouts spend real Treasury UTXOs — no minting from thin air.
+- **Stripe** — RHD membership vouchers ($5) and PQB digital-credit top-ups,
+  framed as stored-value digital goods. Webhook-verified crediting only;
+  session-ID idempotency prevents double-payouts on retries. PQB payouts
+  spend real Treasury UTXOs — no minting from thin air. Raw coin sales route
+  through the trustless BTC rails instead.
 - **BTC rails** — send BTC to the treasury address with an
   `OP_RETURN: pqbc:<your-PQB-address>` memo; credited after 2 confirmations at
   the `pqb_usd_price` oracle (BTC price from CoinGecko, cached).

@@ -10,10 +10,14 @@ class QCoinApp {
         const storedApiBase = localStorage.getItem('pqbit_api_base');
         const globalApiBase = (window.__QCOIN_CONFIG__ && window.__QCOIN_CONFIG__.apiBase) || null;
         // PQ-Bitcoin: compat shim serves the legacy response shapes;
-        // real endpoints live under /api/pqbit (see app.pqbitBase)
-        this.apiBase = (storedApiBase || globalApiBase || (window.location.origin + '/api/pqbit/compat')).replace(/\/+$/,'') ;
+        // real endpoints live under /api/pqbit (see app.pqbitBase).
+        // On GitHub Pages (static host) the API lives on the tunnel domain.
+        const isStaticHost = /(^|\.)github\.io$/.test(location.hostname);
+        const API_ORIGIN = isStaticHost
+            ? 'https://pqb.caimeo-ai.online' : window.location.origin;
+        this.apiBase = (storedApiBase || globalApiBase || (API_ORIGIN + '/api/pqbit/compat')).replace(/\/+$/,'') ;
         const cfg = window.__QCOIN_CONFIG__ || {};
-        this.pqbitBase = (cfg.pqbitBase || cfg.apiBase?.replace(/\/compat\/?$/, '') || (window.location.origin + '/api/pqbit')).replace(/\/+$/,'');
+        this.pqbitBase = (cfg.pqbitBase || cfg.apiBase?.replace(/\/compat\/?$/, '') || (API_ORIGIN + '/api/pqbit')).replace(/\/+$/,'');
         this.caps = null;
 
         this.stripe = null;
