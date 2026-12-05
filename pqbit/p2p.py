@@ -165,6 +165,17 @@ def p2p_txproof(txid):
     })
 
 
+@bp.get("/verify")
+def p2p_verify():
+    """Public chain audit — anyone can check any node is honest.
+
+    Recomputes every block hash, verifies prev-hash linkage genesis→tip,
+    and checks supply conservation. Returns ok:false with the exact
+    failing check if the node's state is corrupt or tampered.
+    """
+    return jsonify(_chain().verify_integrity())
+
+
 @bp.get("/peers")
 def p2p_peers():
     return jsonify({"ok": True, "role": config.ROLE,
