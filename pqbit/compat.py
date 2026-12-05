@@ -43,6 +43,17 @@ def _user_addrs(uid):
     return out
 
 
+def _amt(o):
+    """Output/payout amounts are integer strings on the wire; coerce safely."""
+    try:
+        return int(o.get("amount") or 0)
+    except (TypeError, ValueError):
+        try:
+            return int(Decimal(str(o.get("amount"))))
+        except Exception:
+            return 0
+
+
 def _coin(base_units):
     return float((Decimal(int(base_units)) / Decimal(config.COIN))
                  .quantize(Decimal("0.000000000001")))
@@ -213,7 +224,7 @@ def chain_blocks():
         except Exception:
             b = {}
         payouts = (b.get("coinbase") or {}).get("payouts") or []
-        reward = sum(p.get("amount", 0) for p in payouts
+        reward = sum(_amt(p) for p in payouts
                      if p.get("asset", "PQB") == "PQB")
         out.append({
             "height": r["height"],
@@ -239,7 +250,7 @@ def chain_transactions():
         except Exception:
             tx = {}
         outs = tx.get("outputs", [])
-        amt = sum(o.get("amount", 0) for o in outs
+        amt = sum(_amt(o) for o in outs
                   if o.get("asset", "PQB") == "PQB")
         out.append({
             "hash": r["txid"],

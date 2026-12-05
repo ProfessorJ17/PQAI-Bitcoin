@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ℚ PQB Explorer — PQAI-Bitcoin</title>
+<meta name="description" content="Block explorer for PQAI-Bitcoin (PQB) — a pure post-quantum cryptocurrency secured by ML-DSA and SHA3.">
+<style>
+  :root {
+    --bg: #0a0a12; --panel: #12121e; --border: #23233a;
+    --text: #e8e8f2; --muted: #8a8aa3; --accent: #7c6cff; --accent2: #4dd0e1;
+    --green: #3ddc97; --amber: #ffb454; --red: #ff6b6b;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+  header { border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .logo { width: 34px; height: 34px; }
+  h1 { font-size: 1.15rem; font-weight: 700; letter-spacing: .5px; }
+  h1 span { color: var(--accent); }
+  .badge { font-size: .68rem; padding: 3px 10px; border-radius: 20px; background: rgba(124,108,255,.15); color: var(--accent2); border: 1px solid rgba(124,108,255,.35); text-transform: uppercase; letter-spacing: 1px; }
+  .net { margin-left: auto; font-size: .75rem; color: var(--muted); display: flex; gap: 10px; align-items: center; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; padding: 20px 24px; }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .stat .label { font-size: .68rem; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-bottom: 6px; }
+  .stat .value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .sub { font-size: .72rem; color: var(--muted); margin-top: 3px; }
+  main { padding: 0 24px 40px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab { background: var(--panel); border: 1px solid var(--border); color: var(--muted); padding: 8px 18px; border-radius: 8px; cursor: pointer; font-size: .85rem; transition: all .15s; }
+  .tab:hover { color: var(--text); border-color: var(--accent); }
+  .tab.active { background: rgba(124,108,255,.15); color: var(--accent2); border-color: var(--accent); }
+  .searchbar { display: flex; gap: 10px; margin-bottom: 18px; }
+  .searchbar input { flex: 1; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; color: var(--text); font-size: .9rem; font-family: monospace; outline: none; }
+  .searchbar input:focus { border-color: var(--accent); }
+  .searchbar button { background: var(--accent); border: none; color: #fff; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: .85rem; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  th { text-align: left; font-size: .68rem; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--border); background: rgba(255,255,255,.02); }
+  td { padding: 10px 14px; font-size: .82rem; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(124,108,255,.05); }
+  a { color: var(--accent2); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .mono { font-family: 'Consolas', monospace; font-size: .78rem; }
+  .hash { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+  .detail { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 18px; }
+  .detail h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-bottom: 14px; }
+  .kv { display: grid; grid-template-columns: 160px 1fr; gap: 8px 16px; font-size: .85rem; }
+  .kv .k { color: var(--muted); }
+  .kv .v { font-family: 'Consolas', monospace; word-break: break-all; }
+  .empty { text-align: center; color: var(--muted); padding: 40px; font-size: .9rem; }
+  .badge-small { font-size: .65rem; padding: 2px 8px; border-radius: 12px; background: rgba(61,220,151,.12); color: var(--green); }
+  footer { text-align: center; padding: 24px; color: var(--muted); font-size: .75rem; border-top: 1px solid var(--border); }
+  footer a { color: var(--accent); }
+  .refresh-note { font-size: .72rem; color: var(--muted); margin-left: auto; }
+</style>
+</head>
+<body>
+
+<header>
+  <svg class="logo" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="30" stroke="#7c6cff" stroke-width="3"/><text x="32" y="42" text-anchor="middle" font-size="30" fill="#e8e8f2" font-family="serif" font-weight="bold">ℚ</text></svg>
+  <h1>PQAI-Bitcoin <span>Explorer</span></h1>
+  <span class="badge">Pure PQ · FIPS 204/203</span>
+  <div class="net">
+    <span class="dot" id="netdot"></span>
+    <span id="netlabel">connecting…</span>
+    <span class="refresh-note" id="refreshed"></span>
+  </div>
+</header>
+
+<div class="stats" id="stats">
+  <div class="stat"><div class="label">Block Height</div><div class="value" id="s-height">—</div></div>
+  <div class="stat"><div class="label">Epoch</div><div class="value" id="s-epoch">—</div><div class="sub">3-second windows</div></div>
+  <div class="stat"><div class="label">PQB Supply</div><div class="value" id="s-supply">—</div><div class="sub">of 1,000,000,000 cap</div></div>
+  <div class="stat"><div class="label">Miners (epoch)</div><div class="value" id="s-miners">—</div><div class="sub" id="s-shares"></div></div>
+  <div class="stat"><div class="label">Mempool</div><div class="value" id="s-mempool">—</div></div>
+  <div class="stat"><div class="label">Network</div><div class="value" style="font-size:.95rem" id="s-net">—</div></div>
+</div>
+
+<main>
+  <div class="searchbar">
+    <input id="q" placeholder="Search txid, block hash, or PQB address…" spellcheck="false">
+    <button onclick="doSearch()">Search</button>
+  </div>
+  <div class="tabs">
+    <div class="tab active" data-tab="blocks" onclick="setTab('blocks')">Blocks</div>
+    <div class="tab" data-tab="txs" onclick="setTab('txs')">Transactions</div>
+    <div class="tab" data-tab="detail" onclick="setTab('detail')">Detail</div>
+  </div>
+  <div id="content"><div class="empty">Loading…</div></div>
+</main>
+
+<footer>
+  PQAI-Bitcoin · pure post-quantum ledger · ML-DSA signatures · ML-KEM-768 · SHA3 · <a href="https://github.com/ProfessorJ17/PQAI-Bitcoin">GitHub</a>
+</footer>
+
+<script>
+const API = location.hostname.endsWith('github.io')
+  ? 'https://pqb.caimeo-ai.online'
+  : location.origin;
+const BASE = API + '/api/pqbit';
+const COMPAT = BASE + '/compat';
+let tab = 'blocks';
+
+async function j(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+const fmt = n => n == null ? '—' : Number(n).toLocaleString(undefined, {maximumFractionDigits: 8});
+const ts = ms => ms ? new Date(ms).toLocaleString() : '—';
+const short = (s, n=14) => s && s.length > n ? s.slice(0,n)+'…' : (s||'—');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function loadStats() {
+  try {
+    const [stats, epoch, mp] = await Promise.all([
+      j(BASE+'/chain/stats'), j(BASE+'/epochs/current'), j(BASE+'/mempool')]);
+    const COIN = 1e12;
+    document.getElementById('s-height').textContent = fmt(stats.height);
+    document.getElementById('s-epoch').textContent = fmt(stats.epoch ?? epoch.epoch);
+    document.getElementById('s-supply').textContent = fmt((stats.issued||0)/COIN);
+    const miners = epoch.active_miners || [];
+    document.getElementById('s-miners').textContent = fmt(miners.length || stats.epoch_active_miners);
+    document.getElementById('s-shares').textContent = 'target ' + (epoch.target_bits ?? '—') + ' bits';
+    document.getElementById('s-mempool').textContent = (mp.txs||[]).length;
+    document.getElementById('s-net').textContent = stats.chain || 'PQB';
+    document.getElementById('netdot').style.background = 'var(--green)';
+    document.getElementById('netlabel').textContent = 'online';
+    document.getElementById('refreshed').textContent = 'updated ' + new Date().toLocaleTimeString();
+  } catch(e) {
+    document.getElementById('netdot').style.background = 'var(--red)';
+    document.getElementById('netlabel').textContent = 'API unreachable';
+  }
+}
+
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
+  if (t === 'blocks') loadBlocks();
+  else if (t === 'txs') loadTxs();
+}
+
+async function loadBlocks() {
+  const el = document.getElementById('content');
+  try {
+    const d = await j(COMPAT + '/chain/blocks?limit=50');
+    const blocks = d.blocks || d;
+    el.innerHTML = `<table><thead><tr><th>Height</th><th>Hash</th><th>Epoch</th><th>Reward (PQB)</th><th>Txs</th><th>Time</th></tr></thead><tbody>` +
+      blocks.map(b => `<tr>
+        <td><a href="#" onclick="showBlock(${b.height});return false">${b.height}</a></td>
+        <td class="mono"><a href="#" onclick="showBlock(${b.height});return false" title="${esc(b.hash)}">${short(b.hash,18)}</a></td>
+        <td>${fmt(b.epoch)}</td><td>${fmt(b.reward)}</td><td>${b.txCount ?? '—'}</td><td>${ts(b.timestamp)}</td>
+      </tr>`).join('') + `</tbody></table>`;
+  } catch(e) { el.innerHTML = `<div class="empty">Failed to load blocks: ${esc(e.message)}</div>`; }
+}
+
+async function loadTxs() {
+  const el = document.getElementById('content');
+  try {
+    const d = await j(COMPAT + '/chain/transactions?limit=50');
+    const txs = d.txs || d.transactions || d;
+    el.innerHTML = `<table><thead><tr><th>Txid</th><th>Height</th><th>Amount (PQB)</th><th>Time</th></tr></thead><tbody>` +
+      (Array.isArray(txs) ? txs : []).map(t => `<tr>
+        <td class="mono"><a href="#" onclick="showTx('${esc(t.hash||t.txid)}');return false" title="${esc(t.hash||t.txid)}">${short(t.hash||t.txid,20)}</a></td>
+        <td>${fmt(t.height)}</td><td>${fmt(t.amount)}</td><td>${ts(t.timestamp)}</td>
+      </tr>`).join('') + `</tbody></table>`;
+  } catch(e) { el.innerHTML = `<div class="empty">Failed to load transactions: ${esc(e.message)}</div>`; }
+}
+
+async function showTx(txid) {
+  tab = 'detail';
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === 'detail'));
+  const el = document.getElementById('content');
+  el.innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    const d = await j(BASE + '/tx/' + encodeURIComponent(txid));
+    const tx = d.tx || d;
+    const raw = typeof tx.data_json === 'string' ? JSON.parse(tx.data_json) : (tx.data || tx);
+    const ins = (raw.inputs||[]).map(i => `<div class="kv"><span class="k">in</span><span class="v">${esc(i.address||i.prev_txid||JSON.stringify(i).slice(0,120))} · ${fmt(i.amount)}</span></div>`).join('') || '<div class="k">coinbase / none</div>';
+    const outs = (raw.outputs||[]).map(o => `<div class="kv"><span class="k">out</span><span class="v">${esc(o.address)} · <b>${fmt(o.amount)} ${esc(o.asset||'PQB')}</b></span></div>`).join('') || '<div class="k">none</div>';
+    el.innerHTML = `<div class="detail"><h3>Transaction ${esc(txid)}</h3>
+      <div class="kv">
+        <span class="k">Txid</span><span class="v">${esc(txid)}</span>
+        <span class="k">Height</span><span class="v">${fmt(tx.height)}</span>
+        <span class="k">Timestamp</span><span class="v">${ts((tx.timestamp||0)*1000)}</span>
+      </div></div>
+      <div class="detail"><h3>Inputs</h3>${ins}</div>
+      <div class="detail"><h3>Outputs</h3>${outs}</div>`;
+  } catch(e) { el.innerHTML = `<div class="empty">Tx not found or failed: ${esc(e.message)}</div>`; }
+}
+
+async function showBlock(height) {
+  tab = 'detail';
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === 'detail'));
+  const el = document.getElementById('content');
+  el.innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    // compat block list has reward/txCount; find this height in latest 100
+    const d = await j(COMPAT + '/chain/blocks?limit=100');
+    const b = (d.blocks||d).find(x => x.height === height);
+    if (!b) { el.innerHTML = '<div class="empty">Block not in latest 100</div>'; return; }
+    el.innerHTML = `<div class="detail"><h3>Block ${height}</h3>
+      <div class="kv">
+        <span class="k">Hash</span><span class="v">${esc(b.hash)}</span>
+        <span class="k">Epoch</span><span class="v">${fmt(b.epoch)}</span>
+        <span class="k">Reward</span><span class="v">${fmt(b.reward)} PQB</span>
+        <span class="k">Transactions</span><span class="v">${b.txCount ?? '—'}</span>
+        <span class="k">Timestamp</span><span class="v">${ts(b.timestamp)}</span>
+      </div></div>`;
+  } catch(e) { el.innerHTML = `<div class="empty">Failed: ${esc(e.message)}</div>`; }
+}
+
+async function doSearch() {
+  const q = document.getElementById('q').value.trim();
+  if (!q) return;
+  // PQB addresses start with PQB; txids/blocks are hex; try tx first then address
+  if (/^PQB/.test(q)) {
+    document.getElementById('content').innerHTML = `<div class="empty">Loading…</div>`;
+    try {
+      const d = await j(BASE + '/wallet/' + encodeURIComponent(q) + '/balance');
+      const b = d.balances || d;
+      document.getElementById('content').innerHTML = `<div class="detail"><h3>Address ${esc(q)}</h3>
+        <div class="kv">
+          <span class="k">PQB balance</span><span class="v"><b>${fmt(b.PQB ?? b.pqb)}</b></span>
+          <span class="k">RHD balance</span><span class="v"><b>${fmt(b.RHD ?? b.rhd)}</b></span>
+        </div></div>`;
+    } catch(e) { document.getElementById('content').innerHTML = `<div class="empty">Address lookup failed: ${esc(e.message)}</div>`; }
+    return;
+  }
+  showTx(q);
+}
+document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+
+loadStats(); loadBlocks();
+setInterval(loadStats, 10000);
+setInterval(() => { if (tab === 'blocks') loadBlocks(); else if (tab === 'txs') loadTxs(); }, 20000);
+</script>
+</body>
+</html>
