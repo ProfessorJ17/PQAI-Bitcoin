@@ -7,7 +7,7 @@ import os
 import threading
 import time
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 
 from pqbit import btc_rails, compat, config, envload, stripe_pay
 from pqbit.api import bp as pqbit_bp
@@ -79,6 +79,29 @@ def create_app(db_path=None):
 
     app.register_blueprint(pqbit_bp)
     app.register_blueprint(pqbit_compat_bp)
+
+    # ---- CORS: the SPA is static-hosted (GitHub Pages) while the API
+    # lives on the tunnel domain — browsers require explicit permission.
+    # Allowlist only; never '*', and only for this API's origins.
+    _ALLOWED_ORIGINS = {
+        "https://pqb.caimeo-ai.online",
+        "https://professorj17.github.io",
+        "http://localhost:5000", "http://127.0.0.1:5000",
+        "http://localhost:5173", "http://127.0.0.1:5173",
+    }
+
+    @app.after_request
+    def _cors(resp):
+        origin = request.headers.get("Origin", "")
+        if origin in _ALLOWED_ORIGINS:
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Vary"] = "Origin"
+            resp.headers["Access-Control-Allow-Methods"] = \
+                "GET,POST,OPTIONS"
+            resp.headers["Access-Control-Allow-Headers"] = \
+                "Authorization,Content-Type"
+            resp.headers["Access-Control-Max-Age"] = "600"
+        return resp
 
     @app.route("/health")
     def health():
