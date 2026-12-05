@@ -116,7 +116,8 @@ newbitcoin/             # the SPA (vanilla JS, no build step)
 └── index.html          # UI shell
 
 PQB.html                # single-file landing page (GitHub Pages)
-pqbit_app.py            # Flask factory — API + schedulers + BTC scanner
+explorer/               # block explorer SPA (GitHub Pages /explorer/)
+pqbit_app.py            # Flask factory — API + SPA + schedulers + BTC scanner
 ```
 
 **Auth:** Firebase Auth verifies identity *only* — the ledger never trusts
@@ -167,5 +168,13 @@ python pqbit_app.py          # serves on :5000
 python -m pqbit.miner --api http://localhost:5000 --miner PQB... --threads 4
 ```
 
-Frontend: open `newbitcoin/index.html` (or serve the folder statically).
-Set `window.__QCOIN_CONFIG__.pqbitBase` if the API isn't same-origin.
+Frontend: the Flask app serves the SPA same-origin — open
+`http://localhost:5000/` (or the tunnel URL) and everything works with no
+extra hosting. `newbitcoin/` can also be static-hosted (GitHub Pages);
+`app.js` auto-detects `*.github.io` and points at the API tunnel.
+Explorer: `explorer/index.html`, deployed to Pages at `/explorer/`.
+
+Live deployment: `https://pqb.caimeo-ai.online` (Cloudflare named tunnel →
+`:5000`) serves the SPA + API on one origin. `PQBMiner.exe` (PyInstaller
+build of `pqbit_miner.py`) runs the same miner standalone:
+`PQBMiner.exe --api https://pqb.caimeo-ai.online --miner PQB... --threads 4`.

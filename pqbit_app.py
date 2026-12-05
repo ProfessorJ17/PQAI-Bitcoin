@@ -107,6 +107,26 @@ def create_app(db_path=None):
     def health():
         return jsonify({"ok": True, "service": "pqbit"})
 
+    # ---- SPA: serve newbitcoin/ same-origin so the app works directly
+    # on the tunnel/domain URL (GitHub Pages remains an alternate host).
+    SPA_DIR = os.path.join(BASE_DIR, "newbitcoin")
+    SPA_FILES = {
+        "", "index.html", "app.js", "wallet.js", "mining.js",
+        "miningWorker.js", "pqcrypto.js", "crypto.js", "marketplace.js",
+        "styles.css",
+    }
+
+    @app.route("/")
+    @app.route("/<path:fname>")
+    def spa(fname=""):
+        from flask import send_from_directory
+        if fname in SPA_FILES:
+            return send_from_directory(SPA_DIR, fname or "index.html")
+        if fname.startswith("assets/") and ".." not in fname:
+            return send_from_directory(SPA_DIR, fname)
+        # unknown non-API path -> SPA shell (future client-side routes)
+        return send_from_directory(SPA_DIR, "index.html")
+
     return app
 
 
