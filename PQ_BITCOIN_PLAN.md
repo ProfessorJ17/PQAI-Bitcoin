@@ -6,7 +6,10 @@ Rhodium Tokens, BTC payment/conversion rails, and admin controls.
 
 **Working dir:** `C:\BitCoin` (QuantaChain backend = chain engine)
 **UI:** `C:\BitCoin\newbitcoin` (QCoin SPA + green `QCOIN\` theme)
-**Status:** Planning → Phase 0
+**Status:** Live — Phases 1–6 + 8 shipped and running on mainnet
+(height >130, real payouts, Stripe + BTC rails wired). Phase 7 partial:
+primary/follower replication + SPV proofs live (`pqbit/p2p.py`); true
+multi-writer PoP consensus remains future work.
 
 ---
 
@@ -203,13 +206,18 @@ Genesis block = block 0, timestamped, contains allocations as coinbase-style UTX
 | **4. Economy** | emission/halving, Rhodium token, Stripe checkout+webhook | `pqb/rhodium.py`, `pqb/stripe.py` |
 | **5. BTC rails** | treasury addr, watcher, conversion oracle, market page data | `pqb/btc.py`, `/api/btc/*` |
 | **6. Admin** | admin role, params, audit log, admin UI tab | `pqb/admin.py`, `admin.html` |
-| **7. P2P** | libp2p sidecar, gossip, light verification | `p2p/sidecar.js`, `pqb/p2p.py` |
-| **8. Polish/package** | miner exe rebuild, QCOIN skin wiring, docs | `QCoinMiner.spec` → `PQBMiner.spec` |
+| **7. P2P** | ✅ replication layer: snapshot+block sync, follower role, SPV txproof — multi-writer consensus pending | `pqbit/p2p.py`, `Chain.import_block`, `deploy/` |
+| **8. Polish/package** | ✅ PQBMiner.exe built, SPA served same-origin, explorer, repo cleaned | `pqbit_miner.py`, `explorer/`, `pqbit_app.py` SPA routes |
 | **9. Launch gate** | testnet mode, metrics dashboard, 10k-trade counter → publish | `/api/admin/metrics` |
 
-**Reused as-is:** Firebase Admin SDK, Stripe plumbing, wallet.py ECDSA/base58,
-miningWorker.js share submission, QCOIN green theme, deploy scripts
-(`qcoin.service`, `nginx.conf`, `setup_*.sh`), GCP VM.
+**Reused as-is:** Firebase Admin SDK (auth only), Stripe plumbing, miningWorker.js
+share submission, QCOIN green theme, GCP VM.
+
+**Built new (PQ-native):** ML-DSA/ML-KEM/SHA3 crypto (`pqbit/crypto.py`),
+PQ wallet (`newbitcoin/wallet.js` + `pqcrypto.js`), PoP consensus
+(`pqbit/chain.py`), P2P replication (`pqbit/p2p.py`), RHD redeem
+(`pqbit/redeem.py`), BTC rails (`pqbit/btc_rails.py`), process watchdog
+(`pqbit_watchdog.py`).
 
 **Retired/replaced:** Firestore-as-ledger (keeps auth only), in-memory state in
 `newbitcoin/main.py` (moved to own DB), stub endpoints (`p2p/create-checkout`,
