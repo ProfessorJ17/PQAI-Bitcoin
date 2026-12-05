@@ -451,11 +451,14 @@ Key modules:
 - `newbitcoin/pqcrypto.js` — browser SHA3-256/Keccak, canonical JSON, txids
 - `newbitcoin/wallet.js` — ML-DSA wallets, AES-GCM vault, signed txs
 - `newbitcoin/mining.js` — browser PoP share grinder
-- `pqbit/miner.py` — standalone miner client
+- `pqbit/miner.py` — standalone miner client (`pqbit_miner.py` → `PQBMiner.exe`)
+- `explorer/` — block explorer SPA (stats, blocks, txs, address lookup)
 
-Deployment: single-node reference (`pqbit_app.py`, port 5000), exposed via
-Cloudflare Tunnel; frontend static-hosted with CORS allowlist to the API
-origin.
+Deployment: single-node reference (`pqbit_app.py`, port 5000) serves both
+the REST API and the SPA same-origin; exposed via a Cloudflare named
+tunnel. The SPA/explorer are additionally static-hosted on GitHub Pages
+with a CORS allowlist to the API origin, so the app remains reachable even
+if the tunnel is down (read paths only — writes need the API).
 
 ---
 
