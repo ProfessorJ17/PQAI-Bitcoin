@@ -6,6 +6,7 @@ on:
     paths:
       - "PQB.html"
       - "newbitcoin/**"
+      - "explorer/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -43,6 +44,8 @@ jobs:
              newbitcoin/styles.css \
              site/
           cp -r newbitcoin/assets/. site/assets/
+          mkdir -p site/explorer
+          cp explorer/index.html site/explorer/
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
