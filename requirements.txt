@@ -64,3 +64,5 @@ urllib3
 waitress
 werkzeug
 wsproto
+kyber-py==1.0.1
+mnemonic==0.21

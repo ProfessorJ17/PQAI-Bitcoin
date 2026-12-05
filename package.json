@@ -1,6 +1,0 @@
-{
-  "dependencies": {
-    "elliptic": "^6.6.1",
-    "json-canonicalize": "^2.0.0"
-  }
-}
