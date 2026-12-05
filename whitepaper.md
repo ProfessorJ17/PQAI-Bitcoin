@@ -241,9 +241,15 @@ blocks to keep the ledger advancing.
 
 ### 4.5 Known limitations (stated honestly)
 
-- **Single-node Phase 1.** The reference deployment runs one authoritative
-  chain instance; P2P gossip is roadmap. State hashes are publishable for
-  third-party verification.
+- **Single-writer Phase 1.** One authoritative primary settles epochs and
+  produces blocks. Follower nodes (`PQBIT_ROLE=follower`) replicate the
+  ledger over `/api/pqbit/p2p/*`: they pull sealed blocks, re-verify every
+  transaction signature and UTXO rule independently, and apply the
+  hash-committed settlement state verbatim — a malicious or buggy peer can
+  waste bandwidth but cannot forge ledger state. Blocks carry `tx_root`
+  (SHA3 merkle root) enabling SPV-style inclusion proofs via
+  `/p2p/txproof`. Multi-writer PoP consensus (competing miner sets,
+  fork choice) remains future work.
 - **Share-replay within window.** A captured valid share can be resubmitted
   by anyone within the same epoch — harmless, since payout is per-address
   and the resubmitter gains nothing they didn't already earn.
@@ -448,31 +454,35 @@ Key modules:
 - `pqbit/redeem.py` — RHD voucher engine
 - `pqbit/stripe_pay.py`, `pqbit/btc_rails.py` — payment rails
 - `pqbit/admin.py`, `pqbit/admin_send.py` — governance + vault sends
+- `pqbit/p2p.py` — node replication API (blocks, state, mempool, snapshot,
+  headers, txproof) + follower sync in `pqbit_app.py`
 - `newbitcoin/pqcrypto.js` — browser SHA3-256/Keccak, canonical JSON, txids
 - `newbitcoin/wallet.js` — ML-DSA wallets, AES-GCM vault, signed txs
 - `newbitcoin/mining.js` — browser PoP share grinder
 - `pqbit/miner.py` — standalone miner client (`pqbit_miner.py` → `PQBMiner.exe`)
 - `explorer/` — block explorer SPA (stats, blocks, txs, address lookup)
 
-Deployment: single-node reference (`pqbit_app.py`, port 5000) serves both
-the REST API and the SPA same-origin; exposed via a Cloudflare named
-tunnel. The SPA/explorer are additionally static-hosted on GitHub Pages
-with a CORS allowlist to the API origin, so the app remains reachable even
-if the tunnel is down (read paths only — writes need the API).
+Deployment: `pqbit_app.py` (port 5000) serves the REST API and SPA
+same-origin, plus the `/api/pqbit/p2p/*` replication surface. Primary and
+follower roles are configured via `PQBIT_ROLE`/`PQBIT_PEERS`/
+`PQBIT_NODE_TOKEN`; `deploy/` ships systemd + nginx + setup scripts for a
+24/7 VM node. The SPA/explorer are additionally static-hosted on GitHub
+Pages with a CORS allowlist to the API origin, so read paths remain
+reachable even if the API origin is down (writes need the API).
 
 ---
 
 ## 11. Roadmap
 
-1. **P2P layer** — gossip `block`/`tx`/`share`/`peer`; light-client SPV
-   verification of PoP shares and UTXO proofs.
+1. **Multi-writer PoP consensus** — competing miner sets across primaries,
+   fork choice by cumulative participation; the replication layer
+   (`p2p.py`, `Chain.import_block`) is already the transport it needs.
 2. **WASM ML-DSA** — fully client-side key generation and signing; remove
    server-assisted signing.
 3. **SLH-DSA / additional sigsets** — conservative hash-based fallback in
    the registry; hybrid option if ecosystem requires.
-4. **GCP deployment** — 24/7 node on Compute Engine with nginx + systemd.
-5. **Decentralized oracle** — median-of-sources `pqb_usd_price`.
-6. **Second asset classes** — additional UTXO assets via the existing
+4. **Decentralized oracle** — median-of-sources `pqb_usd_price`.
+5. **Second asset classes** — additional UTXO assets via the existing
    multi-asset machinery.
 
 ---

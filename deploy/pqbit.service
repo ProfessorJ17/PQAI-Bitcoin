@@ -1,0 +1,23 @@
+[Unit]
+Description=PQAI-Bitcoin node (Flask API + SPA + PoP scheduler)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pqbit
+Group=pqbit
+WorkingDirectory=/opt/pqbit
+Environment=PQBIT_PORT=5000
+# Role is set in pqbit/.env: PQBIT_ROLE=primary (or follower + PQBIT_PEERS)
+ExecStart=/opt/pqbit/venv/bin/python /opt/pqbit/pqbit_app.py
+Restart=always
+RestartSec=5
+# hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/pqbit/data
+
+[Install]
+WantedBy=multi-user.target

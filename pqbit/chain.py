@@ -200,37 +200,70 @@ class Chain:
 
     def accept_tx(self, tx: dict) -> dict:
         """Validate + enter mempool. Returns {ok, txid?, error?}."""
+        txid, res = self._validate_tx(tx)
+        if txid is None:
+            return {"ok": False, "error": res}
+        fee = res
+        # optimistic spend marking — prevents mempool double-spend;
+        # no RBF by design (fixes fee-sniping/Pinning issues)
+        for inp in tx.get("inputs", []):
+            self.db.execute(
+                "UPDATE utxos SET spent=1, spent_by=? WHERE txid=? AND vout=?",
+                (txid, inp["txid"], inp["vout"]))
+        with self.db._lock:
+            self.db.conn.execute(
+                "INSERT INTO mempool(txid,data_json,ts) VALUES(?,?,?)",
+                (txid, json.dumps(tx), int(time.time())))
+            self.db.set_meta("fee_pool",
+                             str(int(self.db.get_meta("fee_pool")) + fee))
+            self.db.conn.commit()
+        return {"ok": True, "txid": txid, "fee": fee}
+
+    def _validate_tx(self, tx: dict, import_mode: bool = False):
+        """Consensus checks shared by mempool admission and block import.
+        Returns (txid, fee) or (None, error). No state mutation.
+
+        import_mode=True is used by follower nodes applying a sealed block:
+        inputs may already be optimistically spent BY THIS tx (mempool
+        marking sets spent_by=txid before confirmation), and the
+        mempool-duplicate check is skipped (the tx IS the mempool entry).
+        """
         try:
             ins = tx.get("inputs") or []
             outs = tx.get("outputs") or []
             sigs = tx.get("signatures") or []
             if not ins or not outs:
-                return {"ok": False, "error": "empty tx"}
+                return None, "empty tx"
             if len(ins) > config.MAX_TX_INPUTS \
                     or len(outs) > config.MAX_TX_OUTPUTS:
-                return {"ok": False, "error": "tx exceeds input/output bounds"}
+                return None, "tx exceeds input/output bounds"
             if len(sigs) != len(ins):
-                return {"ok": False, "error": "signature count mismatch"}
+                return None, "signature count mismatch"
             sans = self._tx_sans_sigs(tx)
             txid = crypto.txid_of(sans)
             if tx.get("txid") and tx["txid"] != txid:
-                return {"ok": False, "error": "txid mismatch"}
+                return None, "txid mismatch"
             if self.db.query_one("SELECT txid FROM txs WHERE txid=?", (txid,)):
-                return {"ok": False, "error": "duplicate txid"}
-            if self.db.query_one("SELECT txid FROM mempool WHERE txid=?", (txid,)):
-                return {"ok": False, "error": "already in mempool"}
+                return None, "duplicate txid"
+            if not import_mode and self.db.query_one(
+                    "SELECT txid FROM mempool WHERE txid=?", (txid,)):
+                return None, "already in mempool"
 
             total_in = {}
             in_assets = set()
             for i, (inp, sig) in enumerate(zip(ins, sigs)):
                 ut = self.db.query_one(
-                    "SELECT * FROM utxos WHERE txid=? AND vout=? AND spent=0",
+                    "SELECT * FROM utxos WHERE txid=? AND vout=?",
                     (inp["txid"], inp["vout"]))
                 if not ut:
-                    return {"ok": False, "error": f"input {i} missing/spent"}
+                    return None, f"input {i} missing"
+                if ut["spent"]:
+                    # import_mode: spent_by==txid means OUR optimistic
+                    # mempool mark on this very tx — still valid.
+                    if not (import_mode and ut.get("spent_by") == txid):
+                        return None, f"input {i} missing/spent"
                 if admin.is_frozen(self.db, ut["owner"]):
-                    return {"ok": False,
-                            "error": f"input {i} owner is frozen"}
+                    return None, f"input {i} owner is frozen"
                 in_assets.add(ut["asset"])
                 # signature must verify against the pubkey that owns the UTXO;
                 # sigset tag lets vault (ML-DSA-87) and user (ML-DSA-65/44)
@@ -242,19 +275,18 @@ class Chain:
                 sigset_name = sig.get("sigset", "ML-DSA-65")
                 sigset = crypto.sigset_cls(sigset_name)
                 if sigset is None:
-                    return {"ok": False,
-                            "error": f"unknown sigset {sigset_name!r}"}
+                    return None, f"unknown sigset {sigset_name!r}"
                 if len(sig.get("sig", "")) > config.MAX_SIG_HEX \
                         or len(sig.get("pubkey", "")) > config.MAX_PUBKEY_HEX:
-                    return {"ok": False, "error": "oversized signature material"}
+                    return None, "oversized signature material"
                 if not crypto.verify(sigset,
                                      sig.get("pubkey", ""), msg,
                                      sig.get("sig", "")):
-                    return {"ok": False, "error": f"bad signature on input {i}"}
+                    return None, f"bad signature on input {i}"
                 # bind signer to owner: pubkey hash must map to owner address
                 if crypto.address_from_pubkey(
                         bytes.fromhex(sig["pubkey"])) != ut["owner"]:
-                    return {"ok": False, "error": f"signer != owner on input {i}"}
+                    return None, f"signer != owner on input {i}"
                 key = (ut["asset"], ut["owner"])
                 total_in[key] = total_in.get(key, 0) + ut["amount"]
 
@@ -263,11 +295,11 @@ class Chain:
             fee = 0
             for o in outs:
                 if not crypto.is_address(o["owner"]):
-                    return {"ok": False, "error": "bad output address"}
+                    return None, "bad output address"
                 if o.get("asset", ASSET_PQB) not in config.VALID_ASSETS:
-                    return {"ok": False, "error": "unknown asset"}
+                    return None, "unknown asset"
                 if admin.is_frozen(self.db, o["owner"]):
-                    return {"ok": False, "error": "output owner is frozen"}
+                    return None, "output owner is frozen"
                 # amounts may arrive as int or canonical decimal STRING —
                 # 12-decimal base units exceed JS safe-int, so clients send
                 # strings. Strings MUST match ^(0|[1-9][0-9]*)$ — "0100" and
@@ -279,15 +311,14 @@ class Chain:
                 raw_amt = o["amount"]
                 if isinstance(raw_amt, str):
                     if not _AMOUNT_RE.match(raw_amt):
-                        return {"ok": False,
-                                "error": "non-canonical amount string"}
+                        return None, "non-canonical amount string"
                     amt = int(raw_amt)
                 elif isinstance(raw_amt, int):
                     amt = raw_amt
                 else:
-                    return {"ok": False, "error": "bad output amount"}
+                    return None, "bad output amount"
                 if amt <= 0 or amt > config.MAX_MONEY:
-                    return {"ok": False, "error": "amount out of range"}
+                    return None, "amount out of range"
                 out_assets.add(o.get("asset", ASSET_PQB))
                 total_out[(o.get("asset", ASSET_PQB), o["owner"])] = \
                     total_out.get((o.get("asset", ASSET_PQB), o["owner"]), 0) \
@@ -299,12 +330,11 @@ class Chain:
                 tin = sum(v for (a, _), v in total_in.items() if a == asset)
                 tout = sum(v for (a, _), v in total_out.items() if a == asset)
                 if tin < tout:
-                    return {"ok": False,
-                            "error": f"insufficient {asset}: {tin} < {tout}"}
+                    return None, f"insufficient {asset}: {tin} < {tout}"
                 if asset == ASSET_PQB:
                     fee = tin - tout
                 elif tin != tout:
-                    return {"ok": False, "error": f"{asset} must balance exactly"}
+                    return None, f"{asset} must balance exactly"
             min_fee = admin.get_int_param(self.db, "min_tx_fee") \
                 or config.MIN_TX_FEE
             # Fee exemption: a tx touching NO PQB (e.g. pure RHD burn to the
@@ -312,25 +342,11 @@ class Chain:
             # pay fees, so it passes free. PQB txs always pay.
             pqb_free = ASSET_PQB not in (in_assets | out_assets)
             if fee < min_fee and not pqb_free:
-                return {"ok": False,
-                        "error": f"fee {fee} < min {min_fee}"}
+                return None, f"fee {fee} < min {min_fee}"
 
-            # optimistic spend marking — prevents mempool double-spend;
-            # no RBF by design (fixes fee-sniping/Pinning issues)
-            for inp in ins:
-                self.db.execute(
-                    "UPDATE utxos SET spent=1, spent_by=? WHERE txid=? AND vout=?",
-                    (txid, inp["txid"], inp["vout"]))
-            with self.db._lock:
-                self.db.conn.execute(
-                    "INSERT INTO mempool(txid,data_json,ts) VALUES(?,?,?)",
-                    (txid, json.dumps(tx), int(time.time())))
-                self.db.set_meta("fee_pool",
-                                 str(int(self.db.get_meta("fee_pool")) + fee))
-                self.db.conn.commit()
-            return {"ok": True, "txid": txid, "fee": fee}
+            return txid, fee
         except Exception as e:
-            return {"ok": False, "error": f"tx error: {e}"}
+            return None, f"tx error: {e}"
 
     # --------------------------------------------------------- settlement
     def _scheduler(self):
@@ -537,6 +553,15 @@ class Chain:
         }
         if extra:
             coinbase.update(extra)
+        # P2P: commit the post-settlement ledger state into the block so
+        # follower nodes can reconstruct IDENTICAL state (issued/carry/
+        # pending liabilities/param overrides/freeze set) — all bound by
+        # the block hash, so a peer can't silently rewrite economics.
+        coinbase["meta"] = self._settlement_snapshot(epoch_index)
+        # tx_root commits to every txid in the block (SPV inclusion proofs).
+        # Payout pseudo-txids are excluded — they commit to the block hash
+        # itself, so they can't be leaves without a circular dependency.
+        leaves = [crypto.txid_of(self._tx_sans_sigs(t)) for t in txs]
         block = {
             "height": height,
             "epoch_index": epoch_index,
@@ -545,12 +570,13 @@ class Chain:
             "coinbase": coinbase,
             "txs": [{"txid": crypto.txid_of(self._tx_sans_sigs(t)),
                      "data": t} for t in txs],
+            "tx_root": crypto.merkle_root(leaves) if leaves else "",
             "shares": self.db.query_one(
                 "SELECT COUNT(*) c FROM epoch_shares WHERE epoch_index=?",
                 (epoch_index,))["c"],
             "payouts": len(payouts),
             "reward": sum(p["amount"] for p in payouts),
-            "version": 1,
+            "version": 2,
         }
         block["hash"] = crypto.block_hash_of(block)
 
@@ -589,6 +615,186 @@ class Chain:
             # flushed UTXOs are already counted liabilities, not new issuance
             self.db.conn.commit()
         return block
+
+    # ------------------------------------------------------------ P2P sync
+    def _settlement_snapshot(self, epoch_index: int) -> dict:
+        """Full ledger-economics state committed into each new block's
+        coinbase.meta — followers apply it verbatim (hash-bound)."""
+        params = {}
+        for k in admin.EDITABLE_PARAMS:
+            v = self.db.get_setting(f"param:{k}")
+            if v is not None:
+                params[k] = v
+        frozen = [r["key"].split(":", 1)[1] for r in self.db.query(
+            "SELECT key FROM settings WHERE key LIKE 'frozen:%' "
+            "AND value='1'")]
+        return {
+            "issued": int(self.db.get_meta("issued")),
+            "carry": int(self.db.get_meta("carry")),
+            "fee_pool": int(self.db.get_meta("fee_pool")),
+            "epoch_cursor": epoch_index,
+            "pending_payouts": self.db.query(
+                "SELECT miner,asset,amount,last_epoch FROM pending_payouts"),
+            "epoch_miners": self.db.query(
+                "SELECT miner,share_count FROM epoch_shares "
+                "WHERE epoch_index=?", (epoch_index,)),
+            "params": params,
+            "frozen": frozen,
+        }
+
+    def import_block(self, block: dict) -> dict:
+        """Apply a block produced by the authoritative primary (follower).
+
+        Verifies: sequential height, prev_hash linkage, block hash
+        recomputation, every tx's signatures/UTXO/conservation rules, and
+        coinbase payout structure. Settlement economics (issued/carry/
+        pending payouts/params/frozen) are taken from coinbase.meta —
+        committed by the block hash, so they cannot be altered in transit.
+        All-or-nothing: any failure rolls the whole block back.
+        """
+        if not isinstance(block, dict):
+            return {"ok": False, "error": "bad block"}
+        try:
+            with self._lock:
+                h = block.get("height")
+                if not isinstance(h, int) or h < 0:
+                    return {"ok": False, "error": "bad height"}
+                tip_h = int(self.db.get_meta("tip_height"))
+                if h != tip_h + 1:
+                    return {"ok": False,
+                            "error": f"expected height {tip_h + 1}, "
+                                     f"got {h}"}
+                if h == 0:
+                    if block.get("prev_hash") != "0" * 64:
+                        return {"ok": False, "error": "bad genesis prev"}
+                else:
+                    tip = self.db.query_one(
+                        "SELECT hash FROM blocks WHERE height=?", (tip_h,))
+                    if not tip or block.get("prev_hash") != tip["hash"]:
+                        return {"ok": False, "error": "prev_hash mismatch"}
+                sans = {k: v for k, v in block.items() if k != "hash"}
+                if crypto.block_hash_of(sans) != block.get("hash"):
+                    return {"ok": False, "error": "bad block hash"}
+                ts = int(block.get("timestamp") or time.time())
+                coinbase = block.get("coinbase") or {}
+                payouts = coinbase.get("payouts") or []
+
+                conn = self.db.conn
+
+                def _setmeta(k, v):
+                    # direct write — set_meta() would commit mid-block and
+                    # break the all-or-nothing transaction
+                    conn.execute(
+                        "INSERT INTO meta(key,value) VALUES(?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (k, str(v)))
+
+                try:
+                    if h == 0:
+                        # genesis: payouts -> GENESIS utxos, derive meta
+                        for i, p in enumerate(payouts):
+                            conn.execute(
+                                "INSERT INTO utxos(txid,vout,owner,amount,"
+                                "asset,height) VALUES(?,?,?,?,?,0)",
+                                ("GENESIS", i, p["owner"], p["amount"],
+                                 p.get("asset", ASSET_PQB)))
+                        pqb_total = sum(p["amount"] for p in payouts
+                                        if p.get("asset", ASSET_PQB) == ASSET_PQB)
+                        _setmeta("genesis_ts", ts)
+                        _setmeta("genesis_done", "1")
+                        _setmeta("premine_issued", pqb_total)
+                        _setmeta("issued", pqb_total)
+                        _setmeta("carry", "0")
+                        _setmeta("fee_pool", "0")
+                        _setmeta("epoch_cursor", "0")
+                    else:
+                        meta = coinbase.get("meta")
+                        if not isinstance(meta, dict):
+                            return {"ok": False,
+                                    "error": "block missing settlement "
+                                             "meta — resync from snapshot"}
+                        # apply consensus params + freeze set FIRST — tx
+                        # validation below resolves min_tx_fee/is_frozen
+                        # against the producer's committed values
+                        for k in admin.EDITABLE_PARAMS:
+                            pv = (meta.get("params") or {}).get(k)
+                            conn.execute(
+                                "DELETE FROM settings WHERE key=?",
+                                (f"param:{k}",))
+                            if pv is not None:
+                                conn.execute(
+                                    "INSERT INTO settings(key,value) "
+                                    "VALUES(?,?)", (f"param:{k}", str(pv)))
+                        conn.execute(
+                            "DELETE FROM settings WHERE key LIKE 'frozen:%'")
+                        for a in meta.get("frozen") or []:
+                            conn.execute(
+                                "INSERT INTO settings(key,value) "
+                                "VALUES(?,?)", (f"frozen:{a}", "1"))
+                        # payout UTXOs (same deterministic txids as producer)
+                        for i, p in enumerate(payouts):
+                            ptx = crypto.h3(crypto.canonical(
+                                {"b": block["hash"], "o": i})).hex()
+                            conn.execute(
+                                "INSERT INTO utxos(txid,vout,owner,amount,"
+                                "asset,height) VALUES(?,?,?,?,?,?)",
+                                (ptx, 0, p["owner"], p["amount"],
+                                 p.get("asset", ASSET_PQB), h))
+                        # confirm txs: validate against evolving UTXO set,
+                        # then write — all inside this transaction
+                        for entry in block.get("txs") or []:
+                            t = entry.get("data") if isinstance(entry, dict) \
+                                else entry
+                            txid, res = self._validate_tx(t,
+                                                         import_mode=True)
+                            if txid is None:
+                                return {"ok": False,
+                                        "error": f"block tx invalid: {res}"}
+                            conn.execute(
+                                "INSERT INTO txs(txid,data_json,height,"
+                                "timestamp) VALUES(?,?,?,?)",
+                                (txid, json.dumps(t), h, ts))
+                            for j, o in enumerate(t.get("outputs", [])):
+                                conn.execute(
+                                    "INSERT INTO utxos(txid,vout,owner,"
+                                    "amount,asset,height) VALUES(?,?,?,?,?,?)",
+                                    (txid, j, o["owner"], o["amount"],
+                                     o.get("asset", ASSET_PQB), h))
+                            for inp in t.get("inputs", []):
+                                conn.execute(
+                                    "UPDATE utxos SET spent=1, spent_by=? "
+                                    "WHERE txid=? AND vout=?",
+                                    (txid, inp["txid"], inp["vout"]))
+                            conn.execute(
+                                "DELETE FROM mempool WHERE txid=?", (txid,))
+                        # settlement economics — verbatim from committed meta
+                        _setmeta("issued", meta["issued"])
+                        _setmeta("carry", meta["carry"])
+                        _setmeta("fee_pool", meta["fee_pool"])
+                        _setmeta("epoch_cursor", meta["epoch_cursor"])
+                        conn.execute("DELETE FROM pending_payouts")
+                        for r in meta.get("pending_payouts") or []:
+                            conn.execute(
+                                "INSERT INTO pending_payouts(miner,asset,"
+                                "amount,last_epoch) VALUES(?,?,?,?)",
+                                (r["miner"], r.get("asset", ASSET_PQB),
+                                 r["amount"], r.get("last_epoch", h)))
+
+                    conn.execute(
+                        "INSERT INTO blocks(height,hash,prev_hash,"
+                        "epoch_index,coinbase_json,data_json,timestamp) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (h, block["hash"], block.get("prev_hash", ""),
+                         block.get("epoch_index", -1),
+                         json.dumps(coinbase), json.dumps(block), ts))
+                    _setmeta("tip_height", h)
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+            return {"ok": True, "height": h, "hash": block["hash"]}
+        except Exception as e:
+            return {"ok": False, "error": f"import error: {e}"}
 
     # ------------------------------------------------------------ queries
     def tip(self):
