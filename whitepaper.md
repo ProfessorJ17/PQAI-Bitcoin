@@ -1,121 +1,500 @@
-# QuantaChain: A Bitcoin-Inspired Ledger Framework with Enhanced Cryptography
+# PQAI-Bitcoin (PQB): A Pure Post-Quantum Cryptocurrency with Proof-of-Participation Consensus
 
-**Version 1.0.4 - July 16, 2025**
-
-## Abstract
-
-QuantaChain is a next-generation distributed ledger protocol inspired by Bitcoin, engineered with enhanced cryptographic security. Recognizing the evolving landscape of cryptographic threats, QuantaChain implements a robust, hybrid security approach that augments classical ECDSA signatures with a custom multi-algorithm hashing layer. This framework combines a Directed Acyclic Graph (DAG) for high-throughput, parallel transaction processing with a checkpointing blockchain for settlement and state finality. The protocol features a novel Proof-of-Stake consensus mechanism (PQ-PoS+), an account-based ledger model, and unique time-anchoring techniques to ensure transaction integrity and temporal uniqueness. The native asset, Qcoin (QCN), facilitates network operations, staking, and governance. This paper details the foundational principles, architectural design, and innovative features of the QuantaChain framework.
+**Version 1.0 — December 2026**
 
 ---
 
-## 1. Introduction: The Evolving Threat Landscape
+## Abstract
 
-The security of contemporary blockchain technologies, including Bitcoin and Ethereum, is fundamentally reliant on the computational difficulty of solving problems like integer factorization and the discrete logarithm problem. While these mathematical foundations, which underpin cryptographic algorithms such as RSA and ECDSA, remain robust against current classical computing capabilities, the landscape of cryptographic threats is continuously evolving.
+PQAI-Bitcoin (PQB) is a cryptocurrency protocol in which *every* security-
+critical primitive is post-quantum by construction. Transaction authentication
+uses ML-DSA (FIPS 204), key encapsulation uses ML-KEM-768 (FIPS 203), and all
+hashing uses SHA3-256/SHA3-512 (FIPS 202). Unlike hybrid constructions that
+retain classical attack surface, PQB contains **no classical public-key
+cryptography, no ECDSA, no secp256k1, and no SHA-256 anywhere in the consensus
+or wallet path**.
 
-QuantaChain is a proactive solution, designed from the ground up to be secure against both known classical attacks and to provide an enhanced layer of cryptographic resilience. Our mission is to provide a resilient, scalable, and future-proof platform for decentralized applications and digital assets.
+The protocol is additionally *crypto-agile*: every signature carries an
+explicit algorithm identifier, verification is dispatched per-tag, and the set
+of schemes accepted for historical data is append-only. Algorithm rotation is
+a policy operation, not a fork — the chain survives both quantum cryptanalysis
+and the algorithmic surprises that AI-assisted cryptanalysis may produce
+("PQAI": post-quantum *and* AI-attack resilient).
 
-## 2. Core Architecture
+Consensus is **Proof-of-Participation (PoP)**: three-second epochs in which
+miners submit verifiable shares, and each epoch's reward divides equally among
+unique participants. There is no hash race, no winner-take-all, no energy
+arms race, and no 51% vector on emission.
 
-QuantaChain's architecture is a synthesis of proven ledger concepts and forward-looking innovations.
+This document specifies the cryptographic foundation, consensus mechanism,
+ledger rules, tokenomics, payment rails, and security analysis of the PQB
+network as implemented in the reference codebase.
 
-### 2.1. Enhanced Cryptographic Layer
+---
 
-To achieve enhanced cryptographic resilience, QuantaChain augments classical ECDSA signatures with a custom multi-algorithm hashing layer. This layer processes transaction data through a combination of established, strong cryptographic hash functions (SHA256, BLAKE2b, and SHA3-256) before the final hash is signed using ECDSA. This approach provides:
+## 1. Introduction
 
-*   **Increased Collision Resistance:** By combining multiple distinct hash functions, the probability of a collision is significantly reduced, even if one of the underlying hash functions were to be compromised.
-*   **Diversified Security:** It introduces a unique cryptographic fingerprint for transactions, making it more challenging for attackers to target with generic attacks.
-*   **Future-Proofing (Conceptual):** While not a direct quantum-resistant solution, the multi-algorithm approach conceptually adds complexity that could make certain future attacks more difficult, serving as an additional layer of defense.
+### 1.1 The problem
 
-*   **Digital Signatures:** ECDSA, augmented by the custom multi-algorithm hashing layer, is used to authenticate all transactions.
-*   **Address Formulation:** Addresses are generated from the `ripemd160(sha256(compressed_public_key))` hash, which is then Base58Check encoded for readability and error detection, similar to Bitcoin.
+Bitcoin's security rests on the computational hardness of the elliptic-curve
+discrete logarithm problem and SHA-256 preimage resistance. Both assumptions
+fail against a cryptographically relevant quantum computer (CRQC): Shor's
+algorithm solves ECDLP in polynomial time, and Grover's algorithm halves
+SHA-256's effective security.
 
-### 2.2. Hybrid Ledger Structure: DAG + Checkpointed Chain
+The standard industry response — *hybrid* signatures combining classical and
+post-quantum schemes — preserves quantum resistance but retains all classical
+vulnerabilities. A break of secp256k1 (via implementation bugs, side channels,
+or future mathematics) still compromises every hybrid output. PQB rejects this
+trade-off: **if a primitive is not post-quantum, it does not sign money.**
 
-QuantaChain employs a hybrid model to overcome the scalability limitations of purely linear blockchains:
+### 1.2 The second threat model: AI-assisted cryptanalysis
 
-*   **The Mempool-DAG:** Transactions are initially gossiped into a Directed Acyclic Graph (DAG). Each new transaction references one or more previous transactions (tips), creating a partially ordered structure. This allows for high-throughput, asynchronous transaction confirmation, as multiple transactions can be processed in parallel without waiting for fixed block times.
-*   **Checkpoint Blocks:** At regular intervals, validator nodes selected by the consensus mechanism bundle a set of confirmed DAG transactions into a final, ordered block. This block is appended to a linear blockchain, creating an immutable state snapshot. This process provides finality and a canonical history, simplifying state synchronization for new nodes.
+"PQAI" extends the threat model beyond quantum hardware:
 
-### 2.3. Account-Based Ledger
+- **AI-accelerated mathematical attacks** — lattice reduction, algebraic
+  cryptanalysis, and automated theorem proving may collapse security margins
+  faster than classical analysis ever did. Mitigation: conservative,
+  NIST-standardized parameter sets only; no novel hardness assumptions.
+- **AI-discovered implementation bugs** — canonical serialization, strict
+  type/bounds checking, and deterministic encodings are treated as consensus
+  requirements, not style choices.
+- **Protocol-level automation** — crypto-agility ensures a compromised scheme
+  can be retired for *new* activity while history remains verifiable.
 
-For flexibility and ease of smart contract development, QuantaChain uses an account-based model similar to Ethereum. The world state is a mapping of addresses to account states, which include balance, nonce, and optional contract code/storage.
+### 1.3 Design goals
 
-## 3. Consensus: Enhanced Proof-of-Stake (PoS+)
-
-QuantaChain is secured by a novel Proof-of-Stake consensus algorithm.
-
-*   **Enhanced Validation:** All validator messages and block proposals are signed using ECDSA, augmented by the custom multi-algorithm hashing layer.
-*   **Weighted Reputation:** A validator's influence and reward probability are determined by a combination of their staked QCN amount and a dynamic reputation score. This score is based on uptime, historical performance, and participation in governance.
-*   **Randomized Leader Selection:** To select validators for proposing checkpoint blocks, the protocol utilizes a randomness beacon, making the selection process unpredictable and resistant to manipulation.
-
-## 4. Qcoin (QCN) Tokenomics
-
-The native asset, Qcoin (QCN), is integral to the QuantaChain ecosystem.
-
-| Feature | Detail |
+| Goal | Mechanism |
 |---|---|
-| **Name** | Qcoin |
-| **Ticker** | QCN |
-| **Total Supply** | 1,100,000,000 (1.1 billion) hard cap |
-| **Decimals** | 12 |
-| **Minting** | A portion of the supply is minted at genesis. The remainder is minted as rewards for validators over time. |
-| **Burn Mechanism** | A percentage of all transaction fees is permanently burned, creating deflationary pressure to counteract inflation from validator rewards. |
-| **Utility** | Used for paying transaction fees, staking to become a validator, and participating in on-chain governance. |
-| **Smart Contracts** | The protocol supports an optional, quantum-hardened virtual machine based on WebAssembly (WASM), allowing for the deployment of complex, high-performance smart contracts. |
+| Quantum resistance | ML-DSA / ML-KEM / SHA3 exclusively |
+| Survival of PQ failure | Tagged algorithms, append-only verify set |
+| Auditability | Deterministic signatures, canonical bytes, public chain |
+| Low-energy consensus | PoP equal-split, no hash race |
+| Sovereign custody | Client-held keys; ledger verifies, never custodies |
+| Fair launch economics | Fixed cap, flat emission, published premine |
 
-### 4.1. QCoin System Parameters
+---
 
-*   **Lifespan:** ~100 years
-*   **Max Supply:** 1,100,000,000 QCoin
-*   **Smallest Unit:** 0.000000000001 QCoin (1 picoQ)
-*   **Block Interval Target:** ~10 minutes
+## 2. Cryptographic Foundation
 
-### 4.2. Block Structure & Halving Plan (Condensed for 100 Years)
+### 2.1 Digital signatures — ML-DSA (FIPS 204)
 
-Halving occurs every ~4 years (210,000 blocks), with an accelerated schedule mid-way to complete within ~100 years.
+All transactions are authenticated with **ML-DSA**, the NIST-standardized
+module-lattice digital signature algorithm (the standardized form of the
+CRYSTALS-Dilithium family).
 
-| Halving # | Block Range       | Years   | Reward (QCoin) | Coins Issued in Range |
-|-----------|-------------------|---------|----------------|-----------------------|
-| 0         | 0–209,999         | 0–4     | 50             | 10,499,950            |
-| 1         | 210,000–419,999   | 4–8     | 25             | 5,249,975             |
-| 2         | 420,000–629,999   | 8–12    | 12.5           | 2,624,987             |
-| 3         | 630,000–839,999   | 12–16   | 6.25           | 1,312,493             |
-| 4         | 840,000–1,049,999 | 16–20   | 3.125          | 656,246               |
-| 5         | 1,050,000–1,259,999 | 20–24   | 1.5625         | 328,123               |
-| 6         | 1,260,000–1,469,999 | 24–28   | 0.78125        | 164,062               |
-| 7         | 1,470,000–1,679,999 | 28–32   | 0.390625       | 82,031                |
-| 8–n       | …trailing off…    | …       | …              | ~Remaining            |
+PQB implements three parameter sets:
 
-*This curve ensures that 99% of the 1.1B QCoin will be mined in the first 40–50 years, then tiny micro-rewards continue to trickle out until year ~100.*
+| Sigset | NIST level | Classical-equivalent security | Use |
+|---|---|---|---|
+| `ML-DSA-44` | 2 | ~128-bit | lightweight user keys |
+| `ML-DSA-65` | 3 | ~192-bit | **default** for transactions |
+| `ML-DSA-87` | 5 | ~256-bit | genesis/vault/admin keys |
 
-### 4.3. Beta Tester Blocks (1–1,000)
+Properties exploited by the protocol:
 
-*   **Reward per Block:** 50 QCoin (same as genesis phase)
-*   **Total Beta Payout:** 50,000 QCoin
+- **Deterministic signing** — the signing algorithm is deterministic by
+  specification; nonce reuse (the class of bug that destroyed classical
+  ECDSA deployments) is impossible *by construction*, not by careful
+  implementation.
+- **Context separation** — every signed message is a canonical-JSON encoding
+  that binds `chain_id`, so signatures cannot be replayed across networks or
+  repurposed for other protocols.
+- **Large but bounded signatures** — ML-DSA signatures are kilobytes, not
+  bytes; the protocol accepts this cost explicitly and enforces hard size
+  bounds (`MAX_SIG_HEX`, `MAX_PUBKEY_HEX`) on admission.
 
-*These go to early adopters, devs, or internal staking validators.*
+### 2.2 Key encapsulation — ML-KEM-768 (FIPS 203)
 
-### 4.4. Block Timing
+Wallet secret backup uses **ML-KEM-768** (the standardized CRYSTALS-Kyber
+family). The decapsulation key never leaves the client; the encapsulation key
+may be published for encrypting secrets at rest. Symmetric AES-GCM is used for
+local vault encryption — acceptable because AES-256 retains ~128-bit security
+under Grover, far beyond feasible attack.
 
-*   **Target Block Time:** ~10 minutes (standard)
-*   **Blocks per Hour:** 6
-*   **Blocks per Day:** 144
-*   **Blocks per Year:** ~52,560
-*   **Blocks over 100 years:** ~5,256,000
+### 2.3 Hashing — SHA3-256 / SHA3-512 (FIPS 202)
 
+All protocol hashing — block hashes, transaction IDs, address derivation,
+share proofs, checksums — uses SHA3. SHA-256 appears nowhere in the security
+path. SHA3's capacity/Sponge construction provides clean quantum security
+margins under the standard model.
 
-## 5. Innovative Features
+### 2.4 Address format
 
-### 5.1. Graphical Address Generator
+```
+address = "PQB" ‖ Base58Check( SHA3-256(public_key)[0:20] )
+```
 
-To improve user experience and mitigate phishing risks, QuantaChain integrates a deterministic visual address identification system. Each QCN address is associated with a unique, algorithmically generated graphical glyph or "Identicon." This visual representation is derived from the hash of the user's public key, providing a quick and intuitive way to verify an address.
+The `PQB` human-readable prefix distinguishes PQB addresses from legacy `Q`
+addresses issued by earlier test networks. The Base58Check checksum uses
+double-SHA-256 *solely* for typo detection — it protects no funds and commits
+to nothing beyond the already-SHA3-derived payload.
 
-### 5.2. Advanced Security & Anchoring
+### 2.5 Canonical serialization
 
-*   **Time Anchoring:** Each transaction contains a timestamp proof and a "Pulse ID," a unique identifier derived from a hash of publicly verifiable global entropy sources (e.g., atmospheric noise, astronomical data). This provides a robust defense against timing attacks.
-*   **Decentralized Storage:** On-chain data, such as smart contract code and digital assets, can be linked to off-chain storage solutions like IPFS or Arweave for permanent, decentralized persistence.
-*   **Privacy Enhancements:** The protocol is designed to be compatible with future zero-knowledge proof layers, such as zk-STARKs, to enable fully private transactions.
+Consensus correctness across heterogeneous clients requires bit-identical
+encodings. PQB specifies:
 
-## 6. Conclusion
+- **Canonical JSON**: recursively sorted object keys, `((',', ':'))`
+  separators, no whitespace, integers only where required — implemented
+  byte-for-byte identically in Python (`pqbit/crypto.py`) and browser
+  JavaScript (`newbitcoin/pqcrypto.js`, pure-JS Keccak-f1600). Verified:
+  identical `txid` outputs on both stacks.
+- **Amounts as decimal strings**: base units are transmitted as canonical
+  base-10 strings (`"2000000000000000000"`), never JSON numbers. Twelve
+  decimal places produce values far beyond IEEE-754 safe integers; strings +
+  `BigInt`/`int` arithmetic eliminate silent rounding. Admission enforces
+  `^(0|[1-9][0-9]*)$` — leading zeros, signs, decimals, and scientific
+  notation are rejected so `"0100"` and `"100"` can never produce divergent
+  hashes for equal values.
+- **txid excludes signatures**: the transaction ID commits to
+  `{chain_id, tx-minus-sigs}`; signatures are validated against it but are
+  not part of it. This eliminates transaction malleability.
 
-QuantaChain presents a comprehensive and forward-thinking approach to distributed ledger technology. By integrating an enhanced cryptographic layer, a high-performance hybrid ledger structure, and a robust consensus mechanism, it provides a secure, scalable, and resilient platform for the future of decentralized finance and Web3. The framework is designed not only to withstand evolving threats but also to address the persistent challenges of scalability and user experience that face the blockchain industry today.
+---
+
+## 3. Crypto-Agility Architecture ("PQAI")
+
+The protocol assumes cryptographic primitives have finite lifetimes. The
+mechanism:
+
+1. **Tagged algorithms.** Every signature object carries `sigset` naming its
+   scheme (`ML-DSA-44|65|87`, extensible). Verification dispatches per-tag;
+   there is no implicit "current" algorithm in historical data.
+2. **Append-only verify set.** `crypto.SIGSETS` is the registry; the chain
+   accepts any registered tag *forever*. Unknown tags are rejected outright —
+   never silently downgraded to a default (this closes an algorithm-confusion
+   vector found in audit).
+3. **Policy-driven preference.** `GET /api/pqbit/crypto/capabilities`
+   advertises `verify_all` (everything that must keep working) and
+   `preferred_sigset` (what new keys/transactions use). Rotation is an admin
+   parameter change — audited, reversible, and non-forking.
+4. **No consensus auto-switch.** Validation rules never change unilaterally
+   on a live chain; epoch-gated activation would be required for any future
+   rule change, preserving determinism across nodes.
+
+When a new FIPS primitive ships — a higher ML-DSA parameter set, SLH-DSA for
+conservative hash-based fallback, or a hybrid if the ecosystem demands one —
+it is added to the registry, advertised via capabilities, adopted by new
+wallets automatically, and historical signatures continue to verify. The
+chain cannot be bricked by cryptographic obsolescence.
+
+---
+
+## 4. Consensus: Proof-of-Participation (PoP)
+
+### 4.1 Epochs
+
+Time is divided into **3-second epochs** (`EPOCH_SECONDS`). Each epoch is a
+potential block window. There is no leader election and no fork choice by
+hashpower.
+
+### 4.2 Shares
+
+A miner submits a share:
+
+```
+h = SHA3-256( canonical({ c: chain_id, e: epoch, m: miner_address, n: nonce }) )
+valid ⟺ h < share_target(epoch)
+```
+
+`share_target` is an admin-tunable difficulty parameter (default 20 bits,
+~1M hash trials per valid share on average). Shares are ~100 bytes; the
+scheme is deliberately *work-light* — participation, not hashrate, is the
+scarce contribution.
+
+### 4.3 Settlement
+
+At epoch close, the epoch pot is:
+
+```
+pot = emission(epoch) + carried_pot + accrued_fees
+```
+
+- If ≥1 unique miner submitted a valid share **inside that epoch's window**,
+  a block is produced and `pot` divides **equally** among those unique
+  miners (integer division; remainder carries forward).
+- If no shares arrived, `pot` rolls into the next epoch — rewards are never
+  burned.
+
+Emission is flat: **1 PQB per epoch** (~10.5M PQB/year) until the 1B supply
+cap. Checkpoint epochs and epochs with pending transactions also produce
+blocks to keep the ledger advancing.
+
+### 4.4 Why PoP
+
+- **Deterministic participation window.** A share counts only if its `epoch`
+  field equals the open epoch and its hash meets target. "Presence" —
+  sockets, heartbeats, relayed messages — earns nothing; the proof is the
+  work itself. This is auditable: replay the share set, recompute the split.
+- **Sybil-neutral economics.** Payout is per *unique address*, not per
+  share. Splitting stake across N addresses divides the same pot N ways —
+  expected payout is invariant. Address-Sybil gains exactly zero, by
+  construction.
+- **No hash race.** Equal split removes winner-take-all, selfish-mining, and
+  51% emission-capture vectors. There is nothing to "win" — only to join.
+- **Zero energy arms race.** Shares are cheap proofs of liveness+work; the
+  network does not burn electricity proportional to security the way PoW
+  does, and does not require stake the way PoS does.
+- **Quantum-safe throughout.** Share hashing is SHA3; miner identity in
+  payouts is ML-DSA-signed transactions like everything else.
+
+### 4.5 Known limitations (stated honestly)
+
+- **Single-node Phase 1.** The reference deployment runs one authoritative
+  chain instance; P2P gossip is roadmap. State hashes are publishable for
+  third-party verification.
+- **Share-replay within window.** A captured valid share can be resubmitted
+  by anyone within the same epoch — harmless, since payout is per-address
+  and the resubmitter gains nothing they didn't already earn.
+- **Miner collusion on empty epochs** is impossible by design: no shares →
+  no block → pot carries.
+
+---
+
+## 5. Ledger Design
+
+### 5.1 UTXO model
+
+PQB uses a Bitcoin-style unspent-transaction-output set. Every coin is a
+UTXO `{txid, vout, owner, amount, asset, height}`; spends are authorized by
+ML-DSA signatures over canonical per-input messages
+`canonical({tx: tx_sans_sigs, i: input_index})`.
+
+### 5.2 Transaction admission (`accept_tx`)
+
+A transaction is admitted to the mempool only if **all** hold:
+
+1. Non-empty inputs and outputs; `len(inputs) ≤ 64`, `len(outputs) ≤ 64`.
+2. `len(signatures) == len(inputs)`.
+3. Computed `txid` matches any claimed `txid`; not already in `txs` or
+   `mempool` (duplicate rejection).
+4. Every input references an unspent UTXO whose owner is **not frozen**
+   (admin freeze is consensus-enforced, not advisory).
+5. Every signature verifies under its declared `sigset` against the pubkey
+   that owns the input UTXO; `address_from_pubkey(pubkey) == utxo.owner`
+   binds signer to owner. Unknown sigsets and oversized signature material
+   are rejected.
+6. Every output has a valid `PQB` address, a whitelisted asset
+   (`PQB` or `RHD`), a non-frozen owner, and a canonical amount in range
+   `(0, MAX_MONEY]`.
+7. **Conservation per asset**: for each asset, `Σin ≥ Σout`; PQB surplus is
+   the fee; non-PQB assets must balance *exactly*.
+8. Fee ≥ `min_tx_fee` — **except** transactions touching zero PQB
+   (pure-asset burns like RHD redemption), which cannot move money supply
+   or pay fees and are admitted free.
+
+Mempool spends are marked optimistically to prevent double-spend;
+there is **no RBF**, eliminating fee-sniping and pinning attacks.
+
+### 5.3 Settlement
+
+Confirmed transactions consume inputs and create outputs atomically inside
+the epoch block. The chain state is a single SQLite ledger
+(`data/pqbit_chain.db`, WAL mode) in the reference implementation — the
+state-transition rules are the consensus; storage is pluggable.
+
+### 5.4 Precision
+
+`COIN = 10^12` base units per PQB; `MAX_MONEY = 10^21` base units
+(1B PQB × 10^12). All arithmetic is integer; floats appear nowhere in
+consensus code.
+
+---
+
+## 6. Tokenomics
+
+| Parameter | Value |
+|---|---|
+| Max supply | 1,000,000,000 PQB (hard cap) |
+| Decimals | 12 |
+| Emission | 1 PQB / 3s epoch, flat, ~95 years |
+| Premine | 3,664,110 PQB (0.366%) across four genesis wallets |
+| Launch price | $0.005/PQB — the first recorded BTC sale price (2010) |
+
+### 6.1 Genesis allocation
+
+| Wallet | PQB | RHD | Role |
+|---|---|---|---|
+| Qatoshi | 11,000 | — | genesis marker address |
+| Creator | 653,110 | — | deployer/admin-controlled |
+| Treasury | 2,000,000 | 7,700 | sales, conversions, payouts, redemption backing |
+| Pool | 1,000,000 | — | mining float |
+
+Each genesis wallet is generated from a **24-word BIP39 mnemonic** →
+PBKDF2 seed → deterministic ML-DSA-87 keypair (FIPS 204 seeded keygen).
+Recovery phrases live in `data/genesis_vault.json` (gitignored); the file is
+the equivalent of a Bitcoin Core `wallet.dat` and must be backed up offline.
+
+### 6.2 Admin-controlled parameters
+
+Consensus-adjacent parameters live in a settings table (whitelist-only,
+every change audit-logged): `share_target_bits`, `min_tx_fee`,
+`fee_per_output`, `rhd_price_usd`, `pqb_usd_price`, `btc_confirmations`,
+`epoch_seconds` (re-anchoring warning), `tail_emission_per_epoch`,
+`payout_threshold`, `prune_keep_blocks`, `preferred_sigset`. Parameter
+changes apply to *future* epochs only.
+
+---
+
+## 7. The RHD Voucher Asset
+
+**RHD** is a fixed-supply ($5) membership voucher — 7,700 units, all in
+Treasury at genesis, non-mintable thereafter. It is a separate UTXO asset
+that must balance exactly in transactions.
+
+### 7.1 Redemption mechanics (`redeem.py`)
+
+1. The holder sends RHD to a **provably-unspendable burn address** — a
+   keypair generated once with the secret discarded. Received RHD is
+   verifiably destroyed.
+2. `POST /rhd/redeem {txid}` verifies the *confirmed* transaction actually
+   paid RHD to the burn address and that every RHD input belongs to the
+   caller. Idempotent per txid; replay and third-party burns rejected.
+3. Settlement mode (`RHD_ONCHAIN_REDEEM`):
+   - **Credit mode (default)**: a USD credit (`qty × $5`) is stored and
+     auto-applied as a discount on the next PQB checkout. Dollar-valued,
+     self-adjusting to PQB price — the holder always receives $5 of value.
+   - **On-chain mode**: Treasury pays `usd / pqb_usd_price` PQB immediately,
+     gated by a reserve check — Treasury PQB value must exceed outstanding
+     RHD liability × `RHD_RESERVE_MULTIPLE` (2.0). Fails closed.
+
+Design rationale: dollar-denominated liability is self-correcting — as PQB
+appreciates, the coin-cost of honoring vouchers *falls*, eliminating the
+insolvency mode of fixed-rate redemption schemes.
+
+---
+
+## 8. Payment Rails
+
+### 8.1 Stripe (fiat on-ramp)
+
+- **RHD membership vouchers** and **PQB digital-credit top-ups** are sold
+  via Stripe Checkout, framed as stored-value digital goods.
+- Credit is delivered **only** via signature-verified
+  `checkout.session.completed` webhooks — never by client redirect.
+- **Idempotency**: session IDs are claimed in `webhook_processed` before
+  crediting; Stripe retries cannot double-pay. Claims release on failure so
+  legitimate retries reprocess.
+- Payouts spend **real Treasury UTXOs** via ML-DSA-signed admin transactions
+  — no minting from thin air; empty Treasury fails honestly.
+- Amounts and prices are admin parameters (`rhd_price_usd`, `pqb_usd_price`);
+  PQB checkout computes `price_data` dynamically so rate changes never
+  require Stripe catalog edits.
+
+### 8.2 BTC rails (crypto on-ramp)
+
+- A single treasury Bitcoin address accepts deposits.
+- Users attach `OP_RETURN: pqbc:<PQB-address>` memos; a scanner
+  (mempool.space Esplora API) detects outputs after `btc_confirmations`
+  (default 2) and credits `satoshis × BTCUSD / pqb_usd_price` PQB.
+- Invalid/missing memos are marked `ignored` for admin review — no silent
+  crediting to uncontrolled addresses.
+
+---
+
+## 9. Security Analysis
+
+### 9.1 Threat model
+
+| Threat | Mitigation |
+|---|---|
+| Quantum computer (Shor) | ML-DSA/ML-KEM/SHA3 only — no classical PKC in path |
+| PQ algorithm break | Tagged sigsets; append-only verify; policy rotation without fork |
+| AI-found implementation bugs | Canonical serialization, strict bounds, regex-validated amounts, byte-identical JS/Python verified |
+| Signature forgery | FIPS 204 deterministic ML-DSA; per-input message binding; owner-pubkey binding |
+| Replay | `chain_id` in every signed payload |
+| Malleability | txid excludes signatures |
+| Double-spend | UTXO model + optimistic mempool marking + no-RBF |
+| Double-credit (Stripe retry) | `webhook_processed` claim-before-credit |
+| Address squatting | Register requires ML-DSA proof-of-ownership over `pqbit-register:<addr>` |
+| Fee evasion | min fee on all PQB txs; non-PQB txs exempt only because they can't move supply |
+| Inflation | Treasury spends real UTXOs; supply cap enforced in consensus |
+| Freeze evasion | Frozen owners rejected at consensus (inputs *and* outputs) |
+| Resource exhaustion | 64 in/out cap, sig/pubkey size caps, 4MB request cap, per-IP rate limits |
+| Key theft (client) | AES-GCM vault, passphrase-derived; server-assisted signing is rate-limited and cannot forge (chain verifies) |
+
+### 9.2 Honest residual risks
+
+- **Server-assisted signing (v1):** browsers lack PQ primitives; `/wallet/sign`
+  signs server-side over TLS. The chain verifies everything, so a malicious
+  signer can only produce *invalid* transactions — but the server does see
+  transaction contents. v2 roadmap: WASM ML-DSA for fully client-side keys.
+- **Single authoritative node (Phase 1):** liveness and ordering trust the
+  operator until P2P ships. Mitigation: publish state root/hash.
+- **Oracle dependency:** `pqb_usd_price` is admin-set; BTC price comes from
+  CoinGecko with cache. Mispricing is a governance risk, bounded by admin
+  audit log.
+- **Premine trust:** 0.37% premine is disclosed and on-chain; Treasury
+  solvency for RHD redemption is reserve-checked but ultimately relies on
+  treasury management.
+- **Firebase/Stripe are classical** — they authenticate users and move fiat;
+  neither can forge ledger transactions. TLS key exchange will upgrade to
+  PQ transparently as browsers adopt ML-KEM hybrids.
+
+---
+
+## 10. Implementation
+
+Reference implementation: Python 3.12 + Flask (`pqbit/`), vanilla-JS SPA
+(`newbitcoin/`), SQLite ledger.
+
+Key modules:
+
+- `pqbit/crypto.py` — primitives + `SIGSETS`/`KEMSETS` registries
+- `pqbit/chain.py` — UTXO engine, mempool, PoP settlement
+- `pqbit/api.py` — REST surface (wallets, txs, mining, payments, admin)
+- `pqbit/compat.py` — legacy response shapes over real chain data
+- `pqbit/redeem.py` — RHD voucher engine
+- `pqbit/stripe_pay.py`, `pqbit/btc_rails.py` — payment rails
+- `pqbit/admin.py`, `pqbit/admin_send.py` — governance + vault sends
+- `newbitcoin/pqcrypto.js` — browser SHA3-256/Keccak, canonical JSON, txids
+- `newbitcoin/wallet.js` — ML-DSA wallets, AES-GCM vault, signed txs
+- `newbitcoin/mining.js` — browser PoP share grinder
+- `pqbit/miner.py` — standalone miner client
+
+Deployment: single-node reference (`pqbit_app.py`, port 5000), exposed via
+Cloudflare Tunnel; frontend static-hosted with CORS allowlist to the API
+origin.
+
+---
+
+## 11. Roadmap
+
+1. **P2P layer** — gossip `block`/`tx`/`share`/`peer`; light-client SPV
+   verification of PoP shares and UTXO proofs.
+2. **WASM ML-DSA** — fully client-side key generation and signing; remove
+   server-assisted signing.
+3. **SLH-DSA / additional sigsets** — conservative hash-based fallback in
+   the registry; hybrid option if ecosystem requires.
+4. **GCP deployment** — 24/7 node on Compute Engine with nginx + systemd.
+5. **Decentralized oracle** — median-of-sources `pqb_usd_price`.
+6. **Second asset classes** — additional UTXO assets via the existing
+   multi-asset machinery.
+
+---
+
+## 12. Compliance Notes
+
+PQB is a network asset, not a security: no dividends, no governance rights,
+no profit promises. RHD is a prepaid services voucher redeemable for $5 of
+PQB credit at spot. Payment processing uses standard digital-goods framing;
+raw coin sales route through trustless BTC rails. This document is technical
+specification, not legal or financial advice.
+
+---
+
+## References
+
+1. NIST FIPS 204 — Module-Lattice-Based Digital Signature Standard (ML-DSA), 2024.
+2. NIST FIPS 203 — Module-Lattice-Based Key-Encapsulation Mechanism (ML-KEM), 2024.
+3. NIST FIPS 202 — SHA-3 Standard: Permutation-Based Hash and Extendable-Output Functions, 2015.
+4. NIST IR 8413 — Status Report on the Third Round of the NIST Post-Quantum Cryptography Standardization Process, 2022.
+5. Bernstein, D. J., et al. — CRYSTALS-Dilithium / CRYSTALS-Kyber specifications.
+6. Nakamoto, S. — Bitcoin: A Peer-to-Peer Electronic Cash System, 2008.
+7. Shor, P. W. — Algorithms for quantum computation, 1994.
+8. Grover, L. K. — A fast quantum mechanical algorithm for database search, 1996.
+
+---
+
+*PQAI-Bitcoin — pure post-quantum money, participation consensus, sovereign keys.*
