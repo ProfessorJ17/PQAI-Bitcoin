@@ -1,0 +1,52 @@
+name: Deploy SPA to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "PQB.html"
+      - "newbitcoin/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Stage a clean site/ dir: the SPA at / plus the PQB.html landing page.
+      # Repo root stays private-ish; only these static assets get published.
+      - name: Stage site
+        run: |
+          mkdir -p site/assets
+          cp PQB.html site/
+          cp newbitcoin/index.html \
+             newbitcoin/app.js \
+             newbitcoin/wallet.js \
+             newbitcoin/mining.js \
+             newbitcoin/miningWorker.js \
+             newbitcoin/pqcrypto.js \
+             newbitcoin/crypto.js \
+             newbitcoin/marketplace.js \
+             newbitcoin/styles.css \
+             site/
+          cp -r newbitcoin/assets/. site/assets/
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
