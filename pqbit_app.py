@@ -4,6 +4,7 @@ Firebase = auth only. Ledger = own SQLite chain (data/pqbit_chain.db).
 PoP consensus scheduler runs inside Chain.
 """
 import os
+import sys
 import threading
 import time
 
@@ -28,6 +29,28 @@ FIREBASE_FALLBACKS = [
         "qcoin-mainnet-firebase-adminsdk-fbsvc-05bc8c6e51.json"),
 ]
 PQBIT_ENV = os.path.join(BASE_DIR, "pqbit", ".env")
+
+
+def _acquire_db_lock(db_path):
+    """Per-database singleton lock — a second instance on the same DB
+    refuses to start instead of racing SQLite (this actually happened:
+    two dev servers bound :5000 via SO_REUSEADDR and split writes).
+    Lock is held for the process lifetime; released automatically on exit.
+    """
+    lock_path = db_path + ".lock"
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    fh = open(lock_path, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(f"[pqbit] another instance holds {lock_path} — "
+                 "refusing to start a duplicate node")
+    return fh
 
 
 def create_app(db_path=None):
@@ -65,6 +88,7 @@ def create_app(db_path=None):
     is_follower = config.ROLE == "follower"
     if is_follower:
         _follower_bootstrap(db_path)
+    app.config["pqb_db_lock"] = _acquire_db_lock(db_path)
     db = DB(db_path)
     chain = Chain(db.path, start_scheduler=not is_follower)
     app.config["pqb_db"] = db
@@ -230,4 +254,19 @@ app = create_app()
 
 if __name__ == "__main__":
     port = int(os.environ.get("PQBIT_PORT", "5000"))
-    app.run(host="0.0.0.0", port=port, threaded=True)
+    try:
+        app.run(host="0.0.0.0", port=port, threaded=True)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        # graceful shutdown: stop the epoch scheduler, close DB, release
+        # the singleton lock (process exit would do it anyway — this just
+        # makes WAL checkpoints and thread joins deterministic)
+        try:
+            app.config["pqb_chain"].stop()
+        except Exception:
+            pass
+        try:
+            app.config["pqb_db"].close()
+        except Exception:
+            pass

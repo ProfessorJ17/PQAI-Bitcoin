@@ -145,12 +145,59 @@ adopt them automatically while history keeps verifying.
 
 ---
 
+## Network resilience — primary + follower nodes
+
+PQB runs as a **single-writer cluster**, not a single point of failure:
+
+| Role | `PQBIT_ROLE` | Behavior |
+|---|---|---|
+| `primary` (default) | settles epochs, produces blocks, mines, serves writes |
+| `follower` | never settles; pulls sealed blocks from `PQBIT_PEERS`, re-verifies everything, serves reads, forwards txs/shares to the primary |
+
+- **Sync:** `GET /api/pqbit/p2p/blocks?after=N` feeds full block payloads;
+  `Chain.import_block()` re-verifies height/prev-hash/block-hash, every
+  ML-DSA signature, UTXO ownership and conservation rules — a malicious
+  peer can waste bandwidth but cannot forge state.
+- **State replication:** each v2 block's `coinbase.meta` commits the full
+  settlement state (issued, carry, fee pool, pending payouts, consensus
+  param overrides, freeze set) inside the block hash — followers apply it
+  verbatim, so economics can't drift or be rewritten in transit.
+- **Bootstrap:** empty followers download `/p2p/snapshot` (token-gated
+  SQLite backup via `PQBIT_NODE_TOKEN`) then sync incrementally.
+- **Mempool + writes:** followers gossip `/p2p/mempool` and forward user
+  txs (`/p2p/tx`) and mining shares (`/mining/share`) to primaries, so any
+  node can serve users.
+- **SPV:** v2 blocks carry `tx_root` (SHA3 merkle root); `/p2p/headers`
+  feeds light clients and `/p2p/txproof/<txid>` returns inclusion proofs.
+- **Promotion:** if the primary dies permanently, set `PQBIT_ROLE=primary`
+  on a follower and restart — it resumes settling from the last epoch
+  with the complete ledger.
+
+**Process safety:** `pqbit_app.py` takes a per-database lock — a second
+instance on the same DB refuses to start (no more split-brain dev
+servers). `pqbit_watchdog.py` supervises node + miner, writes PID files
+to `data/`, auto-restarts crashes with backoff, and stops the whole tree
+cleanly on Ctrl+C. Windows helpers: `deploy/windows/start_pqb.bat` /
+`stop_pqb.bat` (PID-file based — never `taskkill /IM python.exe`).
+
+See `deploy/README.md` for the GCP VM runbook (systemd + nginx).
+
+---
+
 ## Honest security notes
 
 - **Server-assisted signing (v1):** browsers lack PQ primitives, so
   `/wallet/sign` produces ML-DSA signatures server-side over TLS. The chain
   verifies everything — a malicious signer can only make invalid txs. v2 =
   WASM ML-DSA for fully client-side keys.
+- **2026 ECC threat landscape:** reports of weakened 256-bit elliptic
+  curves (NSA curve guidance, harvest-now-decrypt-later pressure) are
+  exactly the threat class PQB was built for — and PQB uses **no elliptic
+  curves at all**. Its signatures are lattice-based (ML-DSA), key exchange
+  is lattice-based (ML-KEM), hashing is SHA3. A classical break of
+  secp256k1/P-256 — confirmed or rumored — cannot touch PQB's money path.
+  If the *lattice* assumptions ever fail, the sigset registry rotates
+  schemes without a fork.
 - **Single-writer consensus (Phase 1):** one authoritative primary settles
   epochs and produces blocks; followers replicate and re-verify every
   signature/UTXO rule (`PQBIT_ROLE=follower` + `PQBIT_PEERS`). True

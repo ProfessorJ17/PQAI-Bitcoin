@@ -61,6 +61,17 @@ trade-off: **if a primitive is not post-quantum, it does not sign money.**
   requirements, not style choices.
 - **Protocol-level automation** — crypto-agility ensures a compromised scheme
   can be retired for *new* activity while history remains verifiable.
+- **Classical-curve erosion (2026 landscape).** Verified developments —
+  NSA CNSA 2.0 guidance preferring P-384/P-521, vendor migration deadlines,
+  and "harvest now, decrypt later" collection — have pushed the industry
+  toward larger curves and PQ migration. Unconfirmed rumors of a classical
+  complexity advance against 256-bit ECDLP (reported as roughly
+  `2^(n/3)` instead of `2^(n/2)`) circulated alongside them; whether or not
+  such an advance is ever published, PQB's position is identical: **the
+  money path contains no elliptic curves, no finite fields, and no
+  SHA-256**. ML-DSA rests on module-lattice problems, ML-KEM on the same
+  family, and SHA3 on sponge hashing — an ECC break, classical or
+  quantum, has no purchase on any of them.
 
 ### 1.3 Design goals
 
@@ -255,6 +266,48 @@ blocks to keep the ledger advancing.
   and the resubmitter gains nothing they didn't already earn.
 - **Miner collusion on empty epochs** is impossible by design: no shares →
   no block → pot carries.
+
+### 4.6 Network topology — primary/follower replication
+
+The reference network runs as a **single-writer cluster**:
+
+- **Primary** (`PQBIT_ROLE=primary`, default): the sole epoch settler and
+  block producer. All economic state transitions happen here.
+- **Followers** (`PQBIT_ROLE=follower` + `PQBIT_PEERS`): never settle or
+  produce. They pull sealed blocks via `GET /api/pqbit/p2p/blocks?after=N`
+  and apply them through `Chain.import_block()`, which independently
+  re-verifies:
+  - sequential height and `prev_hash` linkage,
+  - the block hash recomputed over the canonical payload,
+  - every transaction's signatures (per-tag sigset dispatch), signer↔owner
+    binding, UTXO existence/spend state, and per-asset conservation,
+  - then applies `coinbase.meta` — the settlement snapshot (issued, carry,
+    fee pool, epoch cursor, pending payouts, consensus-parameter overrides,
+    freeze set) that the producer commits *inside the block hash*. A peer
+    cannot alter economics in transit; the hash binds them.
+
+Blocks are version 2 and carry `tx_root`, a SHA3-256 merkle root over the
+block's transaction ids, enabling SPV-style inclusion proofs
+(`/p2p/txproof/<txid>`) and headers-only sync (`/p2p/headers`) for light
+clients. Empty followers bootstrap from `/p2p/snapshot` — a token-gated
+(`PQBIT_NODE_TOKEN`) consistent SQLite backup — then sync incrementally.
+Mempool state gossips via `/p2p/mempool`; user transactions and mining
+shares submitted to a follower are relayed to a reachable primary, so any
+node can serve clients.
+
+**Failure model.** If the primary is lost, a follower is promoted by
+setting `PQBIT_ROLE=primary` and restarting: it resumes epoch settlement
+from the last committed cursor with the complete, independently verified
+ledger. This is hot standby, not yet multi-writer consensus — competing
+primaries and fork choice by cumulative participation remain future work
+(§11). Until then, the cluster tolerates primary loss with a promotion
+delay of seconds, and tolerates any number of follower failures with zero
+ledger impact.
+
+**Process safety.** Each node holds a per-database file lock — a second
+instance on the same DB refuses to start. `pqbit_watchdog.py` supervises
+the node (and optional miner), writes PID files, restarts crashes with
+backoff, and stops the process tree cleanly.
 
 ---
 
@@ -456,6 +509,8 @@ Key modules:
 - `pqbit/admin.py`, `pqbit/admin_send.py` — governance + vault sends
 - `pqbit/p2p.py` — node replication API (blocks, state, mempool, snapshot,
   headers, txproof) + follower sync in `pqbit_app.py`
+- `pqbit_watchdog.py` — process supervisor (singleton children, PID files,
+  crash backoff, clean tree shutdown)
 - `newbitcoin/pqcrypto.js` — browser SHA3-256/Keccak, canonical JSON, txids
 - `newbitcoin/wallet.js` — ML-DSA wallets, AES-GCM vault, signed txs
 - `newbitcoin/mining.js` — browser PoP share grinder
