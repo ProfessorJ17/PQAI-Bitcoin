@@ -354,7 +354,11 @@ class Chain:
             try:
                 self.settle_due()
             except Exception:
-                pass
+                # settlement failures must be LOUD — a swallowed error
+                # here can strand issued liabilities or stall the cursor
+                import traceback
+                print("[chain] settle_due failed:\n"
+                      + traceback.format_exc(), flush=True)
             self._sched_stop.wait(0.5)
 
     def settle_due(self):
@@ -477,18 +481,26 @@ class Chain:
                     "amount=amount+excluded.amount,"
                     "last_epoch=excluded.last_epoch",
                     (m, ASSET_PQB, amt, e))
-            self.db.set_meta("issued", str(issued + pay_pool))
+            # fees recycled through the pot are NOT new issuance — they
+            # were already counted in `issued` when first created. Only
+            # emission+carry (genuinely new value) grows supply, or
+            # conservation drifts upward by the cumulative fee volume.
+            recycled = min(fees, pay_pool)
+            self.db.set_meta("issued", str(issued + pay_pool - recycled))
             self.db.conn.commit()
 
         # ---- flush: threshold or batch epoch -> real UTXOs ----
-        flush = self._flush_payouts(e)
+        pending_rows = self._flush_payouts(e)
+        flush = [{"owner": r["miner"], "amount": r["amount"],
+                  "asset": r["asset"]} for r in pending_rows]
         produce = bool(flush) or bool(mempool) or checkpoint
         if not produce:
             self.db.set_meta("epoch_cursor", str(e))
             return
         self._produce_block(e, flush, [json.loads(t["data_json"])
                                        for t in mempool],
-                            {"epoch_pot": pot, "epoch_miners": len(active)})
+                            {"epoch_pot": pot, "epoch_miners": len(active)},
+                            pending_rows=pending_rows)
         if checkpoint:
             self.prune_blocks()
         self.db.set_meta("epoch_cursor", str(e))
@@ -518,28 +530,21 @@ class Chain:
                 "cutoff_height": cutoff}
 
     def _flush_payouts(self, epoch_index: int):
-        """Return payouts ready to become UTXOs: over threshold, or all on a
-        batch epoch (PAYOUT_BATCH_EPOCHS)."""
+        """Return pending payout ROWS ready to become UTXOs: over
+        threshold, or all on a batch epoch (PAYOUT_BATCH_EPOCHS).
+        Does NOT delete — _produce_block removes them inside the same
+        commit as the payout UTXOs, so a failed block can never orphan
+        issued liabilities."""
         threshold = admin.get_int_param(self.db, "payout_threshold") \
             or config.PAYOUT_THRESHOLD
         batch_due = (epoch_index % config.PAYOUT_BATCH_EPOCHS == 0)
         if batch_due:
-            rows = self.db.query("SELECT * FROM pending_payouts")
-        else:
-            rows = self.db.query(
-                "SELECT * FROM pending_payouts WHERE amount>=?", (threshold,))
-        out = []
-        with self.db._lock:
-            for r in rows:
-                out.append({"owner": r["miner"], "amount": r["amount"],
-                            "asset": r["asset"]})
-                self.db.conn.execute(
-                    "DELETE FROM pending_payouts WHERE miner=? AND asset=?",
-                    (r["miner"], r["asset"]))
-            self.db.conn.commit()
-        return out
+            return self.db.query("SELECT * FROM pending_payouts")
+        return self.db.query(
+            "SELECT * FROM pending_payouts WHERE amount>=?", (threshold,))
 
-    def _produce_block(self, epoch_index, payouts, txs, extra=None):
+    def _produce_block(self, epoch_index, payouts, txs, extra=None,
+                       pending_rows=None):
         tip_h = int(self.db.get_meta("tip_height"))
         tip = self.db.query_one("SELECT hash FROM blocks WHERE height=?",
                                 (tip_h,))
@@ -595,6 +600,12 @@ class Chain:
                     "INSERT INTO utxos(txid,vout,owner,amount,asset,height)"
                     " VALUES(?,?,?,?,?,?)",
                     (txid, 0, p["owner"], p["amount"], p["asset"], height))
+            # flushed liabilities leave pending_payouts in the SAME commit
+            # as their UTXOs — a crash between them can't burn issued coins
+            for r in pending_rows or []:
+                self.db.conn.execute(
+                    "DELETE FROM pending_payouts WHERE miner=? AND asset=?",
+                    (r["miner"], r["asset"]))
             # confirm mempool txs
             for t in txs:
                 txid = crypto.txid_of(self._tx_sans_sigs(t))
@@ -795,6 +806,87 @@ class Chain:
             return {"ok": True, "height": h, "hash": block["hash"]}
         except Exception as e:
             return {"ok": False, "error": f"import error: {e}"}
+
+    # ------------------------------------------------------------ audit
+    def verify_integrity(self) -> dict:
+        """Independent chain audit — anyone can run this against any node.
+
+        Checks, in order:
+          1. every stored block's hash recomputes from its canonical payload
+          2. prev_hash linkage is unbroken from genesis to tip
+          3. supply conservation: issued == unspent PQB UTXOs
+             + pending payouts + unspent fee pool + mempool tx outputs
+             (spent rows are excluded — their value lives on as outputs
+             plus the fee, which sits in fee_pool until the next pot;
+             mempool outputs materialize as UTXOs only at confirmation)
+          4. epoch cursor hasn't run past wall-clock epochs
+        Does NOT replay signatures (that's import_block's job per block);
+        this catches DB corruption, truncation, and state tampering.
+        """
+        checks = {}
+        rows = self.db.query(
+            "SELECT height,hash,prev_hash,data_json FROM blocks "
+            "ORDER BY height")
+        ok = True
+        prev = None
+        for i, r in enumerate(rows):
+            try:
+                d = json.loads(r["data_json"])
+            except Exception:
+                return {"ok": False, "error": f"block {r['height']} "
+                        "unparseable"}
+            sans = {k: v for k, v in d.items() if k != "hash"}
+            if crypto.block_hash_of(sans) != r["hash"]:
+                return {"ok": False,
+                        "error": f"block {r['height']} hash mismatch"}
+            if r["height"] == 0:
+                if r["prev_hash"] != "0" * 64:
+                    return {"ok": False, "error": "genesis prev bad"}
+            elif prev is not None and r["prev_hash"] != prev:
+                return {"ok": False,
+                        "error": f"block {r['height']} broken linkage"}
+            prev = r["hash"]
+        checks["blocks_verified"] = len(rows)
+
+        tip_h = int(self.db.get_meta("tip_height"))
+        tip = self.db.query_one(
+            "SELECT hash FROM blocks WHERE height=?", (tip_h,))
+        checks["tip_height"] = tip_h
+        checks["tip_ok"] = bool(tip)
+
+        issued = int(self.db.get_meta("issued"))
+        utxo_sum = self.db.query_one(
+            "SELECT COALESCE(SUM(amount),0) s FROM utxos "
+            "WHERE asset=? AND spent=0", (ASSET_PQB,))["s"]
+        pend_sum = self.db.query_one(
+            "SELECT COALESCE(SUM(amount),0) s FROM pending_payouts "
+            "WHERE asset=?", (ASSET_PQB,))["s"]
+        checks["issued"] = issued
+        # mempool txs: inputs already spent=1, outputs not yet UTXOs —
+        # count their PQB outputs or every in-flight tx reads as a leak
+        mp_out = 0
+        for r in self.db.query("SELECT data_json FROM mempool"):
+            try:
+                t = json.loads(r["data_json"])
+                mp_out += sum(
+                    int(o["amount"]) for o in t.get("outputs", [])
+                    if o.get("asset", ASSET_PQB) == ASSET_PQB)
+            except Exception:
+                pass
+        checks["mempool_outputs"] = mp_out
+        accounted = (utxo_sum + pend_sum + mp_out
+                      + int(self.db.get_meta("fee_pool")))
+        checks["conservation_diff"] = issued - accounted
+        checks["conservation_ok"] = checks["conservation_diff"] == 0
+        if not checks["conservation_ok"]:
+            ok = False
+        cur = self.current_epoch()
+        cursor = int(self.db.get_meta("epoch_cursor"))
+        checks["epoch_cursor"] = cursor
+        checks["epoch_ok"] = cursor <= cur
+        if not checks["epoch_ok"]:
+            ok = False
+        return {"ok": ok and checks["tip_ok"], "checks": checks}
 
     # ------------------------------------------------------------ queries
     def tip(self):

@@ -169,6 +169,12 @@ PQB runs as a **single-writer cluster**, not a single point of failure:
   node can serve users.
 - **SPV:** v2 blocks carry `tx_root` (SHA3 merkle root); `/p2p/headers`
   feeds light clients and `/p2p/txproof/<txid>` returns inclusion proofs.
+- **Public self-verification:** `GET /api/pqbit/p2p/verify` (and
+  `python pqbit_node.py --verify` on any node) recomputes every block
+  hash, checks prev-hash linkage genesis→tip, epoch-cursor consistency,
+  and **supply conservation** — `issued == unspent UTXOs + pending
+  payouts + fee pool + in-flight mempool outputs`. Anyone can audit any
+  node; `ok:false` names the exact failing check.
 - **Promotion:** if the primary dies permanently, set `PQBIT_ROLE=primary`
   on a follower and restart — it resumes settling from the last epoch
   with the complete ledger.

@@ -232,6 +232,12 @@ Emission is flat: **1 PQB per epoch** (~10.5M PQB/year) until the 1B supply
 cap. Checkpoint epochs and epochs with pending transactions also produce
 blocks to keep the ledger advancing.
 
+The `issued` counter tracks *new* value entering circulation — premine +
+emission + carried pot — and deliberately excludes recycled transaction
+fees (they were already counted when first created). This keeps the
+conservation invariant `issued == unspent UTXOs + pending payouts + fee
+pool + in-flight mempool outputs` exact at every commit.
+
 ### 4.4 Why PoP
 
 - **Deterministic participation window.** A share counts only if its `epoch`
@@ -308,6 +314,17 @@ ledger impact.
 instance on the same DB refuses to start. `pqbit_watchdog.py` supervises
 the node (and optional miner), writes PID files, restarts crashes with
 backoff, and stops the process tree cleanly.
+
+**Public auditability.** Every node exposes `GET /api/pqbit/p2p/verify`,
+and `python pqbit_node.py --verify` audits a local database read-only.
+The audit recomputes all block hashes, checks prev-hash linkage from
+genesis to tip, verifies epoch-cursor consistency, and checks supply
+conservation: `issued == Σ unspent PQB UTXOs + pending payouts + fee
+pool + in-flight mempool outputs`. A node that has been tampered with —
+or that carries corrupted state — fails with the exact check named.
+Payout liabilities are removed from `pending_payouts` inside the same
+commit that creates their UTXOs, so settlement can never silently burn
+issued supply; settlement errors are logged, not swallowed.
 
 ---
 
