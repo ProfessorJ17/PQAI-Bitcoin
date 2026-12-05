@@ -29,6 +29,26 @@ def _event(kind, ref=None, amount=None):
         (kind, ref, amount, int(time.time())))
 
 
+def _follower_forward(path: str, payload: dict):
+    """On follower nodes, relay writes to the first reachable primary so
+    user txs/shares aren't stranded in a replica's mempool."""
+    if config.ROLE != "follower" or not config.PEERS:
+        return None
+    import threading
+
+    def _fwd():
+        import requests
+        for p in config.PEERS:
+            try:
+                r = requests.post(p + path, json=payload, timeout=5)
+                if r.ok:
+                    return
+            except Exception:
+                continue
+    threading.Thread(target=_fwd, daemon=True).start()
+    return None
+
+
 def _coin(base_units) -> dict:
     """12-decimal-safe money display: raw int + Decimal string. Never float."""
     d = (Decimal(int(base_units)) / Decimal(config.COIN)).quantize(
@@ -307,6 +327,7 @@ def tx_send():
     res = _chain().accept_tx(tx)
     if res.get("ok"):
         _event("tx", res["txid"], res.get("fee"))
+        _follower_forward("/api/pqbit/p2p/tx", {"tx": tx})
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
@@ -341,6 +362,11 @@ def mining_share():
     except Exception:
         return jsonify({"ok": False, "error": "nonce must be int"}), 400
     res = _chain().submit_share(str(miner), nonce)
+    # followers don't settle epochs — relay the share to a primary so the
+    # miner's work still counts toward the authoritative chain
+    if config.ROLE == "follower":
+        _follower_forward("/api/pqbit/mining/share",
+                          {"miner": str(miner), "nonce": nonce})
     return jsonify(res)
 
 

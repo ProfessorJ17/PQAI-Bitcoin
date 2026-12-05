@@ -50,7 +50,6 @@ GENESIS_RHD = {                            # Rhodium tokens seeded to Treasury
 # --- Persistence ---
 import os
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-DB_PATH = os.path.join(DATA_DIR, "pqbit_chain.db")
 VAULT_PATH = os.path.join(DATA_DIR, "genesis_vault.json")  # LOCAL ONLY - never commit
 
 # --- Payout batching (ledger-bloat fix) ---
@@ -84,6 +83,20 @@ RHD_PRICE_USD = 5.00                        # Rhodium token price (Stripe)
 #                    gated by the reserve check in redeem.py
 RHD_ONCHAIN_REDEEM = False
 RHD_RESERVE_MULTIPLE = 2.0      # Treasury PQB value >= RHD liability x this
+
+# --- Node role / P2P resilience ---
+# ROLE=primary  -> full node: settles epochs, produces blocks, serves API
+# ROLE=follower -> replica node: never settles/produces; syncs blocks+state
+#                  from PEERS and serves read APIs (hot standby / light host)
+ROLE = os.environ.get("PQBIT_ROLE", "primary")
+PEERS = [p.strip().rstrip("/") for p in
+         os.environ.get("PQBIT_PEERS", "").split(",") if p.strip()]
+# shared secret for node-to-node ops (snapshot download). Empty =
+# snapshot endpoint only answers localhost.
+NODE_TOKEN = os.environ.get("PQBIT_NODE_TOKEN", "")
+DB_PATH = os.environ.get("PQBIT_DB_PATH",
+    os.path.join(DATA_DIR, "pqbit_chain.db"))
+SYNC_INTERVAL_SECONDS = float(os.environ.get("PQBIT_SYNC_INTERVAL", "2"))
 
 # --- Assets ---
 ASSET_PQB = "PQB"

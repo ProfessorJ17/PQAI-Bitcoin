@@ -126,6 +126,41 @@ def block_hash_of(block_sans_hash: dict) -> str:
     return h3(canonical({"chain": config.CHAIN_ID, "block": block_sans_hash})).hex()
 
 
+def merkle_root(leaf_hexes):
+    """Bitcoin-style merkle root over hex leaf hashes (SHA3-256, not SHA256).
+
+    Duplicate-last-node on odd levels, exactly like Bitcoin — so proofs are
+    verifiable by any light client that knows the algorithm. Returns hex.
+    """
+    if not leaf_hexes:
+        return ""
+    level = [bytes.fromhex(h) if isinstance(h, str) else h
+             for h in leaf_hexes]
+    while len(level) > 1:
+        if len(level) % 2:
+            level.append(level[-1])
+        level = [h3(level[i] + level[i + 1]) for i in range(0, len(level), 2)]
+    return level[0].hex()
+
+
+def merkle_proof(leaf_hexes, index):
+    """Sibling hashes + path directions for leaf `index` (0-based).
+    Returns list of {"hash": hex, "side": "left"|"right"} bottom-up."""
+    level = [bytes.fromhex(h) if isinstance(h, str) else h
+             for h in leaf_hexes]
+    proof = []
+    idx = index
+    while len(level) > 1:
+        if len(level) % 2:
+            level.append(level[-1])
+        sib = idx ^ 1
+        proof.append({"hash": level[sib].hex(),
+                      "side": "right" if sib > idx else "left"})
+        level = [h3(level[i] + level[i + 1]) for i in range(0, len(level), 2)]
+        idx //= 2
+    return proof
+
+
 # -------------------------------------------------------------------- keys
 def keygen(sig=DEFAULT_SIG):
     """-> (address, pubkey_hex, secretkey_hex). Secret returned ONCE."""

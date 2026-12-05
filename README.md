@@ -106,7 +106,8 @@ pqbit/                  # the chain — pure Python, Flask API
 ├── btc_rails.py        # BTC deposits → PQB via mempool.space, OP_RETURN memo
 ├── admin.py            # params, freeze, audit log
 ├── admin_send.py       # genesis-vault signed sends (Treasury payouts)
-└── miner.py            # standalone PoP miner client
+├── miner.py            # standalone PoP miner client
+└── p2p.py              # node replication: blocks/state/mempool/snapshot/txproof
 
 newbitcoin/             # the SPA (vanilla JS, no build step)
 ├── pqcrypto.js         # real SHA3-256/Keccak, base58check, canonical JSON —
@@ -117,6 +118,7 @@ newbitcoin/             # the SPA (vanilla JS, no build step)
 
 PQB.html                # single-file landing page (GitHub Pages)
 explorer/               # block explorer SPA (GitHub Pages /explorer/)
+deploy/                 # GCP VM setup: systemd unit, nginx, setup script
 pqbit_app.py            # Flask factory — API + SPA + schedulers + BTC scanner
 ```
 
@@ -149,8 +151,12 @@ adopt them automatically while history keeps verifying.
   `/wallet/sign` produces ML-DSA signatures server-side over TLS. The chain
   verifies everything — a malicious signer can only make invalid txs. v2 =
   WASM ML-DSA for fully client-side keys.
-- **Single-node consensus (Phase 1):** one authoritative chain instance;
-  P2P gossip is a planned phase. Publish state hashes for verifiability.
+- **Single-writer consensus (Phase 1):** one authoritative primary settles
+  epochs and produces blocks; followers replicate and re-verify every
+  signature/UTXO rule (`PQBIT_ROLE=follower` + `PQBIT_PEERS`). True
+  multi-writer PoP consensus (fork choice over competing miner sets) is
+  the next research phase — see `deploy/README.md` for the hot-standby
+  topology that works today.
 - **Firebase/Stripe are classical** — identity and payments plumbing only;
   they cannot forge ledger transactions. TLS will gain PQ key exchange
   (ML-KEM hybrids are already browser-standard) transparently.

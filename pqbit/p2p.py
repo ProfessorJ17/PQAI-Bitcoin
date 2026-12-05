@@ -1,0 +1,219 @@
+"""Node-to-node replication API (/api/pqbit/p2p/*).
+
+Read endpoints are public — they only expose data already public via the
+chain/explorer APIs. The snapshot endpoint is gated by PQBIT_NODE_TOKEN
+(or localhost when no token is configured) since it ships the full DB.
+
+Follower nodes pull blocks incrementally (/p2p/blocks?after=N) and apply
+them through Chain.import_block, which re-verifies every signature and
+UTXO rule — a malicious peer can waste bandwidth but cannot forge state.
+"""
+import json
+import os
+import sqlite3
+import tempfile
+
+from flask import Blueprint, current_app, jsonify, request, send_file
+
+from . import config
+
+bp = Blueprint("pqbit_p2p", __name__, url_prefix="/api/pqbit/p2p")
+
+
+def _db():
+    return current_app.config["pqb_db"]
+
+
+def _chain():
+    return current_app.config["pqb_chain"]
+
+
+def _node_ok():
+    """Snapshot gate: shared node token, or localhost when unset."""
+    tok = config.NODE_TOKEN
+    if tok:
+        return request.headers.get("X-Node-Token", "") == tok
+    return request.remote_addr in ("127.0.0.1", "::1")
+
+
+@bp.get("/state")
+def p2p_state():
+    c = _chain()
+    db = _db()
+    tip = c.tip()
+    return jsonify({
+        "ok": True,
+        "role": config.ROLE,
+        "chain": config.CHAIN_NAME,
+        "height": int(db.get_meta("tip_height")),
+        "tip_hash": tip["hash"] if tip else None,
+        "epoch": c.current_epoch(),
+        "epoch_cursor": int(db.get_meta("epoch_cursor")),
+        "issued": int(db.get_meta("issued")),
+        "carry": int(db.get_meta("carry")),
+        "fee_pool": int(db.get_meta("fee_pool")),
+        "mempool": db.query_one(
+            "SELECT COUNT(*) c FROM mempool")["c"],
+        "peers": config.PEERS,
+    })
+
+
+@bp.get("/blocks")
+def p2p_blocks():
+    """Full block payloads after `after` height — the sync feed."""
+    after = int(request.args.get("after", -1))
+    limit = min(int(request.args.get("limit", 100)), 500)
+    rows = _db().query(
+        "SELECT height,hash,prev_hash,epoch_index,data_json,timestamp "
+        "FROM blocks WHERE height>? ORDER BY height LIMIT ?",
+        (after, limit))
+    out = []
+    for r in rows:
+        try:
+            data = json.loads(r["data_json"])
+        except Exception:
+            data = None
+        if data is not None:
+            out.append(data)
+    return jsonify({"ok": True, "blocks": out,
+                    "count": len(out)})
+
+
+@bp.get("/headers")
+def p2p_headers():
+    """Light-client headers: chain linkage + tx_root, no payloads."""
+    after = int(request.args.get("after", -1))
+    limit = min(int(request.args.get("limit", 500)), 2000)
+    rows = _db().query(
+        "SELECT height,hash,prev_hash,epoch_index,timestamp,data_json "
+        "FROM blocks WHERE height>? ORDER BY height LIMIT ?",
+        (after, limit))
+    out = []
+    for r in rows:
+        try:
+            d = json.loads(r["data_json"])
+        except Exception:
+            d = {}
+        out.append({
+            "height": r["height"], "hash": r["hash"],
+            "prev_hash": r["prev_hash"],
+            "epoch_index": r["epoch_index"],
+            "timestamp": r["timestamp"],
+            "tx_root": d.get("tx_root", ""),
+            "version": d.get("version", 1),
+            "reward": d.get("reward"),
+            "payouts": d.get("payouts"),
+        })
+    return jsonify({"ok": True, "headers": out})
+
+
+@bp.get("/mempool")
+def p2p_mempool():
+    rows = _db().query(
+        "SELECT txid,data_json,ts FROM mempool ORDER BY ts DESC LIMIT 500")
+    out = []
+    for r in rows:
+        try:
+            out.append({"txid": r["txid"],
+                        "tx": json.loads(r["data_json"]), "ts": r["ts"]})
+        except Exception:
+            pass
+    return jsonify({"ok": True, "txs": out})
+
+
+@bp.get("/txproof/<txid>")
+def p2p_txproof(txid):
+    """SPV inclusion proof: block header fields + merkle path."""
+    row = _db().query_one(
+        "SELECT height,data_json,timestamp FROM txs WHERE txid=?", (txid,))
+    if not row:
+        return jsonify({"ok": False, "error": "tx not found"}), 404
+    blk = _db().query_one(
+        "SELECT height,hash,prev_hash,epoch_index,data_json,timestamp "
+        "FROM blocks WHERE height=?", (row["height"],))
+    if not blk:
+        return jsonify({"ok": False, "error": "block pruned"}), 404
+    try:
+        d = json.loads(blk["data_json"])
+    except Exception:
+        d = {}
+    txs = d.get("txs") or []
+    leaves = []
+    index = None
+    for i, e in enumerate(txs):
+        tid = e.get("txid") if isinstance(e, dict) else None
+        if tid == txid:
+            index = i
+        if tid:
+            leaves.append(tid)
+    if index is None:
+        return jsonify({"ok": False, "error": "tx not in block"}), 404
+    from . import crypto
+    return jsonify({
+        "ok": True,
+        "txid": txid,
+        "header": {
+            "height": blk["height"], "hash": blk["hash"],
+            "prev_hash": blk["prev_hash"],
+            "epoch_index": blk["epoch_index"],
+            "timestamp": blk["timestamp"],
+            "tx_root": d.get("tx_root", ""),
+            "version": d.get("version", 1),
+        },
+        "leaf_index": index,
+        "proof": crypto.merkle_proof(leaves, index),
+    })
+
+
+@bp.get("/peers")
+def p2p_peers():
+    return jsonify({"ok": True, "role": config.ROLE,
+                    "peers": config.PEERS})
+
+
+@bp.get("/snapshot")
+def p2p_snapshot():
+    """Full SQLite snapshot for follower bootstrap. Token/localhost only."""
+    if not _node_ok():
+        return jsonify({"ok": False, "error": "forbidden"}), 403
+    db = _db()
+    tmp = tempfile.NamedTemporaryFile(
+        suffix=".db", delete=False, dir=tempfile.gettempdir())
+    tmp.close()
+    try:
+        src = sqlite3.connect(db.path)
+        dst = sqlite3.connect(tmp.name)
+        src.backup(dst)
+        dst.close()
+        src.close()
+        return send_file(tmp.name, as_attachment=True,
+                         download_name="pqbit_chain_snapshot.db",
+                         mimetype="application/octet-stream")
+    except Exception as e:
+        try:
+            os.unlink(tmp.name)
+        except OSError:
+            pass
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@bp.post("/tx")
+def p2p_tx():
+    """Peer-submitted tx — same admission rules as /tx/send."""
+    data = request.get_json(silent=True) or {}
+    tx = data.get("tx") or data
+    r = _chain().accept_tx(tx)
+    # followers also forward to their primary peers (best-effort)
+    if config.ROLE == "follower" and r.get("ok") and config.PEERS:
+        import threading
+        def _fwd():
+            import requests
+            for p in config.PEERS:
+                try:
+                    requests.post(p + "/api/pqbit/p2p/tx", json={"tx": tx},
+                                  timeout=5)
+                    break
+                except Exception:
+                    continue
+        threading.Thread(target=_fwd, daemon=True).start()
+    return jsonify(r)
