@@ -372,7 +372,7 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 </nav>
 
 <!-- ══════════════════════ TAB BAR (own row) ══════════════════════ -->
-<div class="tabbar" id="tabbar" style="display:none">
+<div class="tabbar" id="tabbar">
   <button class="tab-btn active" data-tab="dashboard">📊 Dashboard</button>
   <button class="tab-btn" data-tab="wallet">👛 Wallet</button>
   <button class="tab-btn" data-tab="mining">⛏️ Mining</button>
@@ -1250,7 +1250,6 @@ function signOut(){window.auth.signOut().catch(e=>toast('Sign-out error: '+e.mes
 function enterApp(){
   $('hero').style.display='none';
   $('dashboard').style.display='block';
-  $('tabbar').style.display='flex';
   $('googleBtn').style.display='none';
   const em=currentUser.email||'user';
   $('userChip').style.display='flex';
@@ -1264,7 +1263,6 @@ function exitApp(){
   currentUser=null;state.wallet=null;state.walletMeta=null;
   $('hero').style.display='block';
   $('dashboard').style.display='none';
-  $('tabbar').style.display='none';
   $('googleBtn').style.display='inline-flex';
   $('userChip').style.display='none';
 }
