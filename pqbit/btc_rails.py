@@ -11,7 +11,7 @@ import time
 
 import requests
 
-from . import admin, config, crypto
+from . import admin, admin_send, config, crypto
 
 _cache = {"ts": 0, "btc_usd": None}
 
@@ -129,7 +129,19 @@ def scan_deposits(db, chain):
             q = quote_btc_to_pqb(db, sat)
             if not q.get("ok"):
                 continue
-            _credit_pqb(db, credit_addr, q["pqb_units"], f"btc:{txid}:{vout['n']}")
+            # Real payout: signed on-chain tx from the payout vault —
+            # never mints unbacked UTXOs.  Vault is admin-tunable via the
+            # 'btc_payout_vault' param (default Treasury; set to 'Creator'
+            # if that vault is the preferred source).
+            payout = admin_send.send(db, chain, _payout_vault(db),
+                                     credit_addr, q["pqb_units"], "PQB")
+            if not payout.get("ok"):
+                db.execute(
+                    "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
+                    "ts) VALUES(?,?,?,'payout_failed',?) "
+                    "ON CONFLICT(txid,vout) DO UPDATE SET status='payout_failed'",
+                    (txid, vout["n"], sat, int(time.time())))
+                continue
             db.execute(
                 "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
                 "credit_addr,pqb_amount,ts) VALUES(?,?,?,'credited',?,?,?) "
@@ -138,18 +150,16 @@ def scan_deposits(db, chain):
                  int(time.time())))
             db.execute(
                 "INSERT INTO events(kind,ref,amount,ts) VALUES('btc_deposit',"
-                "?,?,?)", (f"{txid}:{vout['n']}", sat, int(time.time())))
+                "?,?,?)",
+                (f"{txid}:{vout['n']}->pqbit:{payout.get('txid')}",
+                 sat, int(time.time())))
             credited += 1
     return {"ok": True, "credited": credited, "treasury_sats": funded}
 
 
-def _credit_pqb(db, to_addr, amount, ref):
-    import hashlib
-    txid = "BTC-" + hashlib.sha3_256(ref.encode()).hexdigest()[:32]
-    h = int(db.get_meta("tip_height"))
-    db.execute(
-        "INSERT INTO utxos(txid,vout,owner,amount,asset,height)"
-        " VALUES(?,0,?,?,?,?)", (txid, to_addr, amount, "PQB", h))
+def _payout_vault(db) -> str:
+    """Genesis vault wallet that funds BTC purchases (default Treasury)."""
+    return admin.get_param(db, "btc_payout_vault") or "Treasury"
 
 
 def _op_return_memo(tx) -> str:
