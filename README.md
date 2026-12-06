@@ -57,6 +57,21 @@ Not hash races. Not "presence" (which proxies and heartbeats can fake).
 Why PoP: deterministic to audit, Sybil-resistant by equal-split economics, zero
 energy waste, and no 51%/selfish-mining vector on emission.
 
+**Efficiency, quantified.** A share is one ML-DSA sign + one hash — microseconds
+of CPU. An always-on node + miner draws on the order of tens of watts; at ~50 W
+a year of operation is ~440 kWh, so **~95 years of continuous PQB operation ≈
+4 years of one average U.S. household's electricity** (EIA avg ~10,800 kWh/yr).
+The Cambridge Bitcoin Electricity Consumption Index puts Bitcoin's network near
+150 TWh/yr — PoP's consensus layer adds effectively zero energy beyond running
+the software. Full math in whitepaper §4.7.
+
+**Design lineage.** Satoshi's SHA-256d PoW was the quantum-*safe* half of the
+Bitcoin design (Grover halves hash security, never breaks it); the ECDSA
+signature layer was always the vulnerable part — Hal Finney flagged quantum
+risk on the bitcoin list in 2011, and the migration is still unfinished.
+PQB starts post-quantum: ML-DSA/ML-KEM/SHA3 from genesis plus a signature
+registry so future algorithms retire cleanly. Whitepaper §1.4.
+
 ---
 
 ## Ledger design
@@ -160,10 +175,13 @@ Two modes, both built on the same replication layer:
 - **Peer discovery:** every node gossips its peer list via `/p2p/state`;
   the pool self-organizes (bounded by `PQBIT_MESH_MAX_PEERS`). No central
   bootstrap beyond the seed list.
-- **Writer lease:** exactly one node settles each epoch — the lowest
-  `NODE_ID` among nodes seen alive within `PQBIT_MESH_ALIVE` seconds
-  (default 15s). Node IDs are stable per node (`data/node_id` or
-  `PQBIT_NODE_ID` env).
+- **Writer lease (hysteresis):** exactly one node settles each epoch —
+  the lowest `NODE_ID` among nodes seen alive within
+  `PQBIT_MESH_ALIVE` seconds (default 15s). Node IDs are stable per node
+  (`data/node_id` or `PQBIT_NODE_ID` env). The incumbent keeps the lease
+  unless a lower-id challenger stays continuously alive for 2 refresh
+  rounds, so flaky links/clock skew can't flap the writer and churn
+  reorgs.
 - **Automatic failover:** writer dies → next-lowest live node_id takes
   over within seconds, resumes settlement from the replicated
   `epoch_cursor` with zero manual steps. Writer returns → it reclaims the
@@ -214,6 +232,17 @@ servers). `pqbit_watchdog.py` supervises node + miner, writes PID files
 to `data/`, auto-restarts crashes with backoff, and stops the whole tree
 cleanly on Ctrl+C. Windows helpers: `deploy/windows/start_pqb.bat` /
 `stop_pqb.bat` (PID-file based — never `taskkill /IM python.exe`).
+`start_pqb.bat` loads an optional `pqbit_node.env` (`KEY=VALUE` lines,
+gitignored) so `PQBIT_MESH`/`PQBIT_PEERS`/`PQBIT_NODE_ID`/`PQBIT_ROLE`
+survive reboots.
+
+**Backups:** `python pqbit_backup.py` writes a consistent SQLite snapshot
+(safe while the node runs) plus an AES-256-GCM-encrypted bundle of
+`.env`, `genesis_vault.json`, `node_id`, and the backup key into
+`data/backups/` (keeps last 48). A `PQB-Backup` scheduled task runs it
+hourly; `PQBIT_BACKUP_KEY` overrides the auto-generated `data/backup.key`.
+For real protection copy the `.enc` bundle **and** the key to a
+different machine/cloud — a same-disk key only stops casual exposure.
 
 See `deploy/README.md` for the GCP VM runbook (systemd + nginx).
 

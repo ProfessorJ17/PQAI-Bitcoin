@@ -84,6 +84,37 @@ trade-off: **if a primitive is not post-quantum, it does not sign money.**
 | Sovereign custody | Client-held keys; ledger verifies, never custodies |
 | Fair launch economics | Fixed cap, flat emission, published premine |
 
+### 1.4 Design lineage — what Satoshi got right, and what PQB completes
+
+It is worth being precise about what the Bitcoin design anticipated,
+because PQB's architecture is a direct descendant of it:
+
+- **PoW was never the quantum-vulnerable part.** Satoshi's choice of
+  SHA-256d descends from Adam Back's hashcash (2002). A quantum computer
+  running Grover's algorithm (1996) reduces hash-preimage search
+  quadratically — 256-bit security becomes ~128-bit — which is expensive
+  but *not* broken. Bitcoin's proof-of-work therefore survives a
+  cryptographically relevant quantum computer essentially intact, at
+  half its nominal margin.
+- **The vulnerable part was always the signature layer.** secp256k1 ECDSA
+  falls to Shor's algorithm in polynomial time. The quantum threat to
+  Bitcoin was recognized early in its own community — Hal Finney raised
+  it publicly on the bitcoin-development list in 2011 — but ECDSA could
+  not be swapped without a contentious hard fork, and fifteen years
+  later the migration remains unfinished.
+- **PQB completes the arc.** Instead of retrofitting quantum resistance
+  onto a 2009 ledger, PQB starts there: ML-DSA signatures, ML-KEM
+  encapsulation, SHA3 hashing, and — via §3 — a signature registry that
+  lets *future* schemes be added without invalidating history. Where
+  Bitcoin must someday choose between a risky in-place migration and
+  staying exposed, PQB's crypto-agility makes algorithm retirement a
+  routine parameter update.
+
+This is not a claim that Satoshi "predicted" PQC — he could not have,
+fifteen years before NIST's first PQC standards. It is a claim that his
+hash-based work function was the quantum-safe half of the design, and
+PQB is the signature-safe completion of the same idea.
+
 ---
 
 ## 2. Cryptographic Foundation
@@ -294,11 +325,15 @@ share the same replication layer:
   known peer set, and each node merges peer lists (bounded by
   `PQBIT_MESH_MAX_PEERS`). The overlay self-organizes without a central
   directory.
-- **Writer lease.** Exactly one node settles each epoch: the lowest
-  `NODE_ID` among nodes observed alive within `PQBIT_MESH_ALIVE` seconds
-  (default 15). A node that has completed no peer refresh yet never
-  writes — a rebooting node cannot fork the chain during its discovery
-  window. When the writer dies, the next-lowest live ID takes over
+- **Writer lease (with hysteresis).** Exactly one node settles each
+  epoch: the lowest `NODE_ID` among nodes observed alive within
+  `PQBIT_MESH_ALIVE` seconds (default 15). A node that has completed no
+  peer refresh yet never writes — a rebooting node cannot fork the
+  chain during its discovery window. To prevent lease flap on flaky
+  links or clock skew, the incumbent keeps the lease until a
+  lower-id challenger has been *continuously* alive for two consecutive
+  refresh rounds; transient liveness flicker cannot trigger reorg
+  churn. When the writer dies, the next-lowest live ID takes over
   automatically and resumes settlement from the replicated
   `epoch_cursor`; when it returns it reclaims the lease and the interim
   writer demotes to replication. No manual promotion step exists.
@@ -359,6 +394,49 @@ or that carries corrupted state — fails with the exact check named.
 Payout liabilities are removed from `pending_payouts` inside the same
 commit that creates their UTXOs, so settlement can never silently burn
 issued supply; settlement errors are logged, not swallowed.
+
+**Backups.** `pqbit_backup.py` produces a consistent SQLite snapshot
+(online backup API — safe while the node runs) plus an AES-256-GCM
+encrypted bundle of `.env`, `genesis_vault.json`, `node_id`, and the
+backup key, rotated to a bounded count. A scheduled task runs it
+hourly; true offsite protection requires copying the `.enc` bundle and
+key material to a separate failure domain.
+
+### 4.7 Energy & efficiency
+
+PoP replaces proof-of-work's hash race with participation shares: a
+share is one ML-DSA signature plus a hash check — microseconds of CPU,
+not ASICs and not electricity markets. The consequence is that a PQB
+node's consensus cost is dominated by ordinary server draw, not mining:
+
+- **Work per epoch** (§4.2): one signature generation per share per
+  epoch window (default 3 s), verifiable by any node in microseconds.
+  There is no nonce search, no difficulty retarget, no heat.
+- **Realistic draw.** A single always-on node + miner on commodity
+  hardware is on the order of tens of watts — call it 25–100 W
+  depending on host idle draw. At 50 W that is ~440 kWh/year.
+- **Household-equivalent.** The U.S. Energy Information
+  Administration puts average residential electricity use near
+  10,700–10,800 kWh/year. At the 50 W assumption, 95 years of continuous
+  PQB operation consumes roughly 42 MWh ≈ **about 4 years of one
+  average U.S. household's electricity** (range ~2–8 years across the
+  25–100 W band). The reference deployment's actual draw is lower
+  still whenever the host is otherwise idle.
+- **Versus proof-of-work.** The Cambridge Bitcoin Electricity
+  Consumption Index puts the Bitcoin network in the ~150 TWh/year
+  range — roughly nine orders of magnitude above a single PQB node.
+  Even accounting for the fact that Bitcoin's figure covers an entire
+  global network while PQB's covers one node, the per-participant
+  asymmetry is the point: joining PQB costs a signature, not a power
+  bill.
+
+The honest caveat: these figures assume the node does no other work.
+An exchange-grade deployment adds API, database, and TLS overhead like
+any web service — still nowhere near PoW-scale energy, but the
+household-equivalent shrinks accordingly. The structural claim that
+survives scrutiny is narrower and stronger than a slogan: **PQB's
+consensus layer adds effectively zero energy cost beyond running the
+node software itself.**
 
 ---
 
@@ -580,9 +658,10 @@ reachable even if the API origin is down (writes need the API).
 
 ## 11. Roadmap
 
-1. **Multi-writer PoP consensus** — competing miner sets across primaries,
-   fork choice by cumulative participation; the replication layer
-   (`p2p.py`, `Chain.import_block`) is already the transport it needs.
+1. **Competing-writer PoP** — the mesh writer lease (§4.6) already gives
+   automatic failover and deterministic fork resolution; the remaining
+   step is allowing several nodes to settle *competing* chains
+   concurrently, resolved by cumulative participation weight.
 2. **WASM ML-DSA** — fully client-side key generation and signing; remove
    server-assisted signing.
 3. **SLH-DSA / additional sigsets** — conservative hash-based fallback in
@@ -613,6 +692,10 @@ specification, not legal or financial advice.
 6. Nakamoto, S. — Bitcoin: A Peer-to-Peer Electronic Cash System, 2008.
 7. Shor, P. W. — Algorithms for quantum computation, 1994.
 8. Grover, L. K. — A fast quantum mechanical algorithm for database search, 1996.
+9. Back, A. — Hashcash — A Denial of Service Counter-Measure, 2002.
+10. Finney, H. — bitcoin-development list discussion of quantum-computing risk to ECDSA, 2011.
+11. U.S. Energy Information Administration — Residential Energy Consumption Survey (average household electricity use, ~10,800 kWh/yr).
+12. Cambridge Centre for Alternative Finance — Cambridge Bitcoin Electricity Consumption Index (~150 TWh/yr network estimate).
 
 ---
 

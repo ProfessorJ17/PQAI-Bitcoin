@@ -30,3 +30,4 @@ build/
 *.spec
 geminikey.txt
 *.asc
+pqbit_node.env

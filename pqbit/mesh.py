@@ -58,6 +58,12 @@ class Mesh:
         for p in config.PEERS:
             self.peers[p] = {"state": None, "seen": 0.0, "fail": 0}
         self._last_refresh = 0.0
+        # lease stickiness: node_id -> consecutive refreshes seen alive.
+        # The incumbent writer keeps the lease until a challenger has
+        # been continuously alive for LEASE_CHALLENGE_REFRESHES rounds —
+        # prevents flap/reorg churn on flaky links and clock skew.
+        self._alive_streak = {}
+        self._refresh_count = 0
 
     # ---------------------------------------------------------- peers
     def all_urls(self):
@@ -85,6 +91,8 @@ class Mesh:
         Called once per sync tick — cheap (one GET per peer)."""
         now = time.time()
         self._last_refresh = now
+        self._refresh_count += 1
+        alive_now = set()
         for url, rec in list(self.peers.items()):
             try:
                 st = requests.get(url + "/api/pqbit/p2p/state",
@@ -93,6 +101,9 @@ class Mesh:
                     rec["state"] = st
                     rec["seen"] = now
                     rec["fail"] = 0
+                    nid = st.get("node_id")
+                    if nid:
+                        alive_now.add(nid)
                     # gossip: adopt peer lists (peers-of-peers)
                     self.learn((st.get("peers") or {}).get("urls")
                                if isinstance(st.get("peers"), dict)
@@ -101,8 +112,13 @@ class Mesh:
                     rec["fail"] += 1
             except Exception:
                 rec["fail"] += 1
-        # expire peers that have failed a long time and were never seeds?
-        # keep them — a dead peer may return; bound is MESH_MAX_PEERS.
+        # update per-node alive streaks (self always alive)
+        alive_now.add(NODE_ID)
+        for nid in list(self._alive_streak):
+            if nid not in alive_now:
+                del self._alive_streak[nid]
+        for nid in alive_now:
+            self._alive_streak[nid] = self._alive_streak.get(nid, 0) + 1
 
     def alive(self, rec):
         return (time.time() - rec["seen"]) <= config.MESH_ALIVE_SECONDS
@@ -119,10 +135,41 @@ class Mesh:
                     out.append((nid, url))
         return out
 
+    # consecutive refreshes a challenger must be alive before it can
+    # take the lease from an incumbent (~2 sync ticks by default)
+    LEASE_CHALLENGE_REFRESHES = 2
+
     def writer_id(self):
-        """Lowest node_id among alive candidates — the epoch writer."""
+        """Writer lease with hysteresis.
+
+        Candidates = self + peers seen alive within MESH_ALIVE_SECONDS.
+        The lowest-id candidate normally wins — BUT an incumbent writer
+        keeps the lease until a lower-id challenger has been continuously
+        alive for LEASE_CHALLENGE_REFRESHES refreshes. This prevents
+        lease flap (and the reorg churn it causes) when liveness
+        flickers on a flaky link."""
         cands = self._candidates()
-        return min(c[0] for c in cands) if cands else NODE_ID
+        if not cands:
+            return NODE_ID
+        best = min(c[0] for c in cands)
+        # incumbent = lowest-id candidate that has EVER been seen as
+        # writer... simplest stable rule: if best == a node that was
+        # writer recently, keep it unless challenged
+        prev = getattr(self, "_last_writer", None)
+        streak = self._alive_streak
+        if prev and prev in {c[0] for c in cands}:
+            # incumbent alive — does anyone with lower id qualify?
+            challengers = [c[0] for c in cands
+                           if c[0] < prev
+                           and streak.get(c[0], 0)
+                           >= self.LEASE_CHALLENGE_REFRESHES]
+            if challengers:
+                self._last_writer = min(challengers)
+            else:
+                self._last_writer = prev
+            return self._last_writer
+        self._last_writer = best
+        return best
 
     def is_writer(self):
         return self.writer_id() == NODE_ID
