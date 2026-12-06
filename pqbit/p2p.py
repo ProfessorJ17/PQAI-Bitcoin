@@ -45,11 +45,23 @@ def _tip_block_info():
         return 0, row["hash"]
 
 
+def _client_ip() -> str:
+    cf = (request.headers.get("CF-Connecting-IP") or "").strip()
+    if cf:
+        return cf
+    xff = request.headers.get("X-Forwarded-For") or ""
+    if xff:
+        return xff.split(",")[-1].strip() or "?"
+    return request.remote_addr or "?"
+
+
 def _node_ok():
     """Snapshot gate: shared node token, or localhost when unset."""
     tok = config.NODE_TOKEN
     if tok:
-        return request.headers.get("X-Node-Token", "") == tok
+        import hmac
+        return hmac.compare_digest(
+            request.headers.get("X-Node-Token", ""), tok)
     return request.remote_addr in ("127.0.0.1", "::1")
 
 
@@ -246,7 +258,7 @@ def p2p_tx():
     # consensus validation runs expensive ML-DSA signature checks, so an
     # open flood would be a CPU DoS. 60/min per IP is generous for real
     # relay traffic.
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    ip = _client_ip()
     now = time.time()
     hits = [t for t in _tx_hits.get(ip, []) if now - t < 60]
     if len(hits) >= 60:

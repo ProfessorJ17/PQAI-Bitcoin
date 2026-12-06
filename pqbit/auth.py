@@ -23,8 +23,8 @@ def verify_token(fn):
             decoded = auth.verify_id_token(hdr[7:])
             g.uid = decoded["uid"]
             g.user_email = decoded.get("email")
-        except Exception as e:
-            return jsonify({"ok": False, "error": f"bad token: {e}"}), 401
+        except Exception:
+            return jsonify({"ok": False, "error": "invalid token"}), 401
         return fn(*a, **kw)
     return wrapper
 
