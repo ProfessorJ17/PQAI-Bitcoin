@@ -187,7 +187,14 @@ def wallet_new():
         return jsonify({"ok": False,
                         "error": f"unknown sigset (choices: "
                                  f"{sorted(crypto.SIGSETS)})"}), 400
-    addr, pk, sk = crypto.keygen(cls)
+    seed_hex = body.get("seed_hex")
+    try:
+        if seed_hex:
+            addr, pk, sk = crypto.keygen_seeded(cls, seed_hex)
+        else:
+            addr, pk, sk = crypto.keygen(cls)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
     return jsonify({"ok": True, "address": addr, "sigset": wanted,
                     "public_key": pk, "secret_key": sk,
                     "warning": "store secret_key securely — shown once"})

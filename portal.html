@@ -1,0 +1,1622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PQB Portal — Post-Quantum Money</title>
+<meta name="description" content="PQB Portal — the one-stop front door for PQ-Bitcoin. Post-quantum money secured by ML-DSA.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 28 9v14l-12 7L4 23V9z' fill='none' stroke='%23a855f7' stroke-width='2'/%3E%3Ctext x='16' y='21' font-family='monospace' font-size='11' fill='%23c084fc' text-anchor='middle'%3EPQ%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+<script>
+// Firebase configuration — mainframe-e3b13 (PQ-Bitcoin auth project)
+const firebaseConfig = {
+  apiKey: "AIzaSyDYXyAmDC_HF4scI21VeLlS4aM2k2RJ1Wc",
+  authDomain: "mainframe-e3b13.firebaseapp.com",
+  projectId: "mainframe-e3b13",
+  storageBucket: "mainframe-e3b13.firebasestorage.app",
+  messagingSenderId: "85561924382",
+  appId: "1:85561924382:web:5d5eddda04a466ec56870f",
+  measurementId: "G-N2Q017PZXB"
+};
+if (!firebase.apps.length) {
+    firebase.initializeApp(firebaseConfig);
+}
+window.auth = firebase.auth();
+window.auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+</script>
+<style>
+:root{
+  --bg:#07090d;
+  --bg2:#0a0c10;
+  --panel:#0e1219;
+  --panel2:#131824;
+  --border:#1d2432;
+  --border-hi:#2b3550;
+  --text:#e8eaf0;
+  --text-dim:#8b93a7;
+  --text-faint:#5d6579;
+  --purple:#8b5cf6;
+  --purple-hi:#a855f7;
+  --purple-soft:#c084fc;
+  --green:#4ade80;
+  --green-dim:#22c55e;
+  --orange:#fb923c;
+  --orange-soft:#fdba74;
+  --red:#f87171;
+  --grad:linear-gradient(115deg,#a855f7 0%,#fb923c 100%);
+  --btn:#8b5cf6;
+  --radius:18px;
+  --font-d:'Space Grotesk',sans-serif;
+  --font-b:'Inter',sans-serif;
+  --font-m:'JetBrains Mono',monospace;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:var(--font-b);
+  font-size:15px;
+  line-height:1.55;
+  min-height:100vh;
+  overflow-x:hidden;
+  -webkit-font-smoothing:antialiased;
+}
+/* ambient background — subtle purple glows on near-black */
+.bg-glow{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.bg-glow::before,.bg-glow::after{
+  content:'';position:absolute;border-radius:50%;filter:blur(130px);
+}
+.bg-glow::before{width:620px;height:620px;background:radial-gradient(circle,rgba(124,58,237,.28) 0%,transparent 70%);top:-220px;left:-140px}
+.bg-glow::after{width:680px;height:680px;background:radial-gradient(circle,rgba(168,85,247,.16) 0%,transparent 70%);bottom:-260px;right:-180px}
+.bg-grid{
+  position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.45;
+  background-image:linear-gradient(rgba(139,147,167,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(139,147,167,.045) 1px,transparent 1px);
+  background-size:56px 56px;
+  mask-image:radial-gradient(ellipse 90% 60% at 50% 0%,#000 30%,transparent 75%);
+  -webkit-mask-image:radial-gradient(ellipse 90% 60% at 50% 0%,#000 30%,transparent 75%);
+}
+::selection{background:rgba(168,85,247,.35)}
+a{color:var(--purple-soft);text-decoration:none}
+a:hover{text-decoration:underline}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+input,select{font-family:inherit}
+.mono{font-family:var(--font-m)}
+.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* ---------- top nav ---------- */
+.topnav{
+  position:sticky;top:0;z-index:50;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:14px clamp(18px,4vw,48px);
+  background:rgba(7,9,13,.78);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--border);
+}
+.brand{display:flex;align-items:center;gap:12px}
+.brand svg{width:34px;height:34px;flex:none}
+.brand-name{font-family:var(--font-d);font-weight:700;font-size:19px;letter-spacing:.4px}
+.brand-name small{display:block;font-family:var(--font-b);font-weight:400;font-size:10.5px;color:var(--text-faint);letter-spacing:1.6px;text-transform:uppercase;margin-top:-2px}
+.nav-right{display:flex;align-items:center;gap:12px}
+.user-chip{display:flex;align-items:center;gap:10px;padding:5px 6px 5px 12px;border:1px solid var(--border);border-radius:999px;background:var(--panel)}
+.user-chip .uname{font-size:13px;color:var(--text-dim);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.avatar{width:30px;height:30px;border-radius:50%;background:var(--purple);display:flex;align-items:center;justify-content:center;font-family:var(--font-d);font-weight:600;font-size:13px;color:#fff;flex:none}
+
+/* ---------- buttons ---------- */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:9px;
+  padding:12px 26px;border-radius:999px;font-weight:600;font-size:14.5px;
+  transition:transform .18s ease,box-shadow .18s ease,opacity .18s,border-color .18s,background .18s;
+  letter-spacing:.2px;
+}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.btn-primary{background:var(--btn);color:#fff;box-shadow:0 6px 24px -6px rgba(168,85,247,.55),inset 0 1px 0 rgba(255,255,255,.16)}
+.btn-primary:hover:not(:disabled){transform:translateY(-2px);background:var(--purple-hi);box-shadow:0 12px 32px -6px rgba(168,85,247,.7),inset 0 1px 0 rgba(255,255,255,.16)}
+.btn-ghost{border:1px solid var(--border-hi);color:var(--text);background:var(--panel)}
+.btn-ghost:hover:not(:disabled){border-color:var(--purple);color:var(--purple-soft);background:rgba(168,85,247,.08)}
+.btn-sm{padding:8px 18px;font-size:13px}
+.btn-danger{border:1px solid rgba(248,113,113,.35);color:var(--red);background:rgba(248,113,113,.06)}
+.btn-danger:hover:not(:disabled){background:rgba(248,113,113,.12);border-color:var(--red)}
+.btn svg{width:16px;height:16px;flex:none}
+
+/* ---------- hero ---------- */
+.hero{
+  position:relative;text-align:center;
+  padding:clamp(64px,10vw,130px) 20px clamp(44px,6vw,76px);
+  max-width:920px;margin:0 auto;
+}
+.hero .logo-mark{width:96px;height:96px;margin:0 auto 30px;filter:drop-shadow(0 10px 34px rgba(168,85,247,.4))}
+.hero .kicker{
+  display:inline-flex;align-items:center;gap:9px;margin-bottom:26px;
+  font-family:var(--font-m);font-size:11.5px;font-weight:500;letter-spacing:2.5px;
+  text-transform:uppercase;color:var(--purple-soft);
+  border:1px solid rgba(168,85,247,.35);background:rgba(168,85,247,.07);
+  padding:7px 16px;border-radius:999px;
+}
+.hero .kicker::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green);animation:pulse 2s infinite}
+.hero h1{font-family:var(--font-d);font-weight:700;font-size:clamp(42px,7.5vw,76px);line-height:1.02;letter-spacing:-2px}
+.hero .tagline{font-family:var(--font-d);font-size:clamp(16px,2.6vw,21px);color:var(--text-dim);margin-top:18px;font-weight:500}
+.hero .sub{color:var(--text-faint);font-size:14.5px;margin-top:14px;max-width:540px;margin-left:auto;margin-right:auto}
+.pills{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:34px 0 38px}
+.pill-tag{
+  display:inline-flex;align-items:center;gap:9px;
+  padding:9px 18px;border-radius:999px;font-size:12.5px;font-weight:600;
+  border:1px solid var(--border-hi);background:var(--panel);color:var(--text-dim);
+  letter-spacing:.2px;
+}
+.pill-tag svg{width:14px;height:14px;color:var(--purple-hi)}
+.hero-cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.hero-note{margin-top:22px;font-size:12.5px;color:var(--text-faint)}
+.reveal{opacity:0;transform:translateY(22px);animation:rise .8s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes rise{to{opacity:1;transform:none}}
+.d1{animation-delay:.05s}.d2{animation-delay:.15s}.d3{animation-delay:.25s}.d4{animation-delay:.35s}.d5{animation-delay:.5s}
+
+/* ---------- chain ticker ---------- */
+.ticker{
+  border-top:1px solid var(--border);border-bottom:1px solid var(--border);
+  background:rgba(10,12,16,.7);
+  overflow:hidden;position:relative;
+}
+.ticker-inner{
+  display:flex;align-items:stretch;max-width:1200px;margin:0 auto;
+}
+.tick-item{
+  flex:1;min-width:0;padding:14px 20px;border-right:1px solid var(--border);
+  display:flex;flex-direction:column;gap:2px;
+}
+.tick-item:last-child{border-right:none}
+.tick-label{font-family:var(--font-m);font-size:10px;text-transform:uppercase;letter-spacing:1.6px;color:var(--text-faint);font-weight:500}
+.tick-value{font-family:var(--font-m);font-size:15px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tick-value .unit{font-size:11px;color:var(--text-faint);font-weight:400}
+.tick-value.live{color:var(--purple-soft)}
+.tick-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:7px;box-shadow:0 0 8px var(--green);animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+@media(max-width:760px){
+  .ticker-inner{flex-wrap:wrap}
+  .tick-item{flex:1 1 33%;border-bottom:1px solid var(--border)}
+}
+
+/* ---------- dashboard shell ---------- */
+.dashboard{max-width:1200px;margin:0 auto;padding:34px clamp(16px,4vw,40px) 70px}
+.dash-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.dash-head h2{font-family:var(--font-d);font-size:clamp(28px,4vw,40px);font-weight:700;letter-spacing:-1px}
+.dash-head .dash-sub{color:var(--text-faint);font-size:13.5px;margin-top:6px}
+.stats-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:28px}
+.stat-card{
+  background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+  padding:20px 22px;position:relative;overflow:hidden;
+  transition:border-color .2s,transform .2s,box-shadow .2s;
+}
+.stat-card:hover{border-color:var(--border-hi);transform:translateY(-2px);box-shadow:0 14px 34px -18px rgba(168,85,247,.35)}
+.stat-card::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--purple) 0%,transparent 90%)}
+.stat-label{font-family:var(--font-m);font-size:10.5px;text-transform:uppercase;letter-spacing:1.6px;color:var(--text-faint);font-weight:500}
+.stat-value{font-family:var(--font-m);font-size:clamp(20px,2.6vw,26px);font-weight:600;margin-top:6px;word-break:break-all}
+.stat-value small{font-size:12px;color:var(--text-faint);font-weight:400}
+.stat-foot{font-size:11.5px;color:var(--text-faint);margin-top:6px}
+
+/* tabs */
+.tabbar{
+  display:flex;gap:8px;overflow-x:auto;padding:4px;margin-bottom:26px;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch;
+}
+.tabbar::-webkit-scrollbar{display:none}
+.tab-btn{
+  padding:9px 20px;border-radius:999px;font-size:13.5px;font-weight:600;color:var(--text-dim);
+  border:1px solid transparent;white-space:nowrap;transition:all .18s;
+}
+.tab-btn:hover{color:var(--text);background:var(--panel2)}
+.tab-btn.active{background:rgba(168,85,247,.12);border-color:rgba(168,85,247,.45);color:var(--purple-soft)}
+.tab-pane{display:none;animation:fadein .35s ease}
+.tab-pane.active{display:block}
+@keyframes fadein{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* cards & grids */
+.card{
+  background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+  padding:24px;margin-bottom:18px;
+}
+.card h3{font-family:var(--font-d);font-size:19px;font-weight:700;letter-spacing:-.2px;margin-bottom:4px;display:flex;align-items:center;gap:10px}
+.card h3::before{content:'';width:9px;height:9px;background:var(--purple);border-radius:2px;flex:none;box-shadow:0 0 12px rgba(168,85,247,.6)}
+.card .card-sub{font-size:13px;color:var(--text-faint);margin-bottom:18px}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:820px){.grid-2{grid-template-columns:1fr}}
+
+/* forms */
+.field{margin-bottom:16px}
+.field label{display:block;font-family:var(--font-m);font-size:10.5px;font-weight:500;color:var(--text-dim);margin-bottom:7px;letter-spacing:1.4px;text-transform:uppercase}
+.field input,.field select,.field textarea{
+  width:100%;padding:12px 15px;border-radius:12px;
+  background:rgba(7,9,13,.7);border:1px solid var(--border);
+  color:var(--text);font-size:14px;outline:none;transition:border-color .18s,box-shadow .18s;
+}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--purple);box-shadow:0 0 0 3px rgba(168,85,247,.14)}
+.field input.mono,.field textarea.mono{font-family:var(--font-m);font-size:13px}
+.field .hint{font-size:11.5px;color:var(--text-faint);margin-top:6px}
+.form-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:560px){.form-row{grid-template-columns:1fr}}
+
+/* address rows */
+.addr-row{
+  display:flex;align-items:center;gap:12px;padding:14px 16px;
+  border:1px solid var(--border);border-radius:14px;background:rgba(7,9,13,.5);
+  margin-bottom:10px;
+}
+.addr-row .a-label{font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--text-faint);font-weight:600;width:64px;flex:none}
+.addr-row .a-val{font-family:var(--font-m);font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--green)}
+.icon-btn{
+  width:34px;height:34px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--border);color:var(--text-dim);background:var(--panel);transition:all .18s;flex:none;
+}
+.icon-btn:hover{color:var(--purple-soft);border-color:var(--purple)}
+.icon-btn svg{width:15px;height:15px}
+
+/* code block */
+.codeblock{
+  background:#05070b;border:1px solid var(--border);border-radius:14px;
+  padding:16px 18px;font-family:var(--font-m);font-size:12.5px;color:var(--green);
+  overflow-x:auto;white-space:pre;position:relative;
+}
+.codeblock .copy-code{position:absolute;top:10px;right:10px}
+
+/* tables */
+.table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:14px}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:560px}
+th{
+  text-align:left;padding:12px 16px;font-size:11px;text-transform:uppercase;letter-spacing:1.1px;
+  color:var(--text-faint);font-weight:600;background:rgba(148,163,184,.05);border-bottom:1px solid var(--border);
+}
+td{padding:12px 16px;border-bottom:1px solid rgba(148,163,184,.07);font-family:var(--font-m);font-size:12.5px}
+tr:last-child td{border-bottom:none}
+tbody tr{transition:background .15s}
+tbody tr:hover{background:rgba(148,163,184,.04)}
+td .truncate{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:bottom}
+a.txlink{color:var(--purple-soft)}
+a.txlink:hover{text-decoration:underline}
+
+/* skeletons */
+.skel{border-radius:10px;background:linear-gradient(90deg,rgba(148,163,184,.07) 25%,rgba(148,163,184,.14) 50%,rgba(148,163,184,.07) 75%);background-size:200% 100%;animation:shimmer 1.4s infinite}
+@keyframes shimmer{to{background-position:-200% 0}}
+.skel-line{height:14px;margin-bottom:10px}
+.skel-card{height:96px}
+
+/* states */
+.state-box{
+  padding:26px 20px;text-align:center;color:var(--text-dim);font-size:13.5px;
+  border:1px dashed var(--border-hi);border-radius:14px;background:rgba(148,163,184,.03);
+}
+.state-box .big{font-size:30px;margin-bottom:8px}
+.state-box.error{color:var(--red);border-color:rgba(248,113,113,.3)}
+.state-box button{margin-top:14px}
+.empty-note{color:var(--text-faint);font-size:13px;padding:18px 4px}
+
+/* toast */
+#toasts{position:fixed;bottom:24px;right:24px;z-index:100;display:flex;flex-direction:column;gap:10px;max-width:360px}
+.toast{
+  padding:13px 18px;border-radius:14px;font-size:13.5px;font-weight:500;
+  background:rgba(14,18,25,.92);border:1px solid var(--border-hi);
+  backdrop-filter:blur(10px);box-shadow:0 12px 40px rgba(0,0,0,.5);
+  animation:toastin .3s cubic-bezier(.22,1,.36,1);display:flex;gap:10px;align-items:flex-start;
+}
+.toast.out{animation:toastout .3s ease forwards}
+.toast.success{border-color:rgba(74,222,128,.4)}
+.toast.error{border-color:rgba(248,113,113,.4)}
+.toast.info{border-color:rgba(168,85,247,.4)}
+@keyframes toastin{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:none}}
+@keyframes toastout{to{opacity:0;transform:translateX(30px)}}
+
+/* spinner */
+.spin{width:16px;height:16px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:rot .7s linear infinite;display:inline-block}
+.spin.dark{border-color:rgba(139,147,167,.3);border-top-color:var(--purple)}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* result box */
+.result-box{
+  margin-top:16px;padding:16px;border-radius:14px;font-size:13px;
+  border:1px solid rgba(74,222,128,.35);background:rgba(74,222,128,.06);display:none;
+}
+.result-box.show{display:block}
+.result-box .r-label{font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--green);font-weight:600;margin-bottom:6px}
+.result-box .r-tx{font-family:var(--font-m);font-size:12.5px;word-break:break-all;color:var(--green)}
+
+/* footer */
+footer{
+  border-top:1px solid var(--border);padding:34px clamp(18px,4vw,48px);
+  display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;
+  color:var(--text-faint);font-size:12.5px;
+}
+footer .f-links{display:flex;gap:22px;flex-wrap:wrap}
+footer a{color:var(--text-dim)}
+footer a:hover{color:var(--purple-soft)}
+
+/* buy cards */
+.buy-card{display:flex;flex-direction:column;gap:14px}
+.buy-card .price-big{font-family:var(--font-m);font-size:30px;font-weight:600}
+.buy-card .price-big small{font-size:14px;color:var(--text-faint);font-weight:400}
+.credit-banner{
+  display:flex;align-items:center;gap:10px;padding:12px 16px;border-radius:12px;
+  border:1px solid rgba(251,146,60,.4);background:rgba(251,146,60,.07);
+  font-size:13px;color:var(--orange-soft);margin-bottom:18px;
+}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-size:11.5px;font-weight:600;border:1px solid var(--border);color:var(--text-dim)}
+.badge.on{color:var(--green);border-color:rgba(74,222,128,.4);background:rgba(74,222,128,.07)}
+.badge.warn{color:var(--orange);border-color:rgba(251,146,60,.45);background:rgba(251,146,60,.08)}
+.badge.pq{color:var(--purple-soft);border-color:rgba(168,85,247,.45);background:rgba(168,85,247,.08)}
+.kv{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid rgba(148,163,184,.07);font-size:13.5px}
+.kv:last-child{border-bottom:none}
+.kv .k{color:var(--text-faint);font-family:var(--font-m);font-size:11.5px;letter-spacing:.6px}
+.kv .v{font-family:var(--font-m);font-size:13px;text-align:right;word-break:break-all}
+/* wizard modal */
+.wiz-overlay{position:fixed;inset:0;z-index:90;background:rgba(4,6,10,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:20px}
+.wiz{width:100%;max-width:760px;max-height:92vh;overflow-y:auto;background:var(--bg2);border:1px solid var(--border-hi);border-radius:20px;padding:26px;box-shadow:0 40px 90px rgba(0,0,0,.65)}
+.wiz-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:16px}
+.wiz-title{font-family:var(--font-d);font-size:24px;font-weight:700;letter-spacing:-.5px}
+.wiz-sub{font-size:12.5px;color:var(--text-faint);margin-top:5px}
+.wiz-tabs{display:flex;gap:8px;margin-bottom:18px}
+.wiz-tab{padding:8px 18px;border-radius:999px;font-size:13px;font-weight:600;color:var(--text-dim);border:1px solid var(--border);transition:all .18s}
+.wiz-tab:hover{color:var(--text);border-color:var(--border-hi)}
+.wiz-tab.active{background:rgba(168,85,247,.12);border-color:rgba(168,85,247,.45);color:var(--purple-soft)}
+.word-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 4px}
+@media(max-width:620px){.word-grid{grid-template-columns:repeat(2,1fr)}}
+.word-cell{display:flex;align-items:baseline;gap:8px;padding:9px 11px;border:1px solid var(--border);border-radius:10px;background:var(--panel);font-family:var(--font-m);font-size:12.5px;color:var(--text);min-width:0}
+.word-cell .w-num{font-size:9.5px;color:var(--text-faint);flex:none;letter-spacing:.5px}
+.word-cell .w-word{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.check{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--text-dim);margin:14px 0;cursor:pointer;user-select:none}
+.check input{width:17px;height:17px;accent-color:var(--purple);cursor:pointer;flex:none}
+.check input:checked+span{color:var(--text)}
+@media(max-width:640px){
+  .tick-item{flex:1 1 50%}
+  .user-chip .uname{display:none}
+}
+</style>
+</head>
+<body>
+<div class="bg-glow"></div>
+<div class="bg-grid"></div>
+<div id="toasts"></div>
+
+<!-- ======================= TOP NAV ======================= -->
+<nav class="topnav">
+  <a class="brand" href="#" onclick="return false" style="text-decoration:none;color:inherit">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M16 2 28 9v14l-12 7L4 23V9z" fill="rgba(168,85,247,.08)" stroke="#a855f7" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M11.5 21V11h4.6c2.1 0 3.6 1.3 3.6 3.1 0 1.4-.9 2.5-2.2 2.9l2.4 4.9h-2.1l-2.2-4.4h-1.7v4.4h-2.4zm2.4-6h2c1.2 0 2-.7 2-1.6s-.8-1.6-2-1.6h-2v3.2z" fill="#c084fc"/>
+      <circle cx="28" cy="9" r="2.4" fill="#fb923c"/>
+    </svg>
+    <span class="brand-name">PQB Portal<small>Post-Quantum Money</small></span>
+  </a>
+  <div class="nav-right">
+    <span id="apiBadge" class="badge" title="API endpoint">…</span>
+    <div class="user-chip" id="userChip" style="display:none">
+      <span class="uname" id="userEmail"></span>
+      <div class="avatar" id="userAvatar">?</div>
+    </div>
+  </div>
+</nav>
+
+<!-- ======================= HERO (logged out) ======================= -->
+<section class="hero" id="hero">
+  <svg class="logo-mark reveal d1" viewBox="0 0 84 84" aria-hidden="true">
+    <circle cx="42" cy="42" r="79" fill="none" stroke="#a855f7" stroke-width="1" opacity=".18"/>
+    <circle cx="42" cy="5" r="3" fill="#fb923c"/>
+    <circle cx="5" cy="42" r="2" fill="#a855f7" opacity=".5"/>
+    <path d="M42 6 74 23v38L42 78 10 61V23z" fill="rgba(168,85,247,.07)" stroke="#a855f7" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M30 62V30h13.4c5.5 0 9.5 3.5 9.5 8.2 0 3.7-2.4 6.6-5.8 7.6l6.4 16.2h-5.6l-5.8-11.7h-4.5v11.7H30zm6.4-15.9h5.3c3.2 0 5.3-1.9 5.3-4.3s-2.1-4.3-5.3-4.3h-5.3v8.6z" fill="#c084fc"/>
+    <circle cx="74" cy="23" r="3.4" fill="#fb923c"/>
+  </svg>
+  <span class="kicker reveal d1">PQBITCOIN-MAINNET-1 · L1 · POST-QUANTUM</span>
+  <h1 class="reveal d2">Money that survives<br>the <span class="grad-text">quantum era.</span></h1>
+  <p class="tagline reveal d3">PQ-Bitcoin is a post-quantum cryptocurrency — every signature is ML-DSA, every block is earned by proof of participation.</p>
+  <p class="sub reveal d3">One portal for your wallet, vouchers, mining, and the live chain. Sign in to get started — your keys, your coins.</p>
+  <div class="pills reveal d4">
+    <span class="pill-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 3v6c0 5-3.5 9.5-8 11-4.5-1.5-8-6-8-11V5z"/></svg>ML-DSA signed transactions</span>
+    <span class="pill-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>3-second proof-of-participation epochs</span>
+    <span class="pill-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10h18M3 10l4-6h10l4 6M5 10v10h14V10M9 20v-6h6v6"/></svg>$5 Rhodium vouchers, redeemable for PQB</span>
+  </div>
+  <div class="hero-cta reveal d5">
+    <button class="btn btn-primary" id="googleBtn" style="font-size:15.5px;padding:14px 34px">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path fill="#fff" d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/></svg>
+      Sign in with Google
+    </button>
+    <button class="btn btn-ghost" id="exploreBtn">Explore the chain</button>
+  </div>
+  <p class="hero-note reveal d5">Secured by Firebase Auth · No passwords stored · PQB uses NIST-standardized post-quantum cryptography</p>
+</section>
+
+<!-- ======================= CHAIN TICKER ======================= -->
+<div class="ticker" id="ticker">
+  <div class="ticker-inner">
+    <div class="tick-item"><span class="tick-label">Height</span><span class="tick-value" id="tkHeight">—</span></div>
+    <div class="tick-item"><span class="tick-label">Epoch</span><span class="tick-value live" id="tkEpoch">—</span></div>
+    <div class="tick-item"><span class="tick-label">PQB Price</span><span class="tick-value" id="tkPrice">—</span></div>
+    <div class="tick-item"><span class="tick-label">Miners (epoch)</span><span class="tick-value" id="tkMiners">—</span></div>
+    <div class="tick-item"><span class="tick-label">Mempool</span><span class="tick-value" id="tkMempool">—</span></div>
+    <div class="tick-item"><span class="tick-label">Epoch countdown</span><span class="tick-value" id="tkCountdown">—</span></div>
+  </div>
+</div>
+
+<!-- ======================= DASHBOARD ======================= -->
+<main class="dashboard" id="dashboard" style="display:none">
+  <div class="dash-head">
+    <div>
+      <h2>Dashboard</h2>
+      <div class="dash-sub">Your PQB command center — wallet, purchases, mining, and the chain.</div>
+    </div>
+    <button class="btn btn-ghost btn-sm" id="dashSignOut">Sign out</button>
+  </div>
+
+  <div class="stats-row" id="statsRow">
+    <div class="stat-card"><div class="stat-label">PQB Balance</div><div class="stat-value skel skel-line" style="height:28px;width:70%"></div><div class="stat-foot">post-quantum coins</div></div>
+    <div class="stat-card"><div class="stat-label">RHD Balance</div><div class="stat-value skel skel-line" style="height:28px;width:70%"></div><div class="stat-foot">voucher asset</div></div>
+    <div class="stat-card"><div class="stat-label">PQB Price</div><div class="stat-value skel skel-line" style="height:28px;width:70%"></div><div class="stat-foot">USD oracle</div></div>
+    <div class="stat-card"><div class="stat-label">Voucher Credit</div><div class="stat-value skel skel-line" style="height:28px;width:70%"></div><div class="stat-foot">auto-applied at checkout</div></div>
+  </div>
+
+  <div class="tabbar" id="tabbar">
+    <button class="tab-btn active" data-tab="wallet">Wallet</button>
+    <button class="tab-btn" data-tab="buy">Buy</button>
+    <button class="tab-btn" data-tab="mine">Mine</button>
+    <button class="tab-btn" data-tab="explorer">Explorer</button>
+    <button class="tab-btn" data-tab="account">Account</button>
+  </div>
+
+  <!-- ============ WALLET ============ -->
+  <section class="tab-pane active" id="pane-wallet">
+    <div class="grid-2">
+      <div>
+        <div class="card">
+          <h3>Your addresses</h3>
+          <div class="card-sub">PQB and Rhodium balances live on-chain. Send shares these addresses safely.</div>
+          <div id="addrList"><div class="state-box"><div class="big">⏳</div>Loading wallet…</div></div>
+          <div id="noWalletBox" style="display:none">
+            <div class="state-box">
+              <div class="big">👛</div>
+              <div>No wallet yet.</div>
+              <div style="margin-top:6px">Create one to receive PQB, mine payouts, and redeem vouchers. New wallets are secured by a 24-word recovery phrase — the only backup you'll ever need.</div>
+              <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px">
+                <button class="btn btn-primary btn-sm" id="createWalletBtn">Create new wallet</button>
+                <button class="btn btn-ghost btn-sm" id="restoreWalletBtn">Restore from phrase</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Unspent outputs</h3>
+          <div class="card-sub">UTXOs available to spend (PQB).</div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>TXID</th><th>Vout</th><th>Amount (PQB)</th><th>Height</th></tr></thead>
+            <tbody id="utxoBody"><tr><td colspan="4" class="empty-note">—</td></tr></tbody>
+          </table></div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h3>Send PQB</h3>
+          <div class="card-sub">Server-assisted signing (v1): your secret key is sent over TLS only to produce the ML-DSA signature — the chain verifies everything, so a compromised signer can never forge funds.</div>
+          <form id="sendForm">
+            <div class="field"><label>Recipient address</label><input class="mono" id="sendTo" placeholder="PQB…" required></div>
+            <div class="form-row">
+              <div class="field"><label>Amount (PQB)</label><input id="sendAmount" type="text" inputmode="decimal" placeholder="0.00" required></div>
+              <div class="field"><label>&nbsp;</label><div class="hint" style="padding-top:11px" id="sendAvail">available: —</div></div>
+            </div>
+            <button class="btn btn-primary" type="submit" id="sendBtn" style="width:100%">Sign &amp; broadcast</button>
+          </form>
+          <div class="result-box" id="sendResult"></div>
+        </div>
+        <div class="card">
+          <h3>How sending works</h3>
+          <div class="card-sub">Honest v1 notes</div>
+          <div class="kv"><span class="k">Signing</span><span class="v">Server-assisted via /wallet/sign (TLS)</span></div>
+          <div class="kv"><span class="k">Keys</span><span class="v">secret_key stored in this browser only</span></div>
+          <div class="kv"><span class="k">Fees</span><span class="v">min 1e-9 PQB per tx, paid to epoch pot</span></div>
+          <div class="kv"><span class="k">Change</span><span class="v">returned to your address automatically</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ BUY ============ -->
+  <section class="tab-pane" id="pane-buy">
+    <div class="credit-banner" id="creditBanner" style="display:none">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 3v6c0 5-3.5 9.5-8 11-4.5-1.5-8-6-8-11V5z"/></svg>
+      <span id="creditText"></span>
+    </div>
+    <div class="grid-2">
+      <div class="card buy-card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start">
+          <div><h3>Rhodium Voucher</h3><div class="card-sub">Physical-backed $5 voucher, redeemable for PQB.</div></div>
+          <span class="badge warn">RHD</span>
+        </div>
+        <div class="price-big" style="color:var(--orange)">$5 <small>/ voucher</small></div>
+        <div class="field" style="margin-top:4px"><label>Quantity</label>
+          <select id="rhdQty">
+            <option value="1">1 voucher — $5</option>
+            <option value="2">2 vouchers — $10</option>
+            <option value="5">5 vouchers — $25</option>
+            <option value="10">10 vouchers — $50</option>
+          </select>
+        </div>
+        <button class="btn btn-primary" id="rhdBuyBtn">Buy with Stripe →</button>
+        <div class="hint" style="font-size:11.5px;color:var(--text-faint)">You'll be redirected to a secure Stripe checkout. Vouchers arrive as RHD in your wallet.</div>
+      </div>
+      <div class="card buy-card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start">
+          <div><h3>Buy PQB</h3><div class="card-sub">Purchase post-quantum coins directly. Price shown is the live oracle rate.</div></div>
+          <span class="badge pq" id="pqbPriceBadge">—</span>
+        </div>
+        <div class="price-big" id="pqbUsdDisplay" style="color:var(--green)">$1.00 <small>/ PQB</small></div>
+        <div class="field" style="margin-top:4px"><label>Amount (USD)</label>
+          <input id="pqbUsd" type="text" inputmode="decimal" placeholder="25.00" value="25.00">
+        </div>
+        <div class="hint" id="pqbEst" style="font-size:12.5px;color:var(--green)">≈ — PQB</div>
+        <button class="btn btn-primary" id="pqbBuyBtn">Buy PQB with Stripe →</button>
+        <div class="hint" style="font-size:11.5px;color:var(--text-faint)">If your voucher credit covers the full amount, PQB is sent from the Treasury instantly — no card needed.</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Redeem RHD for PQB</h3>
+      <div class="card-sub" id="rhdInfoSub">Send RHD to the burn address to convert at $5/RHD of PQB value.</div>
+      <div id="redeemBox" style="display:none">
+        <div class="field"><label>Burn transaction ID</label><input class="mono" id="redeemTxid" placeholder="txid…"></div>
+        <button class="btn btn-ghost" id="redeemBtn">Redeem burn</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ MINE ============ -->
+  <section class="tab-pane" id="pane-mine">
+    <div class="grid-2">
+      <div>
+        <div class="card">
+          <h3>Pool right now</h3>
+          <div class="card-sub">Proof-of-participation mining — shares count toward your epoch payout.</div>
+          <div id="mineStats"><div class="skel skel-card"></div><div class="skel skel-card" style="margin-top:14px"></div></div>
+        </div>
+        <div class="card">
+          <h3>Your miner address</h3>
+          <div class="card-sub">Payouts go here — it's your wallet address.</div>
+          <div class="addr-row">
+            <span class="a-val" id="minerAddr">—</span>
+            <button class="icon-btn" id="copyMiner" title="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h3>Get PQBMiner</h3>
+          <div class="card-sub">CPU/GPU miner for the PQ-Bitcoin pool.</div>
+          <a class="btn btn-primary" id="minerDl" href="https://pqb.caimeo-ai.online/PQBMiner.exe" download style="width:100%;margin-bottom:14px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+            Download PQBMiner.exe
+          </a>
+          <div class="hint" style="font-size:12px;color:var(--text-faint);margin-bottom:14px">Windows binary. Also buildable from the public repo — see footer links.</div>
+          <div class="codeblock"><button class="icon-btn copy-code" data-copy="cmd" title="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button><span id="minerCmd">PQBMiner.exe --miner &lt;your-address&gt; --pool https://pqb.caimeo-ai.online</span></div>
+        </div>
+        <div class="card">
+          <h3>Recent epochs</h3>
+          <div class="card-sub">Share counts per settled epoch.</div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Epoch</th><th>Miners</th><th>Shares</th></tr></thead>
+            <tbody id="epochBody"><tr><td colspan="3" class="empty-note">—</td></tr></tbody>
+          </table></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ EXPLORER ============ -->
+  <section class="tab-pane" id="pane-explorer">
+    <div class="stats-row" id="chainStatsRow">
+      <div class="stat-card"><div class="stat-label">Height</div><div class="stat-value" id="csHeight">—</div><div class="stat-foot">tip of chain</div></div>
+      <div class="stat-card"><div class="stat-label">Epoch</div><div class="stat-value" id="csEpoch">—</div><div class="stat-foot" id="csEpochFoot">—</div></div>
+      <div class="stat-card"><div class="stat-label">Supply</div><div class="stat-value" id="csSupply">—</div><div class="stat-foot" id="csCapFoot">cap —</div></div>
+      <div class="stat-card"><div class="stat-label">Mempool</div><div class="stat-value" id="csMempool">—</div><div class="stat-foot">pending txs</div></div>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div><h3>Tip block</h3><div class="card-sub">Latest sealed block on the canonical chain.</div></div>
+        <a class="btn btn-ghost btn-sm" id="fullExplorer" href="#" target="_blank" rel="noopener">Open full explorer ↗</a>
+      </div>
+      <div id="tipBox"><div class="skel skel-line"></div><div class="skel skel-line" style="width:60%"></div></div>
+    </div>
+    <div class="card">
+      <h3>Recent blocks</h3>
+      <div class="card-sub">Latest 12 blocks — click a hash to inspect on the full explorer.</div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Height</th><th>Hash</th><th>Prev</th><th>Epoch</th><th>Time</th></tr></thead>
+        <tbody id="blocksBody"><tr><td colspan="5" class="empty-note">Loading…</td></tr></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <!-- ============ ACCOUNT ============ -->
+  <section class="tab-pane" id="pane-account">
+    <div class="grid-2">
+      <div class="card">
+        <h3>Account</h3>
+        <div class="card-sub">Firebase identity + wallet binding.</div>
+        <div class="kv"><span class="k">Email</span><span class="v" id="accEmail">—</span></div>
+        <div class="kv"><span class="k">UID</span><span class="v" id="accUid">—</span></div>
+        <div class="kv"><span class="k">Wallet address</span><span class="v" id="accAddr">—</span></div>
+        <div class="kv"><span class="k">Signature scheme</span><span class="v" id="accSigset">—</span></div>
+        <div class="kv"><span class="k">API origin</span><span class="v" id="accApi">—</span></div>
+      </div>
+      <div>
+        <div class="card">
+          <h3>Wallet security</h3>
+          <div class="card-sub">Post-quantum key material summary.</div>
+          <div id="secInfo"><div class="empty-note">Load wallet to see key info.</div></div>
+          <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+            <button class="btn btn-ghost btn-sm" id="kemBtn">Generate ML-KEM keypair</button>
+            <button class="btn btn-ghost btn-sm" id="exportBackupBtn">Export encrypted backup</button>
+            <button class="btn btn-danger btn-sm" id="wipeBtn">Wipe local keys</button>
+          </div>
+          <div class="hint" style="font-size:11.5px;color:var(--text-faint);margin-top:10px">Wiping removes the locally stored secret key. On-chain funds remain, but this browser will no longer be able to sign for them.</div>
+        </div>
+        <div class="card">
+          <h3>Session</h3>
+          <div class="card-sub">Sign out of this device.</div>
+          <button class="btn btn-danger" id="accSignOut">Sign out</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ======================= WALLET WIZARD (modal) ======================= -->
+<div class="wiz-overlay" id="wizOverlay" style="display:none">
+  <div class="wiz" role="dialog" aria-modal="true" aria-labelledby="wizTitle">
+    <div class="wiz-head">
+      <div>
+        <div class="wiz-title" id="wizTitle">Create wallet</div>
+        <div class="wiz-sub" id="wizSub">24-word recovery phrase — your only backup</div>
+      </div>
+      <button class="icon-btn" id="wizClose" title="Close" style="width:38px;height:38px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+
+    <div class="wiz-tabs">
+      <button class="wiz-tab active" data-wiz="create">New phrase</button>
+      <button class="wiz-tab" data-wiz="restore">Restore</button>
+    </div>
+
+    <!-- CREATE -->
+    <div id="wizCreate">
+      <div class="hint" style="margin-bottom:10px">Write these 24 words down in order — on paper, never a screenshot. They are the <b>only</b> way to recover your wallet.</div>
+      <div class="word-grid" id="wordGrid"></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin:14px 0">
+        <button class="btn btn-ghost btn-sm" id="copyWordsBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          Copy words
+        </button>
+        <button class="btn btn-ghost btn-sm" id="regenWordsBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+          Regenerate
+        </button>
+      </div>
+      <label class="check"><input type="checkbox" id="wordsSavedChk"><span>I have securely saved these 24 words</span></label>
+      <div class="field"><label>Passphrase (optional — extra security)</label><input id="wizPass" type="password" autocomplete="off" placeholder="leave empty for none"></div>
+      <div class="hint" style="margin-bottom:14px">24 words = 256 bits of entropy — unbrute-forceable classically and quantumly (Grover only halves it to ~128 bits). The passphrase is optional extra entropy, not required.</div>
+      <div id="wizCreateErr" class="state-box error" style="display:none;padding:14px;font-size:13px"></div>
+      <button class="btn btn-primary" id="wizCreateBtn" style="width:100%" disabled>Create wallet</button>
+      <div style="text-align:center;margin-top:14px">
+        <button class="btn btn-ghost btn-sm" id="wizLegacyBtn">or create without a recovery phrase (not recommended)</button>
+      </div>
+    </div>
+
+    <!-- RESTORE -->
+    <div id="wizRestore" style="display:none">
+      <div class="field"><label>Recovery phrase — 24 words</label>
+        <textarea class="mono" id="restoreWords" rows="4" placeholder="abandon ability able … (all 24 words, any order spacing)"></textarea>
+      </div>
+      <div class="field"><label>Passphrase (optional — extra security)</label><input id="restorePass" type="password" autocomplete="off" placeholder="the passphrase used at creation, if any"></div>
+      <div class="hint" style="margin-bottom:14px">Derivation binds the passphrase <em>and</em> the signature scheme — the same words always recover the same wallet on the same network.</div>
+      <div id="restoreErr" class="state-box error" style="display:none;padding:14px;font-size:13px"></div>
+      <button class="btn btn-primary" id="restoreBtn" style="width:100%">Restore wallet</button>
+      <div style="border-top:1px solid var(--border);margin:22px 0 16px;padding-top:16px">
+        <div class="wiz-sub" style="margin-bottom:12px">…or import an encrypted backup file</div>
+        <div class="field"><label>Backup file (.json)</label><textarea class="mono" id="restoreBackup" rows="3" placeholder='{"v":1,"address":"PQB…","iv":"…","ct":"…"}'></textarea></div>
+        <div class="field"><label>Backup key (only if wallet was created without a passphrase)</label><input class="mono" id="restoreBackupKey" placeholder="64-hex key shown once at creation"></div>
+        <button class="btn btn-ghost" id="restoreBackupBtn" style="width:100%">Import encrypted backup</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= FOOTER ======================= -->
+<footer>
+  <span>PQB Portal · PQ-Bitcoin — post-quantum money · ML-DSA · PoP consensus</span>
+  <div class="f-links">
+    <a id="fWhitepaper" href="#" target="_blank" rel="noopener">Whitepaper</a>
+    <a id="fExplorer" href="#" target="_blank" rel="noopener">Explorer</a>
+    <a id="fHealth" href="#" target="_blank" rel="noopener">Status / Health</a>
+    <a id="fMiner" href="https://pqb.caimeo-ai.online/PQBMiner.exe" target="_blank" rel="noopener">PQBMiner.exe</a>
+  </div>
+</footer>
+
+<script>
+'use strict';
+/* =====================================================================
+   PQB Portal — single-file app
+   API: <API_ORIGIN>/api/pqbit   auth: Firebase ID token (Bearer)
+   ===================================================================== */
+
+// ---------- API origin ----------
+const IS_STATIC = /(^|\.)github\.io$/i.test(location.hostname);
+let API_ORIGIN;
+if (IS_STATIC) API_ORIGIN = 'https://pqb.caimeo-ai.online';
+else if (location.origin && location.origin !== 'null') API_ORIGIN = location.origin;
+else API_ORIGIN = 'https://pqb.caimeo-ai.online'; // file:// fallback
+const API = API_ORIGIN + '/api/pqbit';
+document.getElementById('apiBadge').textContent = IS_STATIC ? 'api: pqb.caimeo-ai.online' : 'api: same-origin';
+document.getElementById('accApi').textContent = API;
+document.getElementById('fExplorer').href = API_ORIGIN + '/explorer/';
+document.getElementById('fHealth').href = API + '/health';
+document.getElementById('fWhitepaper').href = 'https://github.com/ProfessorJ17/PQAI-Bitcoin';
+document.getElementById('fullExplorer').href = API_ORIGIN + '/explorer/';
+
+// ---------- SHA3-256 (Keccak-f[1600]) — needed for tx input signatures ----
+const K_RC=[0x0000000000000001n,0x0000000000008082n,0x800000000000808an,0x8000000080008000n,0x000000000000808bn,0x0000000080000001n,0x8000000080008081n,0x8000000000008009n,0x000000000000008an,0x0000000000000088n,0x0000000080008009n,0x000000008000000an,0x000000008000808bn,0x800000000000008bn,0x8000000000008089n,0x8000000000008003n,0x8000000000008002n,0x8000000000000080n,0x000000000000800an,0x800000008000000an,0x8000000080008081n,0x8000000000008080n,0x0000000080000001n,0x8000000080008008n];
+const K_ROT=[[0,36,3,41,18],[1,44,10,45,2],[62,6,43,15,61],[28,55,25,21,56],[27,20,39,8,14]];
+const MASK64=(1n<<64n)-1n;
+function rotl64(x,n){n=BigInt(n);return n===0n?x:((x<<n)|(x>>(64n-n)))&MASK64;}
+function keccakF(A){ // A: flat 25 lanes, index x+5y
+  for(let r=0;r<24;r++){
+    const C=new Array(5),D=new Array(5);
+    for(let x=0;x<5;x++)C[x]=A[x]^A[x+5]^A[x+10]^A[x+15]^A[x+20];
+    for(let x=0;x<5;x++)D[x]=C[(x+4)%5]^rotl64(C[(x+1)%5],1);
+    for(let x=0;x<5;x++)for(let y=0;y<5;y++)A[x+5*y]^=D[x];
+    const B=new Array(25);
+    for(let x=0;x<5;x++)for(let y=0;y<5;y++){
+      B[y+5*((2*x+3*y)%5)]=rotl64(A[x+5*y],K_ROT[x][y]);
+    }
+    for(let x=0;x<5;x++)for(let y=0;y<5;y++){
+      A[x+5*y]=B[x+5*y]^((~B[((x+1)%5)+5*y])&MASK64 & B[((x+2)%5)+5*y]);
+    }
+    A[0]^=K_RC[r];
+  }
+}
+function sha3_256(bytes){
+  const rate=136;
+  const st=new Array(25).fill(0n);
+  const msg=new Uint8Array(bytes);
+  const paddedLen=Math.ceil((msg.length+1)/rate)*rate;
+  const block=new Uint8Array(paddedLen);
+  block.set(msg);block[msg.length]=0x06;block[paddedLen-1]|=0x80;
+  for(let off=0;off<paddedLen;off+=rate){
+    for(let i=0;i<rate/8;i++){
+      let v=0n;for(let j=7;j>=0;j--)v=(v<<8n)|BigInt(block[off+i*8+j]);
+      st[i]^=v;
+    }
+    keccakF(st);
+  }
+  const out=new Uint8Array(32);
+  for(let i=0;i<4;i++){
+    let v=st[i];for(let j=0;j<8;j++){out[i*8+j]=Number(v&0xffn);v>>=8n;}
+  }
+  return out;
+}
+function bytesToHex(b){let s='';for(const x of b)s+=x.toString(16).padStart(2,'0');return s;}
+function strToBytes(s){return new TextEncoder().encode(s);}
+
+// ---------- small utils ----------
+const $=id=>document.getElementById(id);
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function toast(msg,type='info',ms=4200){
+  const t=document.createElement('div');t.className='toast '+type;
+  t.innerHTML=`<span>${type==='success'?'✓':type==='error'?'✕':'ℹ'}</span><span>${esc(msg)}</span>`;
+  $('toasts').appendChild(t);
+  setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),320)},ms);
+}
+async function copyText(txt,label){
+  try{await navigator.clipboard.writeText(txt);toast((label||'Value')+' copied','success',2200);}
+  catch(e){toast('Copy failed — select manually','error');}
+}
+function countUp(el,to,dec=0,dur=900){
+  const from=parseFloat(el.dataset.v||'0');el.dataset.v=to;
+  const t0=performance.now();
+  function f(t){const p=Math.min(1,(t-t0)/dur);const e=1-Math.pow(1-p,3);
+    const v=from+(to-from)*e;
+    el.textContent=dec?v.toLocaleString(undefined,{minimumFractionDigits:dec,maximumFractionDigits:dec}):Math.round(v).toLocaleString();
+    if(p<1)requestAnimationFrame(f);}
+  requestAnimationFrame(f);
+}
+// decimal string (coin units) -> base-unit string, exactly (12 decimals)
+function coinToUnits(s){
+  s=String(s).trim();if(!s)return '0';
+  const neg=s.startsWith('-');if(neg)s=s.slice(1);
+  const [i,f='']=s.split('.');
+  const frac=(f+'000000000000').slice(0,12);
+  let v=(i||'0')+frac; v=v.replace(/^0+(?=\d)/,'');
+  return (neg?'-':'')+v;
+}
+function unitsToCoin(u,dec=6){
+  let s=String(u).trim();
+  // huge ints (>2^53) arrive as float/exponent — display approximately
+  if(/[eE]/.test(s)){
+    const v=Number(s)/1e12;
+    if(!isFinite(v))return '—';
+    return v>=1e6?v.toLocaleString(undefined,{maximumFractionDigits:1}):v.toLocaleString(undefined,{maximumFractionDigits:dec});
+  }
+  const neg=s.startsWith('-');if(neg)s=s.slice(1);
+  s=s.padStart(13,'0');
+  const i=s.slice(0,-12),f=s.slice(-12).replace(/0+$/,'');
+  return (neg?'-':'')+(i||'0')+(f?'.'+f.slice(0,dec):'');
+}
+function fmtTime(ts){
+  const n=Number(ts);if(!n)return '—';
+  const d=n>1e12?new Date(n):new Date(n*1000);
+  return d.toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+}
+function truncHash(h,n=10){return h?h.slice(0,n)+'…'+h.slice(-6):'—';}
+
+// ---------- auth & API ----------
+let currentUser=null;
+async function idToken(){
+  if(!currentUser)return null;
+  return await currentUser.getIdToken();
+}
+async function api(path,{method='GET',body,auth=true}={}){
+  const h={'Content-Type':'application/json'};
+  if(auth){const t=await idToken();if(t)h['Authorization']='Bearer '+t;}
+  const r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined});
+  let data=null;try{data=await r.json();}catch(e){}
+  if(!r.ok|| (data&&data.ok===false)){
+    const err=new Error((data&&data.error)||('HTTP '+r.status));err.status=r.status;err.data=data;throw err;
+  }
+  return data;
+}
+const pubGet=p=>fetch(API+p).then(r=>r.json()).catch(()=>null);
+
+// ---------- state ----------
+const state={
+  wallet:null,        // {address,balances,utxos}
+  walletMeta:null,    // {sigset,public_key,secret_key} (local only)
+  caps:null,
+  rate:null,
+  stats:null,
+  tabLoaded:{},
+};
+const LS_SK='pqb_portal_sk';   // address -> {sk,sigset,pk}
+const LS_TAB='pqb_portal_tab';
+const LS_PEND='pqb_portal_pending'; // wallet awaiting registration
+
+// ---------- BIP39 wordlist (official english.txt, embedded — no runtime fetch) ----------
+const BIP39_EN="abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce annual another answer antenna antique anxiety any apart apology appear apple approve april arch arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful awkward axis baby bachelor bacon badge bag balance balcony ball bamboo banana banner bar barely bargain barrel base basic basket battle beach bean beauty because become beef before begin behave behind believe below belt bench benefit best betray better between beyond bicycle bid bike bind biology bird birth bitter black blade blame blanket blast bleak bless blind blood blossom blouse blue blur blush board boat body boil bomb bone bonus book boost border boring borrow boss bottom bounce box boy bracket brain brand brass brave bread breeze brick bridge brief bright bring brisk broccoli broken bronze broom brother brown brush bubble buddy budget buffalo build bulb bulk bullet bundle bunker burden burger burst bus business busy butter buyer buzz cabbage cabin cable cactus cage cake call calm camera camp can canal cancel candy cannon canoe canvas canyon capable capital captain car carbon card cargo carpet carry cart case cash casino castle casual cat catalog catch category cattle caught cause caution cave ceiling celery cement census century cereal certain chair chalk champion change chaos chapter charge chase chat cheap check cheese chef cherry chest chicken chief child chimney choice choose chronic chuckle chunk churn cigar cinnamon circle citizen city civil claim clap clarify claw clay clean clerk clever click client cliff climb clinic clip clock clog close cloth cloud clown club clump cluster clutch coach coast coconut code coffee coil coin collect color column combine come comfort comic common company concert conduct confirm congress connect consider control convince cook cool copper copy coral core corn correct cost cotton couch country couple course cousin cover coyote crack cradle craft cram crane crash crater crawl crazy cream credit creek crew cricket crime crisp critic crop cross crouch crowd crucial cruel cruise crumble crunch crush cry crystal cube culture cup cupboard curious current curtain curve cushion custom cute cycle dad damage damp dance danger daring dash daughter dawn day deal debate debris decade december decide decline decorate decrease deer defense define defy degree delay deliver demand demise denial dentist deny depart depend deposit depth deputy derive describe desert design desk despair destroy detail detect develop device devote diagram dial diamond diary dice diesel diet differ digital dignity dilemma dinner dinosaur direct dirt disagree discover disease dish dismiss disorder display distance divert divide divorce dizzy doctor document dog doll dolphin domain donate donkey donor door dose double dove draft dragon drama drastic draw dream dress drift drill drink drip drive drop drum dry duck dumb dune during dust dutch duty dwarf dynamic eager eagle early earn earth easily east easy echo ecology economy edge edit educate effort egg eight either elbow elder electric elegant element elephant elevator elite else embark embody embrace emerge emotion employ empower empty enable enact end endless endorse enemy energy enforce engage engine enhance enjoy enlist enough enrich enroll ensure enter entire entry envelope episode equal equip era erase erode erosion error erupt escape essay essence estate eternal ethics evidence evil evoke evolve exact example excess exchange excite exclude excuse execute exercise exhaust exhibit exile exist exit exotic expand expect expire explain expose express extend extra eye eyebrow fabric face faculty fade faint faith fall false fame family famous fan fancy fantasy farm fashion fat fatal father fatigue fault favorite feature february federal fee feed feel female fence festival fetch fever few fiber fiction field figure file film filter final find fine finger finish fire firm first fiscal fish fit fitness fix flag flame flash flat flavor flee flight flip float flock floor flower fluid flush fly foam focus fog foil fold follow food foot force forest forget fork fortune forum forward fossil foster found fox fragile frame frequent fresh friend fringe frog front frost frown frozen fruit fuel fun funny furnace fury future gadget gain galaxy gallery game gap garage garbage garden garlic garment gas gasp gate gather gauge gaze general genius genre gentle genuine gesture ghost giant gift giggle ginger giraffe girl give glad glance glare glass glide glimpse globe gloom glory glove glow glue goat goddess gold good goose gorilla gospel gossip govern gown grab grace grain grant grape grass gravity great green grid grief grit grocery group grow grunt guard guess guide guilt guitar gun gym habit hair half hammer hamster hand happy harbor hard harsh harvest hat have hawk hazard head health heart heavy hedgehog height hello helmet help hen hero hidden high hill hint hip hire history hobby hockey hold hole holiday hollow home honey hood hope horn horror horse hospital host hotel hour hover hub huge human humble humor hundred hungry hunt hurdle hurry hurt husband hybrid ice icon idea identify idle ignore ill illegal illness image imitate immense immune impact impose improve impulse inch include income increase index indicate indoor industry infant inflict inform inhale inherit initial inject injury inmate inner innocent input inquiry insane insect inside inspire install intact interest into invest invite involve iron island isolate issue item ivory jacket jaguar jar jazz jealous jeans jelly jewel job join joke journey joy judge juice jump jungle junior junk just kangaroo keen keep ketchup key kick kid kidney kind kingdom kiss kit kitchen kite kitten kiwi knee knife knock know lab label labor ladder lady lake lamp language laptop large later latin laugh laundry lava law lawn lawsuit layer lazy leader leaf learn leave lecture left leg legal legend leisure lemon lend length lens leopard lesson letter level liar liberty library license life lift light like limb limit link lion liquid list little live lizard load loan lobster local lock logic lonely long loop lottery loud lounge love loyal lucky luggage lumber lunar lunch luxury lyrics machine mad magic magnet maid mail main major make mammal man manage mandate mango mansion manual maple marble march margin marine market marriage mask mass master match material math matrix matter maximum maze meadow mean measure meat mechanic medal media melody melt member memory mention menu mercy merge merit merry mesh message metal method middle midnight milk million mimic mind minimum minor minute miracle mirror misery miss mistake mix mixed mixture mobile model modify mom moment monitor monkey monster month moon moral more morning mosquito mother motion motor mountain mouse move movie much muffin mule multiply muscle museum mushroom music must mutual myself mystery myth naive name napkin narrow nasty nation nature near neck need negative neglect neither nephew nerve nest net network neutral never news next nice night noble noise nominee noodle normal north nose notable note nothing notice novel now nuclear number nurse nut oak obey object oblige obscure observe obtain obvious occur ocean october odor off offer office often oil okay old olive olympic omit once one onion online only open opera opinion oppose option orange orbit orchard order ordinary organ orient original orphan ostrich other outdoor outer output outside oval oven over own owner oxygen oyster ozone pact paddle page pair palace palm panda panel panic panther paper parade parent park parrot party pass patch path patient patrol pattern pause pave payment peace peanut pear peasant pelican pen penalty pencil people pepper perfect permit person pet phone photo phrase physical piano picnic picture piece pig pigeon pill pilot pink pioneer pipe pistol pitch pizza place planet plastic plate play please pledge pluck plug plunge poem poet point polar pole police pond pony pool popular portion position possible post potato pottery poverty powder power practice praise predict prefer prepare present pretty prevent price pride primary print priority prison private prize problem process produce profit program project promote proof property prosper protect proud provide public pudding pull pulp pulse pumpkin punch pupil puppy purchase purity purpose purse push put puzzle pyramid quality quantum quarter question quick quit quiz quote rabbit raccoon race rack radar radio rail rain raise rally ramp ranch random range rapid rare rate rather raven raw razor ready real reason rebel rebuild recall receive recipe record recycle reduce reflect reform refuse region regret regular reject relax release relief rely remain remember remind remove render renew rent reopen repair repeat replace report require rescue resemble resist resource response result retire retreat return reunion reveal review reward rhythm rib ribbon rice rich ride ridge rifle right rigid ring riot ripple risk ritual rival river road roast robot robust rocket romance roof rookie room rose rotate rough round route royal rubber rude rug rule run runway rural sad saddle sadness safe sail salad salmon salon salt salute same sample sand satisfy satoshi sauce sausage save say scale scan scare scatter scene scheme school science scissors scorpion scout scrap screen script scrub sea search season seat second secret section security seed seek segment select sell seminar senior sense sentence series service session settle setup seven shadow shaft shallow share shed shell sheriff shield shift shine ship shiver shock shoe shoot shop short shoulder shove shrimp shrug shuffle shy sibling sick side siege sight sign silent silk silly silver similar simple since sing siren sister situate six size skate sketch ski skill skin skirt skull slab slam sleep slender slice slide slight slim slogan slot slow slush small smart smile smoke smooth snack snake snap sniff snow soap soccer social sock soda soft solar soldier solid solution solve someone song soon sorry sort soul sound soup source south space spare spatial spawn speak special speed spell spend sphere spice spider spike spin spirit split spoil sponsor spoon sport spot spray spread spring spy square squeeze squirrel stable stadium staff stage stairs stamp stand start state stay steak steel stem step stereo stick still sting stock stomach stone stool story stove strategy street strike strong struggle student stuff stumble style subject submit subway success such sudden suffer sugar suggest suit summer sun sunny sunset super supply supreme sure surface surge surprise surround survey suspect sustain swallow swamp swap swarm swear sweet swift swim swing switch sword symbol symptom syrup system table tackle tag tail talent talk tank tape target task taste tattoo taxi teach team tell ten tenant tennis tent term test text thank that theme then theory there they thing this thought three thrive throw thumb thunder ticket tide tiger tilt timber time tiny tip tired tissue title toast tobacco today toddler toe together toilet token tomato tomorrow tone tongue tonight tool tooth top topic topple torch tornado tortoise toss total tourist toward tower town toy track trade traffic tragic train transfer trap trash travel tray treat tree trend trial tribe trick trigger trim trip trophy trouble truck true truly trumpet trust truth try tube tuition tumble tuna tunnel turkey turn turtle twelve twenty twice twin twist two type typical ugly umbrella unable unaware uncle uncover under undo unfair unfold unhappy uniform unique unit universe unknown unlock until unusual unveil update upgrade uphold upon upper upset urban urge usage use used useful useless usual utility vacant vacuum vague valid valley valve van vanish vapor various vast vault vehicle velvet vendor venture venue verb verify version very vessel veteran viable vibrant vicious victory video view village vintage violin virtual virus visa visit visual vital vivid vocal voice void volcano volume vote voyage wage wagon wait walk wall walnut want warfare warm warrior wash wasp waste water wave way wealth weapon wear weasel weather web wedding weekend weird welcome west wet whale what wheat wheel when where whip whisper wide width wife wild will win window wine wing wink winner winter wire wisdom wise wish witness wolf woman wonder wood wool word work world worry worth wrap wreck wrestle wrist write wrong yard year yellow you young youth zebra zero zone zoo";
+const WL=BIP39_EN.split(' ');
+const WL_MAP=new Map(WL.map((w,i)=>[w,i]));
+
+function skStore(){try{return JSON.parse(localStorage.getItem(LS_SK)||'{}');}catch(e){return{};}}
+function skSave(addr,rec){const s=skStore();s[addr]=rec;localStorage.setItem(LS_SK,JSON.stringify(s));}
+function skGet(addr){return skStore()[addr]||null;}
+
+// ---------- boot ----------
+window.addEventListener('DOMContentLoaded',()=>{
+  $('googleBtn').addEventListener('click',signInGoogle);
+  $('exploreBtn').addEventListener('click',()=>{
+    $('dashboard').style.display='block';$('hero').style.display='none';$('ticker').style.display='block';
+    switchTab('explorer');
+  });
+  document.querySelectorAll('.tab-btn').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
+  $('dashSignOut').addEventListener('click',signOut);
+  $('accSignOut').addEventListener('click',signOut);
+  $('createWalletBtn').addEventListener('click',()=>openWizard('create'));
+  $('restoreWalletBtn').addEventListener('click',()=>openWizard('restore'));
+  // wallet wizard
+  $('wizClose').addEventListener('click',closeWizard);
+  $('wizOverlay').addEventListener('click',e=>{if(e.target===$('wizOverlay'))closeWizard();});
+  document.querySelectorAll('.wiz-tab').forEach(b=>b.addEventListener('click',()=>switchWizTab(b.dataset.wiz)));
+  $('regenWordsBtn').addEventListener('click',regenWizWords);
+  $('copyWordsBtn').addEventListener('click',()=>copyText(wizWords.join(' '),'Recovery phrase'));
+  $('wordsSavedChk').addEventListener('change',e=>{$('wizCreateBtn').disabled=!e.target.checked;});
+  $('wizCreateBtn').addEventListener('click',wizCreate);
+  $('wizLegacyBtn').addEventListener('click',()=>{closeWizard();createWallet($('wizLegacyBtn'));});
+  $('restoreBtn').addEventListener('click',wizRestore);
+  $('restoreBackupBtn').addEventListener('click',wizImportBackup);
+  $('sendForm').addEventListener('submit',sendPQB);
+  $('rhdBuyBtn').addEventListener('click',buyRHD);
+  $('pqbBuyBtn').addEventListener('click',buyPQB);
+  $('redeemBtn').addEventListener('click',redeemRHD);
+  $('copyMiner').addEventListener('click',()=>copyText($('minerAddr').textContent,'Miner address'));
+  $('kemBtn').addEventListener('click',genKem);
+  $('exportBackupBtn').addEventListener('click',()=>{if(state.wallet)exportBackup(state.wallet.address);else toast('No wallet','error');});
+  $('wipeBtn').addEventListener('click',wipeKeys);
+  document.querySelectorAll('.copy-code').forEach(b=>b.addEventListener('click',()=>{
+    const el=$(b.dataset.copy==='cmd'?'minerCmd':'');copyText(el.textContent,'Snippet');
+  }));
+  $('pqbUsd').addEventListener('input',updatePqbEstimate);
+
+  // ticker + public stats always run (even logged out)
+  refreshTicker();setInterval(refreshTicker,10000);
+  loadCaps();
+
+  window.auth.onAuthStateChanged(u=>{
+    currentUser=u;
+    if(u){enterApp();}else{exitApp();}
+  });
+});
+
+async function signInGoogle(){
+  const b=$('googleBtn');b.disabled=true;b.innerHTML='<span class="spin"></span> Signing in…';
+  try{
+    const p=new firebase.auth.GoogleAuthProvider();
+    await window.auth.signInWithPopup(p);
+    toast('Signed in','success');
+  }catch(e){
+    if(e.code==='auth/popup-closed-by-user')toast('Sign-in cancelled','info');
+    else toast('Sign-in failed: '+(e.message||e.code),'error',6000);
+  }finally{b.disabled=false;b.innerHTML=googleBtnHtml();}
+}
+function googleBtnHtml(){return `<svg viewBox="0 0 24 24" width="18" height="18"><path fill="#fff" d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/></svg> Sign in with Google`;}
+async function signOut(){
+  try{await window.auth.signOut();}catch(e){toast('Sign-out error: '+e.message,'error');}
+}
+function enterApp(){
+  $('hero').style.display='none';
+  $('dashboard').style.display='block';
+  $('ticker').style.display='block';
+  const em=currentUser.email||'user';
+  $('userChip').style.display='flex';
+  $('userEmail').textContent=em;
+  $('userAvatar').textContent=(em[0]||'?').toUpperCase();
+  $('accEmail').textContent=em;
+  $('accUid').textContent=currentUser.uid||'—';
+  loadWallet();loadStats();
+  const saved=localStorage.getItem(LS_TAB);
+  switchTab(['wallet','buy','mine','explorer','account'].includes(saved)?saved:'wallet');
+}
+function exitApp(){
+  currentUser=null;state.wallet=null;state.walletMeta=null;
+  $('hero').style.display='block';
+  $('dashboard').style.display='none';
+  $('ticker').style.display='block'; // ticker is public — keep it live
+  $('userChip').style.display='none';
+}
+
+// ---------- tabs ----------
+function switchTab(name){
+  // auth-gated panes — explorer is public
+  if(name!=='explorer'&&!currentUser){
+    toast('Sign in to access '+name,'info');name='explorer';
+  }
+  localStorage.setItem(LS_TAB,name);
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+  document.querySelectorAll('.tab-pane').forEach(p=>p.classList.toggle('active',p.id==='pane-'+name));
+  if(name==='buy')loadBuyData();
+  if(name==='mine')loadMine();
+  if(name==='explorer')loadExplorer();
+  if(name==='account')loadAccount();
+}
+
+// ---------- ticker ----------
+async function refreshTicker(){
+  const [stats,rate,epoch,mempool]=await Promise.all([
+    pubGet('/chain/stats'),pubGet('/market/rate'),pubGet('/epochs/current'),pubGet('/mempool')
+  ]);
+  if(stats&&stats.ok!==false){
+    state.stats=stats;
+    countUp($('tkHeight'),stats.height||0);
+    countUp($('tkEpoch'),stats.epoch||0);
+    countUp($('tkMiners'),stats.epoch_active_miners||0);
+  }
+  if(rate&&rate.ok!==false){
+    state.rate=rate;
+    const p=rate.pqb_usd;
+    $('tkPrice').innerHTML=p?`$${Number(p).toFixed(4)} <span class="unit">USD</span>`:'—';
+    $('pqbPriceBadge').textContent=p?`$${Number(p).toFixed(4)}`:'—';
+    $('pqbUsdDisplay').innerHTML=`$${p?Number(p).toFixed(4):'1.0000'} <small>/ PQB</small>`;
+    updatePqbEstimate();
+  }
+  if(epoch&&epoch.ok!==false){
+    const left=epoch.seconds_left||0;
+    $('tkCountdown').textContent=left>=60?`${Math.floor(left/60)}m ${left%60}s`:`${left}s`;
+  }
+  if(mempool&&mempool.ok!==false)countUp($('tkMempool'),(mempool.txs||[]).length);
+  // dashboard stat card: price
+  if(state.rate&&currentUser){
+    const p=state.rate.pqb_usd||0;
+    $('statsRow').children[2].querySelector('.stat-value').innerHTML=
+      p?`<span style="color:var(--purple-soft)">$${Number(p).toFixed(4)}</span><small> /PQB</small>`:'—';
+  }
+}
+
+// ---------- capabilities ----------
+async function loadCaps(){
+  try{const c=await pubGet('/crypto/capabilities');if(c&&c.ok!==false)state.caps=c;}catch(e){}
+}
+
+// ---------- wallet ----------
+async function loadWallet(){
+  $('addrList').innerHTML='<div class="skel skel-card"></div><div class="skel skel-card" style="margin-top:12px"></div>';
+  $('noWalletBox').style.display='none';
+  try{
+    const w=await api('/wallet/me');
+    state.wallet=w;
+    if(!w.address){
+      $('addrList').innerHTML='';
+      // wallet may exist locally but registration failed earlier — offer retry
+      const pend=JSON.parse(localStorage.getItem(LS_PEND)||'null');
+      if(pend&&pend.address){
+        $('noWalletBox').style.display='block';
+        $('noWalletBox').querySelector('.state-box').innerHTML=`
+          <div class="big">👛</div>
+          <div>Wallet created but not yet registered.</div>
+          <div style="margin-top:6px">Address <span class="mono" style="color:var(--green)">${esc(pend.address)}</span> — finish registration to activate it.</div>
+          <button class="btn btn-primary btn-sm" id="finishRegBtn" style="margin-top:16px">Finish registration</button>`;
+        $('finishRegBtn').addEventListener('click',finishRegistration);
+      }else{
+        $('noWalletBox').style.display='block';
+      }
+      $('utxoBody').innerHTML='<tr><td colspan="4" class="empty-note">No wallet</td></tr>';
+      $('sendAvail').textContent='available: —';
+      $('minerAddr').textContent='—';
+      renderStats();renderAccountWallet();return;
+    }
+    state.walletMeta=skGet(w.address)||null;
+    renderWallet();renderStats();renderUtxos();renderAccountWallet();
+  }catch(e){
+    $('addrList').innerHTML=`<div class="state-box error"><div class="big">⚠</div>Couldn't load wallet: ${esc(e.message)}<br><button class="btn btn-ghost btn-sm" onclick="loadWallet()">Retry</button></div>`;
+  }
+}
+function bal(w,asset){return (w&&w.balances&&w.balances[asset]&&w.balances[asset].coin)||'0';}
+function renderWallet(){
+  const w=state.wallet;if(!w||!w.address)return;
+  const pqb=bal(w,'PQB'),rhd=bal(w,'RHD');
+  $('addrList').innerHTML=`
+    <div class="addr-row"><span class="a-label">PQB</span><span class="a-val">${esc(w.address)}</span>
+      <button class="icon-btn" data-copy="${esc(w.address)}" title="Copy PQB address"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+    <div class="addr-row"><span class="a-label">RHD</span><span class="a-val" style="color:var(--orange-soft)">${esc(w.address)}</span>
+      <span class="badge" style="flex:none">same address · asset-tagged</span></div>
+    <div class="kv" style="padding:12px 4px 0"><span class="k">PQB balance</span><span class="v" style="color:var(--green)">${esc(pqb)}</span></div>
+    <div class="kv" style="padding:8px 4px 0"><span class="k">RHD balance</span><span class="v" style="color:var(--orange-soft)">${esc(rhd)}</span></div>
+    <div class="kv" style="padding:8px 4px 0"><span class="k">Signature scheme</span><span class="v">${esc((state.walletMeta&&state.walletMeta.sigset)||'—')}</span></div>
+    <div class="kv" style="padding:8px 4px 0"><span class="k">Local key</span><span class="v">${state.walletMeta?'stored on this device':'not stored here (created elsewhere?)'}</span></div>`;
+  $('addrList').querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>copyText(b.dataset.copy,'Address')));
+  $('minerAddr').textContent=w.address;
+  $('minerCmd').textContent=`PQBMiner.exe --miner ${w.address} --pool ${API_ORIGIN}`;
+  $('sendAvail').textContent='available: '+pqb+' PQB';
+}
+function renderUtxos(){
+  const w=state.wallet;if(!w)return;
+  const utxos=(w.utxos||[]).slice().sort((a,b)=>Number(b.height||0)-Number(a.height||0));
+  if(!utxos.length){$('utxoBody').innerHTML='<tr><td colspan="4" class="empty-note">No unspent outputs</td></tr>';return;}
+  $('utxoBody').innerHTML=utxos.map(u=>`<tr>
+    <td><span class="truncate" title="${esc(u.txid)}">${esc(truncHash(u.txid))}</span></td>
+    <td>${esc(u.vout)}</td>
+    <td style="color:var(--green)">${esc(unitsToCoin(u.amount))}</td>
+    <td>${esc(u.height??'—')}</td></tr>`).join('');
+}
+async function createWallet(btn){
+  btn=btn||$('wizLegacyBtn');
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span> Creating…';
+  try{
+    const r=await api('/wallet/new',{method:'POST',body:{}});
+    if(!r.ok||!r.address)throw new Error(r.error||'wallet creation failed');
+    // store secret locally — shown once by design
+    skSave(r.address,{sk:r.secret_key,sigset:r.sigset,pk:r.public_key});
+    localStorage.setItem(LS_PEND,JSON.stringify({address:r.address})); // secret already in LS_SK
+    // register binding: sign challenge via server-assisted /wallet/sign
+    try{
+      const msgHex=bytesToHex(strToBytes('pqbit-register:'+r.address));
+      const s=await api('/wallet/sign',{method:'POST',body:{secret_key:r.secret_key,sigset:r.sigset,message_hex:msgHex}});
+      await api('/wallet/register',{method:'POST',body:{address:r.address,public_key:r.public_key,sigset:r.sigset,signature:s.signature}});
+      localStorage.removeItem(LS_PEND);
+      toast('Wallet created & registered','success');
+    }catch(e){
+      toast('Wallet created but registration needs a retry: '+e.message,'info',7000);
+    }
+    await loadWallet();
+  }catch(e){toast('Wallet creation failed: '+e.message,'error',6000);}
+  finally{btn.disabled=false;btn.textContent='or create without a recovery phrase (not recommended)';}
+}
+// finish wallet registration for a wallet whose register call failed earlier
+async function finishRegistration(){
+  const pend=JSON.parse(localStorage.getItem(LS_PEND)||'null');
+  if(!pend||!pend.address){toast('Nothing to finish','info');return;}
+  const meta=skGet(pend.address);
+  if(!meta){toast('Local key missing — cannot register','error');return;}
+  const b=$('finishRegBtn');if(b){b.disabled=true;b.innerHTML='<span class="spin"></span> Registering…';}
+  try{
+    const msgHex=bytesToHex(strToBytes('pqbit-register:'+pend.address));
+    const s=await api('/wallet/sign',{method:'POST',body:{secret_key:meta.sk,sigset:meta.sigset,message_hex:msgHex}});
+    await api('/wallet/register',{method:'POST',body:{address:pend.address,public_key:meta.pk,sigset:meta.sigset,signature:s.signature}});
+    localStorage.removeItem(LS_PEND);
+    toast('Wallet registered','success');
+  }catch(e){toast('Registration failed: '+e.message,'error',6000);}
+  loadWallet();
+}
+
+// =====================================================================
+// Seed-phrase (mnemonic) wallet flow — BIP39-style, PQB-adapted.
+//
+// Entropy: 32 bytes (256 bits) -> +8-bit checksum = first byte of
+// SHA3-256(entropy) -> 264 bits -> 24 x 11-bit word indices.
+//
+// Seed derivation (mirrors backend wallet/new seed_hex contract):
+//   PBKDF2-HMAC-SHA512, 2048 iters, 64-byte output, first 32 bytes = seed_hex
+//   password = mnemonic words joined by ' ' (NFKD, lowercase)
+//   salt     = "mnemonic" + passphrase + "|pqbit:" + sigset_name
+// The sigset name inside the salt is the crypto-agility path: when the
+// network's preferred sigset rotates, the SAME words derive a DIFFERENT
+// seed at the new path — old paths still recover old wallets forever.
+// =====================================================================
+function generateMnemonic(){
+  const ent=new Uint8Array(32);
+  crypto.getRandomValues(ent);
+  const cs=sha3_256(ent)[0];                 // first 8 bits of SHA3-256(entropy)
+  let v=0n;
+  for(const b of ent)v=(v<<8n)|BigInt(b);
+  v=(v<<8n)|BigInt(cs);                      // 264 bits total
+  const words=[];
+  for(let i=0;i<24;i++){
+    const idx=Number((v>>BigInt(264-11*(i+1)))&0x7ffn);
+    words.push(WL[idx]);
+  }
+  return words;
+}
+// pack 24 words -> indices -> verify BIP39 checksum (last 8 bits =
+// first byte of SHA3-256 over the 256-bit entropy)
+function mnemonicValid(words){
+  if(words.length!==24)return false;
+  let v=0n;
+  for(const w of words){
+    const idx=WL_MAP.get(w);
+    if(idx===undefined)return false;
+    v=(v<<11n)|BigInt(idx);
+  }
+  const ent=new Uint8Array(32);
+  let e=v>>8n;
+  for(let i=31;i>=0;i--){ent[i]=Number(e&0xffn);e>>=8n;}
+  return sha3_256(ent)[0]===Number(v&0xffn);
+}
+async function mnemonicToSeedHex(words,passphrase,sigset){
+  const pwd=new TextEncoder().encode(words.join(' ').normalize('NFKD').toLowerCase());
+  const salt=new TextEncoder().encode(('mnemonic'+(passphrase||'')+'|pqbit:'+(sigset||'ML-DSA-65')).normalize('NFKD'));
+  const key=await crypto.subtle.importKey('raw',pwd,'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-512',salt,iterations:2048},key,512);
+  // first 32 bytes of the 64-byte PBKDF2 output = seed_hex for /wallet/new
+  return bytesToHex(new Uint8Array(bits).slice(0,32));
+}
+// ---------- encrypted mnemonic backup (AES-256-GCM) ----------
+async function aesGcmEncrypt(text,keyBytes){
+  const key=await crypto.subtle.importKey('raw',keyBytes,'AES-GCM',false,['encrypt']);
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(text));
+  return {iv:bytesToHex(iv),ct:bytesToHex(new Uint8Array(ct))};
+}
+async function aesGcmDecrypt(ivHex,ctHex,keyBytes){
+  const key=await crypto.subtle.importKey('raw',keyBytes,'AES-GCM',false,['decrypt']);
+  const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:hexToBytes(ivHex)},key,hexToBytes(ctHex));
+  return new TextDecoder().decode(pt);
+}
+function hexToBytes(h){const b=new Uint8Array(h.length/2);for(let i=0;i<b.length;i++)b[i]=parseInt(h.substr(i*2,2),16);return b;}
+async function backupKeyFromPassphrase(passphrase,address){
+  const pwd=new TextEncoder().encode((passphrase||'').normalize('NFKD'));
+  const salt=new TextEncoder().encode(('pqbit-mnemonic-backup|'+address).normalize('NFKD'));
+  const key=await crypto.subtle.importKey('raw',pwd,'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-512',salt,iterations:2048},key,256);
+  return new Uint8Array(bits);
+}
+const LS_BACKUP='pqb_mnemonic_backups';
+function backupStore(){try{return JSON.parse(localStorage.getItem(LS_BACKUP)||'{}');}catch(e){return{};}}
+// Encrypt the mnemonic for at-rest backup. With a passphrase the backup is
+// locked to it (kdf:'pbkdf2'); without one we generate a random 256-bit key
+// shown ONCE — the user must save it with the exported backup file.
+async function storeMnemonicBackup(address,mnemonic,passphrase){
+  let kdf,keyBytes,keyHex=null,salt=null;
+  if(passphrase){
+    kdf='pbkdf2';salt='pqbit-mnemonic-backup|'+address;keyBytes=await backupKeyFromPassphrase(passphrase,address);
+  }else{
+    kdf='raw';keyBytes=crypto.getRandomValues(new Uint8Array(32));keyHex=bytesToHex(keyBytes);
+  }
+  const {iv,ct}=await aesGcmEncrypt(mnemonic,keyBytes);
+  const rec={v:1,address,kdf,salt,iv,ct};
+  if(keyHex)rec.key=keyHex;
+  const all=backupStore();all[address]=rec;localStorage.setItem(LS_BACKUP,JSON.stringify(all));
+  return {kdf,keyHex};
+}
+async function decryptBackupRecord(rec,passphrase,keyHex){
+  let keyBytes;
+  if(rec.kdf==='pbkdf2'){
+    if(!passphrase)throw new Error('this backup needs its passphrase');
+    keyBytes=await backupKeyFromPassphrase(passphrase,rec.address);
+  }else{
+    const kh=keyHex||rec.key;
+    if(!kh||! /^[0-9a-f]{64}$/i.test(kh))throw new Error('this backup needs its 64-hex backup key');
+    keyBytes=hexToBytes(kh);
+  }
+  return aesGcmDecrypt(rec.iv,rec.ct,keyBytes);
+}
+function exportBackup(address){
+  const rec=backupStore()[address];
+  if(!rec){toast('No encrypted backup stored for this wallet','error');return;}
+  const blob=new Blob([JSON.stringify(rec,null,2)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='pqb-backup-'+address.slice(0,10)+'.json';
+  a.click();URL.revokeObjectURL(a.href);
+  toast('Encrypted backup downloaded — guard it like your words','success');
+}
+// ---------- shared provisioning: /wallet/new(seed) -> sign -> register ----
+async function provisionWalletFromSeed(seedHex,{mnemonic,passphrase}){
+  const sigset=(state.caps&&state.caps.preferred_sigset)||'ML-DSA-65';
+  const body={seed_hex:seedHex};
+  if(sigset)body.sigset=sigset;
+  const r=await api('/wallet/new',{method:'POST',body});
+  if(!r.ok||!r.address)throw new Error(r.error||'wallet creation failed');
+  // identical storage path to the legacy flow — secret shown once by design
+  skSave(r.address,{sk:r.secret_key,sigset:r.sigset,pk:r.public_key});
+  let registered=false,regErr=null;
+  try{
+    const msgHex=bytesToHex(strToBytes('pqbit-register:'+r.address));
+    const s=await api('/wallet/sign',{method:'POST',body:{secret_key:r.secret_key,sigset:r.sigset,message_hex:msgHex}});
+    await api('/wallet/register',{method:'POST',body:{address:r.address,public_key:r.public_key,sigset:r.sigset,signature:s.signature}});
+    registered=true;localStorage.removeItem(LS_PEND);
+  }catch(e){
+    if(/already registered/i.test(e.message||'')){
+      registered='exists'; // deterministic address already bound — fine
+    }else{
+      localStorage.setItem(LS_PEND,JSON.stringify({address:r.address}));
+      regErr=e;
+    }
+  }
+  const bk=await storeMnemonicBackup(r.address,mnemonic,passphrase);
+  await loadWallet();
+  return {address:r.address,sigset:r.sigset,registered,regErr,backup:bk};
+}
+
+// =====================================================================
+// Wallet wizard (modal): create-with-phrase / restore / encrypted backup
+// =====================================================================
+let wizWords=[];
+function openWizard(tab){
+  $('wizOverlay').style.display='flex';
+  switchWizTab(tab||'create');
+  if((tab||'create')==='create'&&wizWords.length===0)regenWizWords();
+}
+function closeWizard(){$('wizOverlay').style.display='none';}
+function switchWizTab(t){
+  document.querySelectorAll('.wiz-tab').forEach(b=>b.classList.toggle('active',b.dataset.wiz===t));
+  $('wizCreate').style.display=t==='create'?'block':'none';
+  $('wizRestore').style.display=t==='restore'?'block':'none';
+  $('wizTitle').textContent=t==='create'?'Create wallet':'Restore wallet';
+  $('wizSub').textContent=t==='create'?'24-word recovery phrase — your only backup':'Recover an existing wallet from its phrase or backup';
+  if(t==='create'&&wizWords.length===0)regenWizWords();
+}
+function regenWizWords(){
+  wizWords=generateMnemonic();
+  $('wordGrid').innerHTML=wizWords.map((w,i)=>`<div class="word-cell"><span class="w-num">${String(i+1).padStart(2,'0')}</span><span class="w-word">${esc(w)}</span></div>`).join('');
+  $('wordsSavedChk').checked=false;
+  $('wizCreateBtn').disabled=true;
+}
+async function wizCreate(){
+  const btn=$('wizCreateBtn');
+  const pass=$('wizPass').value;
+  const words=wizWords.slice();
+  const mnemonic=words.join(' ');
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span> Deriving keys…';
+  try{
+    const sigset=(state.caps&&state.caps.preferred_sigset)||'ML-DSA-65';
+    const seedHex=await mnemonicToSeedHex(words,pass,sigset);
+    btn.innerHTML='<span class="spin"></span> Creating wallet…';
+    const res=await provisionWalletFromSeed(seedHex,{mnemonic,passphrase:pass});
+    closeWizard();
+    if(res.registered===true)toast('Wallet created & registered','success');
+    else if(res.registered==='exists')toast('Wallet restored — already registered on this account','success');
+    else toast('Wallet created — registration pending, use "Finish registration"','info',7000);
+    if(res.backup.keyHex){
+      // no passphrase -> random backup key shown exactly once
+      setTimeout(()=>{
+        const k=res.backup.keyHex;
+        if(confirm('No passphrase was set. Your encrypted backup key (shown ONCE — save it with your exported backup file):\n\n'+k+'\n\nCopy it now?'))copyText(k,'Backup key');
+      },400);
+    }
+  }catch(e){toast('Wallet creation failed: '+e.message,'error',7000);}
+  finally{btn.disabled=false;btn.textContent='Create wallet';}
+}
+async function wizRestore(){
+  const btn=$('restoreBtn');
+  const err=$('restoreErr');err.style.display='none';
+  const raw=$('restoreWords').value.trim();
+  const pass=$('restorePass').value;
+  const words=raw.split(/\s+/).filter(Boolean);
+  if(words.length!==24||!mnemonicValid(words)){
+    err.textContent='Invalid recovery phrase — enter all 24 words exactly as generated (checksum failed).';
+    err.style.display='block';return;
+  }
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span> Restoring…';
+  try{
+    const sigset=(state.caps&&state.caps.preferred_sigset)||'ML-DSA-65';
+    const seedHex=await mnemonicToSeedHex(words,pass,sigset);
+    const res=await provisionWalletFromSeed(seedHex,{mnemonic:words.join(' '),passphrase:pass});
+    closeWizard();
+    if(res.registered==='exists')toast('Wallet restored — it was already registered','success');
+    else if(res.registered===true)toast('Wallet restored & registered','success');
+    else toast('Wallet restored — registration pending','info',7000);
+  }catch(e){
+    err.textContent='Restore failed: '+e.message;err.style.display='block';
+  }finally{btn.disabled=false;btn.textContent='Restore wallet';}
+}
+async function wizImportBackup(){
+  const err=$('restoreErr');err.style.display='none';
+  const btn=$('restoreBackupBtn');
+  let rec;
+  try{rec=JSON.parse($('restoreBackup').value.trim());}catch(e){
+    err.textContent='That does not look like a valid backup file (bad JSON).';err.style.display='block';return;}
+  if(!rec||!rec.iv||!rec.ct||!rec.address){
+    err.textContent='Backup file is missing required fields.';err.style.display='block';return;}
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span> Decrypting…';
+  try{
+    const mnemonic=await decryptBackupRecord(rec,$('restorePass').value,$('restoreBackupKey').value.trim());
+    const words=mnemonic.trim().split(/\s+/).filter(Boolean);
+    if(words.length!==24||!mnemonicValid(words))throw new Error('decrypted text is not a valid 24-word phrase');
+    const sigset=(state.caps&&state.caps.preferred_sigset)||'ML-DSA-65';
+    // passphrase that unlocks the BACKUP may differ from the seed passphrase;
+    // we can't know the seed passphrase — use the backup passphrase field value
+    // as the seed passphrase only if the user typed one (documented limitation:
+    // restore-from-backup assumes same passphrase was used for both, or none).
+    const seedPass=$('restorePass').value;
+    const seedHex=await mnemonicToSeedHex(words,seedPass,sigset);
+    const res=await provisionWalletFromSeed(seedHex,{mnemonic:words.join(' '),passphrase:seedPass});
+    closeWizard();
+    toast(res.registered?'Wallet restored from backup':'Wallet restored — registration pending',res.registered?'success':'info');
+  }catch(e){
+    err.textContent='Backup import failed: '+e.message;err.style.display='block';
+  }finally{btn.disabled=false;btn.textContent='Import encrypted backup';}
+}
+// ---------- send PQB ----------
+async function sendPQB(ev){
+  ev.preventDefault();
+  const to=$('sendTo').value.trim(),amt=$('sendAmount').value.trim();
+  const box=$('sendResult');box.classList.remove('show');box.style.borderColor='';box.style.background='';
+  if(!state.wallet||!state.wallet.address){toast('Create a wallet first','error');return;}
+  const meta=state.walletMeta||skGet(state.wallet.address);
+  if(!meta||!meta.sk){
+    toast('No local secret key for this wallet — send requires a wallet created in this portal (v1 limitation)','error',7000);return;
+  }
+  // validate amount -> base units
+  if(!/^\d+(\.\d{1,12})?$/.test(amt)){toast('Invalid amount (max 12 decimals)','error');return;}
+  const amountUnits=coinToUnits(amt);
+  if(BigInt(amountUnits)<=0n){toast('Amount must be positive','error');return;}
+  // fee params
+  const minFee=BigInt((state.caps&&state.caps.min_tx_fee)||1000);
+  const feePerOut=BigInt((state.caps&&state.caps.fee_per_output)||100);
+  // select UTXOs greedily
+  const utxos=(state.wallet.utxos||[]).map(u=>({...u,amt:BigInt(u.amount)}));
+  const target=BigInt(amountUnits)+minFee;
+  utxos.sort((a,b)=>a.amt<b.amt?-1:1);
+  const sel=[];let sum=0n;
+  for(const u of utxos){if(sum>=target)break;sel.push(u);sum+=u.amt;}
+  if(sum<target){toast(`Insufficient PQB: need ${unitsToCoin(target.toString())}, have ${bal(state.wallet,'PQB')}`,'error',6000);return;}
+  const btn=$('sendBtn');btn.disabled=true;btn.innerHTML='<span class="spin"></span> Signing…';
+  try{
+    const chainId=(state.caps&&state.caps.chain_id)||'PQBITCOIN-MAINNET-1';
+    const ins=sel.map(u=>({txid:u.txid,vout:u.vout}));
+    // fee = min_fee + fee_per_output × outputs (covers the min-fee rule with margin).
+    // Outputs: payment + optional change. If change would be ≤0 we omit it —
+    // the leftover then simply becomes a slightly larger fee (still ≥ min_fee).
+    const nOutGuess=2;
+    const fee=minFee+feePerOut*BigInt(nOutGuess);
+    let change=sum-BigInt(amountUnits)-fee;
+    const outputs=[{owner:to,amount:amountUnits,asset:'PQB'}];
+    if(change>0n){
+      outputs.push({owner:state.wallet.address,amount:change.toString(),asset:'PQB'});
+    }else{
+      // recompute without change output: fee = sum - amount (≥ minFee by selection)
+      change=0n;
+    }
+    const txSans={chain:chainId,inputs:ins,outputs};
+    const signatures=[];
+    for(let i=0;i<ins.length;i++){
+      // canonical({"tx": sans, "i": i}) — identical to crypto.canonical()
+      const canon=canonicalize({tx:txSans,i:i});
+      const msgHex=bytesToHex(strToBytes(canon));
+      btn.innerHTML=`<span class="spin"></span> Signing input ${i+1}/${ins.length}…`;
+      const s=await api('/wallet/sign',{method:'POST',body:{secret_key:meta.sk,sigset:meta.sigset,message_hex:msgHex}});
+      signatures.push({sigset:meta.sigset,sig:s.signature,pubkey:meta.pk});
+    }
+    btn.innerHTML='<span class="spin"></span> Broadcasting…';
+    const tx={chain:chainId,inputs:ins,outputs,signatures};
+    const r=await api('/tx/send',{method:'POST',body:tx});
+    if(!r.ok)throw new Error(r.error||'tx rejected');
+    box.className='result-box show';
+    box.innerHTML=`<div class="r-label">✓ Transaction accepted to mempool</div>
+      <div class="r-tx">${esc(r.txid)}</div>
+      <div style="margin-top:8px;color:var(--text-dim);font-size:12px">fee: ${esc(unitsToCoin(String(r.fee||0)))} PQB · ${outputs.length} output${outputs.length>1?'s':''}</div>`;
+    toast('Transaction broadcast','success');
+    $('sendAmount').value='';$('sendTo').value='';
+    setTimeout(loadWallet,2500);
+  }catch(e){
+    box.className='result-box show';
+    box.style.borderColor='rgba(248,113,113,.4)';box.style.background='rgba(248,113,113,.06)';
+    box.innerHTML=`<div class="r-label" style="color:var(--red)">✕ Send failed</div><div style="color:var(--text-dim)">${esc(e.message)}</div>`;
+    toast('Send failed: '+e.message,'error',6000);
+  }finally{btn.disabled=false;btn.textContent='Sign & broadcast';}
+}
+// canonical JSON identical to Python json.dumps(sort_keys, separators=(',',':'), ensure_ascii=False)
+function canonicalize(obj){
+  if(obj===null)return 'null';
+  const t=typeof obj;
+  if(t==='number')return Number.isInteger(obj)?String(obj):String(obj);
+  if(t==='string')return JSON.stringify(obj);
+  if(t==='boolean')return obj?'true':'false';
+  if(Array.isArray(obj))return '['+obj.map(canonicalize).join(',')+']';
+  const keys=Object.keys(obj).sort();
+  return '{'+keys.map(k=>JSON.stringify(k)+':'+canonicalize(obj[k])).join(',')+'}';
+}
+
+// ---------- dashboard stats ----------
+async function loadStats(){
+  renderStats();
+  try{
+    const rhd=await api('/rhd/info').catch(()=>null);
+    if(rhd&&rhd.ok!==false){
+      const cents=rhd.credit_cents||0;
+      $('statsRow').children[3].querySelector('.stat-value').innerHTML=`<span style="color:var(--orange-soft)">$${(cents/100).toFixed(2)}</span>`;
+      $('statsRow').children[3].querySelector('.stat-foot').textContent=cents>=100?'covers a $5+ voucher':'voucher credit';
+      if(cents>0){$('creditBanner').style.display='flex';$('creditText').textContent=`You have $${(cents/100).toFixed(2)} in voucher credit — auto-applied at checkout.`;}
+      state.rhdInfo=rhd;
+      if(rhd.burn_address){
+        $('redeemBox').style.display='block';
+        $('rhdInfoSub').innerHTML=`Send RHD to burn address <span class="mono" style="color:var(--orange-soft)">${esc(rhd.burn_address)}</span> ($${rhd.rhd_price_usd||5}/RHD → PQB), wait for confirmation, then redeem below.`;
+      }
+    }
+  }catch(e){}
+}
+function renderStats(){
+  if(!state.wallet){return;}
+  const w=state.wallet;
+  $('statsRow').children[0].querySelector('.stat-value').innerHTML=`<span style="color:var(--green)">${esc(bal(w,'PQB'))}</span><small> PQB</small>`;
+  $('statsRow').children[1].querySelector('.stat-value').innerHTML=`<span style="color:var(--orange-soft)">${esc(bal(w,'RHD'))}</span><small> RHD</small>`;
+}
+function renderAccountWallet(){
+  const w=state.wallet;
+  $('accAddr').textContent=w&&w.address?w.address:'— (no wallet)';
+  $('accSigset').textContent=(state.walletMeta&&state.walletMeta.sigset)||'—';
+  $('secInfo').innerHTML=w&&w.address?`
+    <div class="kv"><span class="k">PQB</span><span class="v" style="color:var(--green)">${esc(bal(w,'PQB'))}</span></div>
+    <div class="kv"><span class="k">RHD</span><span class="v" style="color:var(--orange-soft)">${esc(bal(w,'RHD'))}</span></div>
+    <div class="kv"><span class="k">UTXOs</span><span class="v">${(w.utxos||[]).length}</span></div>
+    <div class="kv"><span class="k">Secret key</span><span class="v">${state.walletMeta?'on this device':'not stored'}</span></div>
+    <div class="kv"><span class="k">Recovery backup</span><span class="v">${backupStore()[w.address]?'encrypted on this device':'none'}</span></div>`
+    :'<div class="empty-note">No wallet.</div>';
+}
+function updatePqbEstimate(){
+  const usd=parseFloat($('pqbUsd').value);
+  const p=state.rate&&state.rate.pqb_usd;
+  if(!p||!usd||isNaN(usd)){$('pqbEst').textContent='≈ — PQB';return;}
+  $('pqbEst').textContent='≈ '+(usd/p).toFixed(4)+' PQB @ $'+Number(p).toFixed(4);
+}
+
+// ---------- buy ----------
+async function loadBuyData(){
+  if(!state.rate){try{state.rate=await pubGet('/market/rate');}catch(e){}}
+  if(state.rate){$('pqbPriceBadge').textContent='$'+Number(state.rate.pqb_usd||0).toFixed(4);updatePqbEstimate();}
+  try{state.rhdInfo=await api('/rhd/info');}catch(e){}
+}
+async function buyRHD(){
+  const qty=parseInt($('rhdQty').value)||1;
+  const b=$('rhdBuyBtn');b.disabled=true;b.innerHTML='<span class="spin"></span> Creating checkout…';
+  try{
+    const r=await api('/rhodium/checkout',{method:'POST',body:{quantity:qty}});
+    if(!r.ok)throw new Error(r.error||'checkout failed');
+    if(r.checkoutUrl){location.href=r.checkoutUrl;return;}
+    if(r.paid_by==='credit'){toast('Covered by credit — RHD applied','success');loadWallet();return;}
+    throw new Error('no checkout URL returned');
+  }catch(e){toast('Checkout failed: '+e.message,'error',6000);}
+  finally{b.disabled=false;b.textContent='Buy with Stripe →';}
+}
+async function buyPQB(){
+  const usd=parseFloat($('pqbUsd').value);
+  if(!usd||usd<1){toast('Enter at least $1','error');return;}
+  const b=$('pqbBuyBtn');b.disabled=true;b.innerHTML='<span class="spin"></span> Creating checkout…';
+  try{
+    const r=await api('/pqb/checkout',{method:'POST',body:{usd}});
+    if(!r.ok)throw new Error(r.error||'checkout failed');
+    if(r.checkoutUrl){location.href=r.checkoutUrl;return;}
+    if(r.paid_by==='credit'){toast(`Paid with credit — +${r.pqb} PQB sent`,'success');loadWallet();loadStats();return;}
+    throw new Error('no checkout URL returned');
+  }catch(e){toast('Checkout failed: '+e.message,'error',6000);}
+  finally{b.disabled=false;b.textContent='Buy PQB with Stripe →';}
+}
+async function redeemRHD(){
+  const txid=$('redeemTxid').value.trim();
+  if(!txid){toast('Enter the burn txid','error');return;}
+  const b=$('redeemBtn');b.disabled=true;b.innerHTML='<span class="spin"></span> Redeeming…';
+  try{
+    const r=await api('/rhd/redeem',{method:'POST',body:{txid}});
+    if(!r.ok)throw new Error(r.error||'redeem failed');
+    toast('Redeemed: '+(r.pqb||r.message||'PQB credited'),'success',6000);
+    $('redeemTxid').value='';loadWallet();loadStats();
+  }catch(e){toast('Redeem failed: '+e.message,'error',6000);}
+  finally{b.disabled=false;b.textContent='Redeem burn';}
+}
+
+// ---------- mine ----------
+async function loadMine(){
+  $('mineStats').innerHTML='<div class="skel skel-card"></div><div class="skel skel-card" style="margin-top:14px"></div>';
+  $('epochBody').innerHTML='<tr><td colspan="3" class="empty-note">Loading…</td></tr>';
+  try{
+    const [stats,epoch]=await Promise.all([api('/mining/stats'),api('/epochs/current')]);
+    const miners=(epoch&&epoch.active_miners)||[];
+    const totalMiners=miners.length;
+    const totalShares=miners.reduce((a,m)=>a+(m.share_count||0),0);
+    const left=epoch?epoch.seconds_left:0;
+    $('mineStats').innerHTML=`
+      <div class="kv"><span class="k">Current epoch</span><span class="v">#${esc(epoch?epoch.epoch:'—')}</span></div>
+      <div class="kv"><span class="k">Active miners now</span><span class="v" style="color:var(--green)">${totalMiners}</span></div>
+      <div class="kv"><span class="k">Shares this epoch</span><span class="v">${totalShares.toLocaleString()}</span></div>
+      <div class="kv"><span class="k">Share target</span><span class="v">2^${esc(epoch?epoch.target_bits:'—')}</span></div>
+      <div class="kv"><span class="k">Epoch length</span><span class="v">${esc(epoch?(epoch.window?((epoch.window[1]-epoch.window[0])+'s'):'—'):'—')}</span></div>
+      <div class="kv"><span class="k">Next block in</span><span class="v" id="epochLeft">${left}s</span></div>`;
+    if(stats&&stats.recent&&stats.recent.length){
+      $('epochBody').innerHTML=stats.recent.slice(0,8).map(e=>`<tr><td>#${esc(e.epoch_index)}</td><td>${esc(e.miners)}</td><td>${esc(Number(e.shares||0).toLocaleString())}</td></tr>`).join('');
+    }else{$('epochBody').innerHTML='<tr><td colspan="3" class="empty-note">No settled epochs yet</td></tr>';}
+  }catch(e){
+    $('mineStats').innerHTML=`<div class="state-box error">Couldn't load mining stats: ${esc(e.message)}</div>`;
+  }
+}
+
+// ---------- explorer ----------
+async function loadExplorer(){
+  $('csHeight').textContent='…';$('csEpoch').textContent='…';
+  const [stats,tip,blocks,epoch]=await Promise.all([
+    pubGet('/chain/stats'),pubGet('/chain/tip'),pubGet('/chain/blocks?limit=12'),pubGet('/epochs/current')
+  ]);
+  if(stats&&stats.ok!==false){
+    state.stats=stats;
+    $('csHeight').textContent=(stats.height||0).toLocaleString();
+    $('csEpoch').textContent='#'+(stats.epoch||0);
+    $('csEpochFoot').textContent=(stats.epoch_active_miners||0)+' miners active';
+    $('csSupply').innerHTML=unitsToCoin(String(stats.issued||0),2)+'<small> / '+unitsToCoin(String(stats.supply_cap||0),0)+'</small>';
+    $('csCapFoot').textContent='cap '+unitsToCoin(String(stats.supply_cap||0),0)+' PQB';
+    $('csMempool').textContent=stats.mempool??'—';
+  }
+  if(tip&&tip.block){
+    const b=tip.block;
+    $('tipBox').innerHTML=`
+      <div class="kv"><span class="k">Height</span><span class="v">#${esc(b.height)}</span></div>
+      <div class="kv"><span class="k">Hash</span><span class="v" style="color:var(--purple-soft)">${esc(b.hash||'—')}</span></div>
+      <div class="kv"><span class="k">Prev</span><span class="v">${esc(truncHash(b.prev_hash))}</span></div>
+      <div class="kv"><span class="k">Epoch</span><span class="v">#${esc(b.epoch_index)}</span></div>
+      <div class="kv"><span class="k">Time</span><span class="v">${esc(fmtTime(b.timestamp))}</span></div>`;
+  }else{$('tipBox').innerHTML='<div class="empty-note">Tip unavailable</div>';}
+  if(blocks&&blocks.blocks&&blocks.blocks.length){
+    $('blocksBody').innerHTML=blocks.blocks.map(b=>`<tr>
+      <td>#${esc(b.height)}</td>
+      <td><a class="txlink mono" href="${API_ORIGIN}/explorer/" target="_blank" rel="noopener" title="${esc(b.hash)}">${esc(truncHash(b.hash))}</a></td>
+      <td class="mono">${esc(truncHash(b.prev_hash))}</td>
+      <td>#${esc(b.epoch_index)}</td>
+      <td>${esc(fmtTime(b.timestamp))}</td></tr>`).join('');
+  }else{$('blocksBody').innerHTML='<tr><td colspan="5" class="empty-note">No blocks</td></tr>';}
+}
+
+// ---------- account ----------
+async function loadAccount(){
+  renderAccountWallet();
+}
+async function genKem(){
+  const b=$('kemBtn');b.disabled=true;b.innerHTML='<span class="spin"></span> Generating…';
+  try{
+    const r=await api('/wallet/kem_key',{method:'POST',body:{}});
+    if(!r.ok)throw new Error(r.error||'failed');
+    const blob={encapsulation_key:r.encapsulation_key,decapsulation_key:r.decapsulation_key,created:new Date().toISOString()};
+    const prev=JSON.parse(localStorage.getItem('pqb_kem')||'[]');prev.push(blob);
+    localStorage.setItem('pqb_kem',JSON.stringify(prev.slice(-5)));
+    toast('ML-KEM-768 keypair generated (stored locally, shown once server-side)','success');
+    $('secInfo').innerHTML+=`<div class="kv"><span class="k">ML-KEM ek</span><span class="v">${esc(String(r.encapsulation_key).slice(0,24))}…</span></div>`;
+  }catch(e){toast('KEM keygen failed: '+e.message,'error');}
+  finally{b.disabled=false;b.textContent='Generate ML-KEM keypair';}
+}
+function wipeKeys(){
+  if(!confirm('Remove the locally stored wallet secret key? On-chain funds are unaffected, but this browser can no longer sign.'))return;
+  const w=state.wallet;
+  if(w&&w.address){const s=skStore();delete s[w.address];localStorage.setItem(LS_SK,JSON.stringify(s));state.walletMeta=null;}
+  toast('Local keys wiped','info');renderAccountWallet();renderWallet();
+}
+</script>
+</body>
+</html>
