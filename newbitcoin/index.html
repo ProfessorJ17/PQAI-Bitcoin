@@ -505,12 +505,19 @@
 	<script>
 		// Global config: point UI to live API by default (can be overridden via localStorage)
 		window.__QCOIN_CONFIG__ = {
-			// Prefer localStorage override; fallback to domain policy
+			// GitHub Pages is a static host — the API lives on the tunnel.
+			// Same-origin hosts (tunnel, localhost) use their own origin.
 			apiBase: (localStorage.getItem('qcoin_api_base')
-				|| (location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? 'http://localhost:5000/api' :
-				(location.hostname.endsWith('welcome-back.online') ? 'https://api.welcome-back.online/api' : (window.location.origin + '/api')))),
-			// Use test key on HTTP localhost; override via localStorage for production
-			stripePublishableKey: (localStorage.getItem('qcoin_stripe_pk') || (location.protocol === 'http:' ? 'pk_test_your_stripe_key' : ''))
+				|| (((location.hostname === 'localhost' || location.hostname === '127.0.0.1') ? 'http://localhost:5000'
+					: (location.hostname.endsWith('github.io') ? 'https://pqb.caimeo-ai.online' : window.location.origin))
+					+ '/api/pqbit/compat')),
+			pqbitBase: (localStorage.getItem('pqbit_api_base')
+				|| (((location.hostname === 'localhost' || location.hostname === '127.0.0.1') ? 'http://localhost:5000'
+					: (location.hostname.endsWith('github.io') ? 'https://pqb.caimeo-ai.online' : window.location.origin))
+					+ '/api/pqbit')),
+			// Publishable keys are public by design; pk_live enables real checkout on Pages.
+			stripePublishableKey: (localStorage.getItem('qcoin_stripe_pk')
+				|| (location.protocol === 'http:' ? 'pk_test_your_stripe_key' : 'pk_live_mXFfmvQGIfArBYB4CSRltVYZ'))
 		};
 
 		// Deployment readiness hints (optional console logs)
