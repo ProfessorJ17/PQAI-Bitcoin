@@ -132,43 +132,28 @@ def create_app(db_path=None):
     try:
         from flask_cors import CORS
         CORS(app, resources={r"/*": {
-            "origins": [
-                "https://professorj17.github.io",
-                "https://pqb.caimeo-ai.online",
-                "http://localhost:*",
-                "http://127.0.0.1:*"
-            ],
+            "origins": ["https://professorj17.github.io", "http://localhost:*", "http://127.0.0.1:*"],
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
             "allow_headers": ["Authorization", "Content-Type", "X-Node-Token"],
             "supports_credentials": True,
             "max_age": 600
         }})
-        app.logger.info("Flask-CORS initialized for app")
     except ImportError:
-        # Fallback to manual headers if flask-cors is missing
-        _ALLOWED_ORIGINS = {
-            "https://pqb.caimeo-ai.online",
-            "https://professorj17.github.io",
-            "http://localhost:5000", "http://127.0.0.1:5000",
-            "http://localhost:5173", "http://127.0.0.1:5173",
-            "http://localhost:3000", "http://127.0.0.1:3000",
-        }
+        pass
 
-        def _apply_cors_headers(resp, origin):
+    @app.after_request
+    def _apply_cors(resp):
+        origin = request.headers.get("Origin", "")
+        # Fallback to manual headers if flask-cors missed it or for errors
+        if origin and (origin.startswith("https://professorj17.github.io") or 
+                      origin.startswith("http://localhost") or 
+                      origin.startswith("http://127.0.0.1")):
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Access-Control-Allow-Credentials"] = "true"
             resp.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
             resp.headers["Access-Control-Allow-Headers"] = "Authorization,Content-Type,X-Node-Token"
-            resp.headers["Access-Control-Max-Age"] = "600"
             resp.headers["Vary"] = "Origin"
-            return resp
-
-        @app.after_request
-        def _cors(resp):
-            origin = request.headers.get("Origin", "")
-            if origin in _ALLOWED_ORIGINS:
-                _apply_cors_headers(resp, origin)
-            return resp
+        return resp
 
     @app.route("/health")
     def health():

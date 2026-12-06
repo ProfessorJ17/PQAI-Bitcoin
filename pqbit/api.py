@@ -15,21 +15,7 @@ from . import (admin, admin_send, auth, btc_rails, config, crypto, redeem,
 
 bp = Blueprint("pqbit", __name__, url_prefix="/api/pqbit")
 
-# Enable CORS for GitHub Pages
-CORS(bp, resources={
-    r"/*": {
-        "origins": [
-            "https://professorj17.github.io",
-            "http://localhost:*",
-            "http://127.0.0.1:*"
-        ],
-        "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        "allow_headers": ["Content-Type", "Authorization"],
-        "expose_headers": ["Content-Type"],
-        "supports_credentials": True,
-        "max_age": 3600
-    }
-})
+# CORS handled at the app level in pqbit_app.py
 
 
 def _chain():
