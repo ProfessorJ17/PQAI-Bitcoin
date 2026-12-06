@@ -127,20 +127,28 @@ def create_app(db_path=None):
     app.register_blueprint(pqbit_compat_bp)
     app.register_blueprint(p2p.bp)
 
-    # ---- CORS: the SPA is static-hosted (GitHub Pages) while the API
-    # lives on the tunnel domain — browsers require explicit permission.
+    # ---- CORS Configuration ----
+    # Consolidate into flask-cors to avoid duplicate headers which cause Cloudflare 530 errors.
     try:
         from flask_cors import CORS
-        # More robust CORS: allow any port on localhost/127.0.0.1
+        import os
+
+        # Support dynamic origins via environment variable for production/Cloudflare
+        extra_origins = [o.strip() for o in os.environ.get("PQBIT_CORS_ORIGINS", "").split(",") if o.strip()]
+
+        def origin_validator(origin):
+            if not origin: return False
+            # Allow official GitHub Pages (including trailing slash variants if sent)
+            if origin.startswith("https://professorj17.github.io"): return True
+            # Allow any port on localhost or 127.0.0.1 for development
+            if origin.startswith("http://localhost:") or origin.startswith("http://127.0.0.1:"): return True
+            if origin == "http://localhost" or origin == "http://127.0.0.1": return True
+            # Allow custom origins from environment
+            if origin in extra_origins: return True
+            return False
+
         CORS(app, resources={r"/*": {
-            "origins": [
-                "https://professorj17.github.io",
-                "https://professorj17.github.io/",
-                "http://localhost:3000",
-                "http://localhost:5000",
-                "http://localhost:5173",
-                "http://localhost:8080"
-            ],
+            "origins": origin_validator,
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
             "allow_headers": ["Authorization", "Content-Type", "X-Node-Token"],
             "supports_credentials": True,
@@ -148,25 +156,6 @@ def create_app(db_path=None):
         }})
     except ImportError:
         pass
-
-    @app.after_request
-    def _apply_cors(resp):
-        origin = request.headers.get("Origin", "")
-        # Always allow professorj17.github.io and any localhost/127.0.0.1
-        is_allowed = False
-        if origin:
-            if origin.startswith("https://professorj17.github.io"):
-                is_allowed = True
-            elif origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1"):
-                is_allowed = True
-        
-        if is_allowed:
-            resp.headers["Access-Control-Allow-Origin"] = origin
-            resp.headers["Access-Control-Allow-Credentials"] = "true"
-            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
-            resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Node-Token"
-            resp.headers["Vary"] = "Origin"
-        return resp
 
     @app.route("/health")
     def health():
