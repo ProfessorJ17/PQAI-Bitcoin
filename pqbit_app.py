@@ -135,19 +135,19 @@ def create_app(db_path=None):
         # Support dynamic origins via environment variable for production/Cloudflare
         extra_origins = [o.strip() for o in os.environ.get("PQBIT_CORS_ORIGINS", "").split(",") if o.strip()]
 
-        def origin_validator(origin):
-            if not origin: return False
-            # Allow official GitHub Pages (including trailing slash variants if sent)
-            if origin.startswith("https://professorj17.github.io"): return True
-            # Allow any port on localhost or 127.0.0.1 for development
-            if origin.startswith("http://localhost:") or origin.startswith("http://127.0.0.1:"): return True
-            if origin == "http://localhost" or origin == "http://127.0.0.1": return True
-            # Allow custom origins from environment
-            if origin in extra_origins: return True
-            return False
+        # flask-cors does not accept a callable for `origins` — build a
+        # single regex covering every allowed origin instead.
+        import re as _re
+        patterns = [
+            r"https://professorj17\.github\.io(:\d+)?",
+            r"http://localhost(:\d+)?",
+            r"http://127\.0\.0\.1(:\d+)?",
+        ]
+        patterns += [_re.escape(o) for o in extra_origins]
+        origin_regex = _re.compile("^(" + "|".join(patterns) + ")$")
 
         CORS(app, resources={r"/*": {
-            "origins": origin_validator,
+            "origins": origin_regex,
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
             "allow_headers": ["Authorization", "Content-Type", "X-Node-Token"],
             "supports_credentials": True,
