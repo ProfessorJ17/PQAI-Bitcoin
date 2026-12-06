@@ -14,6 +14,20 @@ generated on first run, mode 600-ish). HONEST LIMIT: a key stored on the
 same disk only protects against casual exposure — for real protection
 copy the .enc bundle AND backup.key to a different machine/cloud.
 Rotation keeps the newest KEEP backups of each kind.
+
+Offsite upload (optional): set these in pqbit/.env or the environment —
+works with Cloudflare R2 or any S3-compatible bucket (Backblaze B2,
+Wasabi, MinIO):
+
+  PQBIT_BACKUP_S3_ENDPOINT=https://<accountid>.r2.cloudflarestorage.com
+  PQBIT_BACKUP_S3_BUCKET=pqb-backups
+  PQBIT_BACKUP_S3_KEY=<access key id>
+  PQBIT_BACKUP_S3_SECRET=<secret>
+  PQBIT_BACKUP_S3_REGION=auto        # optional, default "auto"
+
+Requires `pip install boto3`. If unset or boto3 missing, local backups
+still run and a notice is printed. Uploaded objects keep the same
+filenames under the bucket (optionally under PQBIT_BACKUP_S3_PREFIX).
 """
 import hashlib
 import os
@@ -109,7 +123,51 @@ def main():
             except OSError:
                 pass
 
-    # 3) rotation
+    # 3) offsite upload (S3-compatible: R2 / B2 / Wasabi / MinIO)
+    endpoint = os.environ.get("PQBIT_BACKUP_S3_ENDPOINT", "").strip()
+    bucket = os.environ.get("PQBIT_BACKUP_S3_BUCKET", "").strip()
+    if endpoint and bucket:
+        try:
+            import boto3
+            from botocore.config import Config
+            s3 = boto3.client(
+                "s3",
+                endpoint_url=endpoint,
+                aws_access_key_id=os.environ.get(
+                    "PQBIT_BACKUP_S3_KEY", ""),
+                aws_secret_access_key=os.environ.get(
+                    "PQBIT_BACKUP_S3_SECRET", ""),
+                region_name=os.environ.get(
+                    "PQBIT_BACKUP_S3_REGION", "auto"),
+                config=Config(signature_version="s3v4",
+                              retries={"max_attempts": 3}))
+            prefix = os.environ.get(
+                "PQBIT_BACKUP_S3_PREFIX", "pqbit").strip("/")
+            uploaded = 0
+            for f in sorted(os.listdir(OUT)):
+                if not (f.startswith("pqbit_chain-")
+                        or f.startswith("pqbit_secrets-")):
+                    continue
+                # upload only this run's files (name contains ts)
+                if ts not in f:
+                    continue
+                p = os.path.join(OUT, f)
+                key = f"{prefix}/{f}"
+                s3.upload_file(p, bucket, key)
+                uploaded += 1
+            print(f"[backup] offsite: uploaded {uploaded} object(s) "
+                  f"to s3://{bucket}/{prefix}/")
+        except ImportError:
+            print("[backup] offsite skipped: boto3 not installed "
+                  "(pip install boto3)")
+        except Exception as e:
+            print(f"[backup] offsite upload FAILED: {e} "
+                  "(local backups unaffected)")
+    else:
+        print("[backup] offsite not configured "
+              "(set PQBIT_BACKUP_S3_* to enable)")
+
+    # 4) rotation
     for pat in ("pqbit_chain-*.db", "pqbit_secrets-*.zip.enc"):
         files = sorted(
             (os.path.join(OUT, f) for f in os.listdir(OUT)
