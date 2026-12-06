@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PQB — PostQuantumBitcoin</title>
 <meta name="description" content="PQB PostQuantumBitcoin — post-quantum money secured by ML-DSA. Wallet, mining, marketplace, explorer.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='15' r='11' fill='none' stroke='%2300c853' stroke-width='2'/%3E%3Ctext x='16' y='20' font-family='serif' font-size='16' font-weight='bold' fill='%2300c853' text-anchor='middle'%3E%F0%9D%95%BC%3C/text%3E%3Cline x1='20' y1='22' x2='24' y2='27' stroke='%2300c853' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cline x1='14' y1='2' x2='14' y2='30' stroke='%2300ff88' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='18' y1='2' x2='18' y2='30' stroke='%2300ff88' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='10.5' stroke='%2300ff88' stroke-width='2.4' fill='%2307090d'/%3E%3Cpath d='M14.5 7.5 A 8.5 8.5 0 0 0 14.5 24.5' stroke='%2300ff88' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='20.5' y1='20.5' x2='27.5' y2='27.5' stroke='%23ff8a00' stroke-width='2.8' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
@@ -64,7 +64,8 @@ a:hover{text-decoration:underline}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
 input,select,textarea{font-family:inherit}
 .mono{font-family:var(--font-m)}
-.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;position:relative;padding:2px 8px;border-radius:8px;display:inline-block}
+.grad-text::before{content:'';position:absolute;inset:-2px;border-radius:8px;padding:2px;background:var(--grad);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0.6;pointer-events:none}
 
 /* NAV */
 .topnav{position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;padding:12px clamp(16px,3vw,40px);background:rgba(0,0,0,.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid var(--border)}
@@ -76,7 +77,7 @@ input,select,textarea{font-family:inherit}
 .user-chip{display:flex;align-items:center;gap:8px;padding:4px 6px 4px 12px;border:1px solid var(--border);border-radius:999px;background:var(--panel)}
 .user-chip .uname{font-size:12.5px;color:var(--text-dim);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .avatar{width:28px;height:28px;border-radius:50%;background:var(--green-dim);display:flex;align-items:center;justify-content:center;font-family:var(--font-d);font-weight:700;font-size:12px;color:#000;flex:none}
-.node-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;border:1px solid var(--border);font-family:var(--font-m);font-size:10.5px;color:var(--text-faint)}
+.node-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;border:1px solid transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box;font-family:var(--font-m);font-size:10.5px;color:var(--text-faint)}
 .node-pill .dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);flex:none;animation:pulse 2s infinite}
 
 /* BUTTONS */
@@ -84,14 +85,17 @@ input,select,textarea{font-family:inherit}
 .btn:active{transform:scale(.97)}
 .btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
 .btn svg{width:15px;height:15px;flex:none}
-.btn-green{background:var(--btn-green);color:#000;box-shadow:0 4px 20px -4px rgba(0,200,83,.5)}
-.btn-green:hover:not(:disabled){background:var(--green-soft);transform:translateY(-2px);box-shadow:0 8px 28px -4px rgba(0,200,83,.65)}
-.btn-purple{background:var(--btn-purple);color:#fff;box-shadow:0 4px 20px -4px rgba(139,92,246,.5)}
-.btn-purple:hover:not(:disabled){background:var(--purple-hi);transform:translateY(-2px);box-shadow:0 8px 28px -4px rgba(139,92,246,.65)}
+.btn-green{background:var(--btn-green);color:#000;box-shadow:0 4px 20px -4px rgba(0,200,83,.5);position:relative;overflow:visible}
+.btn-green:hover:not(:disabled){background:var(--green-soft);transform:translateY(-2px);box-shadow:0 8px 28px -4px rgba(0,200,83,.65);border:1px solid transparent}
+.btn-green:hover:not(:disabled)::after{content:'';position:absolute;inset:-2px;border-radius:999px;padding:2px;background:var(--grad);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0.8;pointer-events:none}
+.btn-purple{background:var(--btn-purple);color:#fff;box-shadow:0 4px 20px -4px rgba(139,92,246,.5);position:relative;overflow:visible}
+.btn-purple:hover:not(:disabled){background:var(--purple-hi);transform:translateY(-2px);box-shadow:0 8px 28px -4px rgba(139,92,246,.65);border:1px solid transparent}
+.btn-purple:hover:not(:disabled)::after{content:'';position:absolute;inset:-2px;border-radius:999px;padding:2px;background:var(--grad);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0.8;pointer-events:none}
 .btn-orange{background:var(--orange);color:#000;box-shadow:0 4px 20px -4px rgba(247,147,26,.5)}
 .btn-orange:hover:not(:disabled){background:var(--orange-soft);transform:translateY(-2px)}
-.btn-ghost{border:1px solid var(--border-hi);color:var(--text);background:var(--panel)}
-.btn-ghost:hover:not(:disabled){border-color:var(--green);color:var(--green)}
+.btn-ghost{border:1px solid var(--border-hi);color:var(--text);background:var(--panel);position:relative}
+.btn-ghost:hover:not(:disabled){border:1px solid transparent;background:var(--panel);background-clip:padding-box;color:var(--green)}
+.btn-ghost:hover:not(:disabled)::before{content:'';position:absolute;inset:0;border-radius:999px;padding:1px;background:var(--grad);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
 .btn-danger{border:1px solid rgba(248,113,113,.35);color:var(--red);background:rgba(248,113,113,.06)}
 .btn-danger:hover:not(:disabled){background:rgba(248,113,113,.14)}
 .btn-sm{padding:8px 16px;font-size:12.5px}
@@ -104,7 +108,8 @@ input,select,textarea{font-family:inherit}
 .hero .tagline{font-family:var(--font-d);font-size:clamp(15px,2.4vw,19px);color:var(--text-dim);margin-top:16px;font-weight:500}
 .hero .sub{color:var(--text-faint);font-size:14px;margin:12px auto 0;max-width:520px}
 .hero-pills{display:flex;flex-wrap:wrap;gap:9px;justify-content:center;margin:28px 0 32px}
-.pill-tag{display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--border-hi);background:var(--panel);color:var(--text-dim)}
+.pill-tag{display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box;color:var(--text-dim);transition:transform .2s}
+.pill-tag:hover{transform:translateY(-2px)}
 .pill-tag .pi{width:12px;height:12px}
 .hero-cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
 .hero-note{margin-top:18px;font-size:12px;color:var(--text-faint)}
@@ -157,7 +162,9 @@ input,select,textarea{font-family:inherit}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
 
 /* CARDS */
-.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:22px;margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:22px;margin-bottom:16px;position:relative;transition:border-color .3s}
+.card:hover{border:1px solid transparent;background:var(--panel);background-clip:padding-box}
+.card:hover::before{content:'';position:absolute;inset:0;border-radius:var(--radius);padding:1px;background:var(--grad);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:0.7}
 .card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
 .card h3{font-family:var(--font-d);font-size:17px;font-weight:700;letter-spacing:-.2px;display:flex;align-items:center;gap:9px}
 .card h3::before{content:'';width:8px;height:8px;border-radius:2px;flex:none}
@@ -313,16 +320,21 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 <!-- ══════════════════════ TOP NAV ══════════════════════ -->
 <nav class="topnav">
   <a class="brand" href="#" onclick="return false">
-    <svg viewBox="0 0 36 36" width="36" height="36" aria-label="PQB" aria-hidden="true">
-      <!-- Double-struck Q — circle with tail, two vertical strokes inside -->
-      <circle cx="17" cy="16" r="12" fill="none" stroke="#00c853" stroke-width="2.2"/>
-      <!-- Double vertical strokes (double-struck style) -->
-      <line x1="13" y1="10" x2="13" y2="22" stroke="#00c853" stroke-width="2" stroke-linecap="round"/>
-      <line x1="17" y1="10" x2="17" y2="22" stroke="#00c853" stroke-width="2" stroke-linecap="round"/>
-      <!-- Horizontal cross-bar -->
-      <line x1="13" y1="17" x2="17" y2="17" stroke="#00c853" stroke-width="1.6" stroke-linecap="round"/>
-      <!-- Q tail -->
-      <line x1="22" y1="23" x2="27" y2="29" stroke="#f7931a" stroke-width="2.5" stroke-linecap="round"/>
+    <svg viewBox="0 0 32 32" width="32" height="32" aria-label="PQB" aria-hidden="true">
+      <!-- Two Bitcoin-style vertical currency bars extending above and below -->
+      <line x1="14" y1="2" x2="14" y2="30" stroke="#00ff88" stroke-width="2" stroke-linecap="round"/>
+      <line x1="18" y1="2" x2="18" y2="30" stroke="#00ff88" stroke-width="2" stroke-linecap="round"/>
+      <!-- Outer Q ring -->
+      <circle cx="16" cy="16" r="10.5" stroke="#00ff88" stroke-width="2.4" fill="#07090d"/>
+      <!-- Double-struck inner left arc (creates the ℚ stroke) -->
+      <path d="M14.5 7.5 A 8.5 8.5 0 0 0 14.5 24.5" stroke="#00ff88" stroke-width="2" stroke-linecap="round"/>
+      <!-- Re-draw protruding top/bottom bar tips so they sit cleanly above/below the ring -->
+      <line x1="14" y1="2" x2="14" y2="6.2" stroke="#00ff88" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="18" y1="2" x2="18" y2="6.2" stroke="#00ff88" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="14" y1="25.8" x2="14" y2="30" stroke="#00ff88" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="18" y1="25.8" x2="18" y2="30" stroke="#00ff88" stroke-width="2.2" stroke-linecap="round"/>
+      <!-- Orange Q tail -->
+      <line x1="20.5" y1="20.5" x2="27.5" y2="27.5" stroke="#ff8a00" stroke-width="2.8" stroke-linecap="round"/>
     </svg>
     <span class="brand-name">PQB<small>PostQuantumBitcoin</small></span>
   </a>
