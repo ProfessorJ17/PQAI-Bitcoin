@@ -8,7 +8,6 @@ import time
 from decimal import Decimal
 
 from flask import Blueprint, current_app, g, jsonify, request
-from flask_cors import CORS
 
 from . import (admin, admin_send, auth, btc_rails, config, crypto, redeem,
                stripe_pay)
