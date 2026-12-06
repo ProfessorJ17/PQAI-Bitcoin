@@ -149,7 +149,7 @@ input,select,textarea{font-family:inherit}
 .kpi-foot{font-size:11px;color:var(--text-faint);margin-top:4px}
 
 /* TABS */
-.tabbar{display:flex;gap:6px;overflow-x:auto;padding:3px;margin-bottom:24px;scrollbar-width:none;-webkit-overflow-scrolling:touch;border-bottom:1px solid var(--border);padding-bottom:0}
+.tabbar{display:flex;gap:6px;overflow-x:auto;justify-content:center;padding:4px clamp(14px,3vw,36px);margin:0 auto;max-width:1200px;scrollbar-width:none;-webkit-overflow-scrolling:touch;border-bottom:1px solid var(--border);background:rgba(0,0,0,.45);backdrop-filter:blur(8px)}
 .tabbar::-webkit-scrollbar{display:none}
 .tab-btn{padding:10px 18px;font-size:13px;font-weight:600;color:var(--text-dim);border-bottom:2px solid transparent;white-space:nowrap;transition:all .18s;border-radius:0;background:none}
 .tab-btn:hover{color:var(--text)}
@@ -160,7 +160,7 @@ input,select,textarea{font-family:inherit}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
 
 /* TOP NAV */
-.topnav{position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:10px;padding:12px clamp(14px,3vw,36px);background:rgba(10,10,10,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--border);border-radius:16px;max-width:calc(100% - 24px);margin-left:auto;margin-right:auto}
+.topnav{position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:clamp(20px,4vw,48px);padding:12px clamp(14px,3vw,36px);background:rgba(10,10,10,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--border);border-radius:16px;max-width:calc(100% - 24px);margin-left:auto;margin-right:auto}
 .topnav::after{content:'';position:absolute;left:24px;right:24px;bottom:-1px;height:1px;background:var(--grad);opacity:.55;border-radius:1px}
 .nav-left{display:flex;align-items:center;gap:18px;min-width:0}
 .brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;flex:none}
@@ -326,7 +326,7 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 .search-wrap input:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(0,200,83,.1)}
 
 /* RESPONSIVE */
-@media(max-width:760px){.ticker-inner{flex-wrap:wrap}.tick-item{flex:1 1 33%;border-bottom:1px solid var(--border)}}
+@media(max-width:760px){.ticker-inner{flex-wrap:wrap}.tick-item{flex:1 1 33%;border-bottom:1px solid var(--border)}.tabbar{justify-content:flex-start}}
 @media(max-width:560px){.tick-item{flex:1 1 50%}.user-chip .uname{display:none}}
 </style>
 </head>
@@ -370,6 +370,16 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
     <button class="btn btn-green btn-sm" id="googleBtn" style="display:none">Sign in</button>
   </div>
 </nav>
+
+<!-- ══════════════════════ TAB BAR (own row) ══════════════════════ -->
+<div class="tabbar" id="tabbar" style="display:none">
+  <button class="tab-btn active" data-tab="dashboard">📊 Dashboard</button>
+  <button class="tab-btn" data-tab="wallet">👛 Wallet</button>
+  <button class="tab-btn" data-tab="mining">⛏️ Mining</button>
+  <button class="tab-btn" data-tab="marketplace">🏪 Marketplace</button>
+  <button class="tab-btn" data-tab="transactions">💸 Transactions</button>
+  <button class="tab-btn" data-tab="explorer">🔎 Explorer</button>
+</div>
 
 <!-- ══════════════════════ CHAIN TICKER ══════════════════════ -->
 <div class="ticker" id="ticker">
@@ -421,16 +431,6 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
     <div class="kpi o"><div class="kpi-label">RHD Balance</div><div class="kpi-val o skel skel-line" id="kpiRHD" style="height:24px;width:60%"></div><div class="kpi-foot">rhodium voucher asset</div></div>
     <div class="kpi p"><div class="kpi-label">PQB Price</div><div class="kpi-val p skel skel-line" id="kpiPrice" style="height:24px;width:60%"></div><div class="kpi-foot">USD oracle</div></div>
     <div class="kpi b"><div class="kpi-label">Voucher Credit</div><div class="kpi-val skel skel-line" id="kpiCredit" style="height:24px;width:60%"></div><div class="kpi-foot">auto-applied at checkout</div></div>
-  </div>
-
-  <!-- Tab bar -->
-  <div class="tabbar" id="tabbar">
-    <button class="tab-btn active" data-tab="dashboard">📊 Dashboard</button>
-    <button class="tab-btn" data-tab="wallet">👛 Wallet</button>
-    <button class="tab-btn" data-tab="mining">⛏️ Mining</button>
-    <button class="tab-btn" data-tab="marketplace">🏪 Marketplace</button>
-    <button class="tab-btn" data-tab="transactions">💸 Transactions</button>
-    <button class="tab-btn" data-tab="explorer">🔎 Explorer</button>
   </div>
 
   <!-- ═══ DASHBOARD TAB ═══ -->
@@ -1250,6 +1250,7 @@ function signOut(){window.auth.signOut().catch(e=>toast('Sign-out error: '+e.mes
 function enterApp(){
   $('hero').style.display='none';
   $('dashboard').style.display='block';
+  $('tabbar').style.display='flex';
   $('googleBtn').style.display='none';
   const em=currentUser.email||'user';
   $('userChip').style.display='flex';
@@ -1263,6 +1264,7 @@ function exitApp(){
   currentUser=null;state.wallet=null;state.walletMeta=null;
   $('hero').style.display='block';
   $('dashboard').style.display='none';
+  $('tabbar').style.display='none';
   $('googleBtn').style.display='inline-flex';
   $('userChip').style.display='none';
 }
