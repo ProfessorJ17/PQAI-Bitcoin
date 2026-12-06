@@ -54,6 +54,24 @@ def _acquire_db_lock(db_path):
     return fh
 
 
+class _LazyFirestore:
+    """Proxy that defers firestore.client() until first use."""
+    def __init__(self, mod):
+        self._mod = mod
+        self._client = None
+
+    def _get(self):
+        if self._client is None:
+            self._client = self._mod.client()
+        return self._client
+
+    def collection(self, *a, **kw):
+        return self._get().collection(*a, **kw)
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
 def create_app(db_path=None):
     app = Flask(__name__)
     envload.load_env(PQBIT_ENV)          # secrets stay in pqbit/.env (gitignored)
@@ -77,7 +95,9 @@ def create_app(db_path=None):
             cred = credentials.ApplicationDefault()
         firebase_admin.initialize_app(cred)
         app.config["firebase_auth"] = fb_auth
-        app.config["firestore"] = firestore.client()
+        # firestore.client() can block for minutes on cold grpc channel
+        # setup — only admin lookups use it, so resolve it lazily.
+        app.config["firestore"] = _LazyFirestore(firestore)
         app.logger.info("Firebase Admin initialized (%s)", key)
     except Exception as e:
         app.config["firebase_auth"] = None
