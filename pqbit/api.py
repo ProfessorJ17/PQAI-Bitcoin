@@ -719,6 +719,9 @@ def btc_deposit():
 
 @bp.post("/btc/quote")
 def btc_quote():
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    if not _rate_limit(f"btcq:{ip}", 30, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(force=True)
     try:
         sat = int(body.get("satoshis", 0))
@@ -734,6 +737,33 @@ def btc_quote():
 def btc_scan():
     """Trigger a deposit scan (also runs on interval in app factory)."""
     return jsonify(btc_rails.scan_deposits(_db(), _chain()))
+
+
+@bp.post("/btc/intent")
+@auth.verify_token
+def btc_intent():
+    """Register a memo-less BTC deposit intent.
+    body: {satoshis: <int>} — credits the caller's registered wallet
+    when a treasury deposit of exactly that many sats confirms."""
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        sat = int(body.get("satoshis", 0))
+    except Exception:
+        sat = 0
+    addr = _db().get_setting(f"user_addr:{g.uid}")
+    if not addr:
+        return jsonify({"ok": False,
+                        "error": "register a wallet first"}), 400
+    res = btc_rails.create_intent(_db(), g.uid, addr, sat)
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.get("/btc/intents")
+@auth.verify_token
+def btc_intents():
+    """The caller's recent BTC deposit intents + match status."""
+    return jsonify({"ok": True,
+                    "intents": btc_rails.list_my_intents(_db(), g.uid)})
 
 
 # ------------------------------------------------------------ admin

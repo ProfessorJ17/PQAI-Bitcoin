@@ -107,19 +107,22 @@ def scan_deposits(db, chain):
                     "ON CONFLICT(txid,vout) DO NOTHING",
                     (txid, vout["n"], sat, int(time.time())))
                 continue
-            # resolve credit address: OP_RETURN memo or fall back to sender?
-            # Phase-1 rule: deposit credits the PQB address encoded in
-            # OP_RETURN 'pqbc:<address>'; else ignored (admin reviews).
+            # resolve credit address: OP_RETURN 'pqbc:<addr>' memo wins;
+            # otherwise match a single open deposit intent by exact
+            # satoshi amount.  Ambiguous (0 or >1 open intents) -> the
+            # deposit is marked 'ignored' for admin review.
+            credit_addr = None
+            intent_id = None
             memo = _op_return_memo(tx)
-            if not memo or not memo.startswith("pqbc:"):
-                db.execute(
-                    "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
-                    "ts) VALUES(?,?,?,'ignored',?) "
-                    "ON CONFLICT(txid,vout) DO UPDATE SET status='ignored'",
-                    (txid, vout["n"], sat, int(time.time())))
-                continue
-            credit_addr = memo[5:]
-            if not crypto.is_address(credit_addr):
+            if memo and memo.startswith("pqbc:") and \
+                    crypto.is_address(memo[5:]):
+                credit_addr = memo[5:]
+            else:
+                it = _match_intent(db, sat)
+                if it:
+                    credit_addr = it["pqb_addr"]
+                    intent_id = it["id"]
+            if not credit_addr:
                 db.execute(
                     "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
                     "ts) VALUES(?,?,?,'ignored',?) "
@@ -153,6 +156,11 @@ def scan_deposits(db, chain):
                 "?,?,?)",
                 (f"{txid}:{vout['n']}->pqbit:{payout.get('txid')}",
                  sat, int(time.time())))
+            if intent_id:
+                db.execute(
+                    "UPDATE btc_intents SET status='matched',"
+                    " matched_txid=?, matched_vout=? WHERE id=?",
+                    (txid, vout["n"], intent_id))
             credited += 1
     return {"ok": True, "credited": credited, "treasury_sats": funded}
 
@@ -160,6 +168,64 @@ def scan_deposits(db, chain):
 def _payout_vault(db) -> str:
     """Genesis vault wallet that funds BTC purchases (default Treasury)."""
     return admin.get_param(db, "btc_payout_vault") or "Treasury"
+
+
+# ── Deposit intents (memo-less BTC purchases) ────────────────────────
+INTENT_TTL_SECONDS = 3600          # intent lives 1 hour
+INTENT_MAX_OPEN    = 5             # per-user cap on simultaneous intents
+
+
+def _expire_intents(db):
+    db.execute("UPDATE btc_intents SET status='expired'"
+               " WHERE status='open' AND expires_ts<?",
+               (int(time.time()),))
+
+
+def create_intent(db, uid: str, addr: str, satoshis: int) -> dict:
+    """Register 'I'm about to send `satoshis` to the BTC treasury'.
+    The scanner matches a confirmed deposit with the exact same vout
+    value to `addr` — only when exactly ONE open intent matches."""
+    if not crypto.is_address(addr):
+        return {"ok": False, "error": "bad PQB address"}
+    if satoshis <= 0 or satoshis > 21_000_000 * 100_000_000:
+        return {"ok": False, "error": "satoshis out of range"}
+    _expire_intents(db)
+    open_cnt = db.query_one(
+        "SELECT COUNT(*) c FROM btc_intents WHERE uid=? AND status='open'",
+        (uid,))
+    if open_cnt and open_cnt["c"] >= INTENT_MAX_OPEN:
+        return {"ok": False,
+                "error": f"too many open intents (max {INTENT_MAX_OPEN})"}
+    import uuid
+    iid = uuid.uuid4().hex
+    now = int(time.time())
+    db.execute(
+        "INSERT INTO btc_intents(id,uid,pqb_addr,satoshis,status,"
+        "created_ts,expires_ts) VALUES(?,?,?,'open',?,?)",
+        (iid, uid, addr, satoshis, now, now + INTENT_TTL_SECONDS))
+    return {"ok": True, "id": iid, "satoshis": satoshis,
+            "expires_in": INTENT_TTL_SECONDS,
+            "treasury": treasury_address(db)}
+
+
+def list_my_intents(db, uid: str) -> list:
+    _expire_intents(db)
+    return [dict(r) for r in db.query(
+        "SELECT id,pqb_addr,satoshis,status,matched_txid,matched_vout,"
+        "created_ts,expires_ts FROM btc_intents"
+        " WHERE uid=? ORDER BY created_ts DESC LIMIT 20", (uid,))]
+
+
+def _match_intent(db, satoshis: int):
+    """Return the single open intent for this exact amount, else None.
+    Never guesses: 0 or >1 candidates -> None (deposit stays ignored)."""
+    _expire_intents(db)
+    rows = db.query(
+        "SELECT id,pqb_addr,satoshis FROM btc_intents"
+        " WHERE status='open' AND satoshis=? AND expires_ts>?"
+        " ORDER BY created_ts LIMIT 2",
+        (satoshis, int(time.time())))
+    return rows[0] if len(rows) == 1 else None
 
 
 def _op_return_memo(tx) -> str:

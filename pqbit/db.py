@@ -125,6 +125,23 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
+-- BTC deposit intents: user declares "I'm about to send X sats" so the
+-- scanner can match a memo-less treasury deposit to their PQB address.
+-- Matching is exact-satoshi + single-open-intent to stay unambiguous.
+CREATE TABLE IF NOT EXISTS btc_intents (
+    id          TEXT PRIMARY KEY,            -- uuid4 hex
+    uid         TEXT NOT NULL,               -- Firebase UID
+    pqb_addr    TEXT NOT NULL,               -- credit destination
+    satoshis    INTEGER NOT NULL,            -- exact expected vout value
+    status      TEXT NOT NULL DEFAULT 'open',-- open|matched|expired|cancelled
+    matched_txid TEXT,
+    matched_vout INTEGER,
+    created_ts  INTEGER NOT NULL,
+    expires_ts  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_btc_intents_open
+    ON btc_intents(status, satoshis, expires_ts);
+
 -- ── P2P Marketplace ──────────────────────────────────────────────────
 -- A listing is an escrow commitment: seller locks coins on creation,
 -- buyer pays USD via Stripe, we take 33.01% tax to Treasury, seller
