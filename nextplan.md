@@ -31,13 +31,27 @@ _Date: 2026-12-06_
 
 ## Next update — priorities
 
-### 1. Deploy the CORS fix to production (URGENT)
-- `https://pqb.caimeo-ai.online` was unreachable from this machine during
-  testing — verify whether the prod node is down or just unreachable.
-- The live site is still running the broken callable-CORS code → every API
-  call 500s. Redeploy `pqbit_app.py` (or the whole `pqbit/` package) to prod.
-- If prod runs under gunicorn (`gunicorn_config.py` exists), restart the
-  service after deploy.
+### 1. Deploy the CORS fix to production — DONE (2026-12-06)
+- Root cause of 530/1033: the Windows service `cloudflared-pqb` runs a
+  **token-based tunnel (`ae477c14`) that does not serve this hostname**.
+  DNS routes `pqb.caimeo-ai.online` to the locally-managed tunnel `pqb`
+  (`770707ca`, `~/.cloudflared/pqb-config.yml` → `http://localhost:5000`),
+  which had **no connector running**.
+- Fix applied: launched `cloudflared tunnel --config pqb-config.yml run pqb`
+  as the user; created scheduled task **PQB-Tunnel** (at logon) so it
+  persists. Verified: `/api/pqbit/health` → 200 through the tunnel, CORS
+  preflight correct for `professorj17.github.io`.
+- Optional cleanup (needs admin): repoint the `cloudflared-pqb` service to
+  the pqb-config tunnel or disable it — it currently runs an unrelated
+  token tunnel.
+- Also created scheduled task **PQB-Node** (at logon) running
+  `pythonw pqbit_watchdog.py --miner PQB35MB... --threads 4` so the node +
+  miner auto-start. NOTE: cold start takes ~4-5 min (slow `stripe`/firebase
+  imports) — the watchdog tolerates this.
+- `firestore.client()` could block for minutes on cold grpc setup and
+  stalled node boot — now lazy (`_LazyFirestore` in pqbit_app.py).
+- `pqbit_backup.py` S3 upload had no timeout and hung ~24h (held resources,
+  coincided with node request timeouts) — added connect/read timeouts.
 
 ### 2. GitHub Pages portal
 - `portal.html` is served from `professorj17.github.io/PQAI-Bitcoin` — push is
