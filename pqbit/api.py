@@ -515,6 +515,187 @@ def stripe_webhook():
     return jsonify(res), code
 
 
+# ──────────────────────────────────────────────────────────────────────
+# P2P Marketplace — user-to-user PQB/RHD listings with 33.01 % tax
+# ──────────────────────────────────────────────────────────────────────
+# Tax flow:
+#   buyer pays gross USD via Stripe
+#   33.01 % → Treasury (platform revenue, funds PQB/Stripe operations)
+#   66.99 % → seller net (recorded as payout obligation in events table)
+#   buyer receives full asset amount on-chain from Treasury escrow
+# ──────────────────────────────────────────────────────────────────────
+
+from . import marketplace as _mkt
+
+
+@bp.get("/market/listings")
+def market_listings():
+    """Public: list open (or filtered) P2P listings.
+    ?asset=PQB|RHD  ?limit=50  ?offset=0  ?status=open
+    """
+    asset  = request.args.get("asset")
+    status = request.args.get("status", "open")
+    limit  = min(int(request.args.get("limit",  50)), 200)
+    offset = int(request.args.get("offset", 0))
+    rows = _mkt.get_listings(_db(), asset=asset, status=status,
+                             limit=limit, offset=offset)
+    return jsonify({"ok": True, "listings": rows,
+                    "tax_rate_pct": 3.301, "count": len(rows)})
+
+
+@bp.get("/market/listing/<lid>")
+def market_listing_get(lid):
+    """Public: single listing detail."""
+    row = _mkt.get_listing(_db(), lid)
+    if not row:
+        return jsonify({"ok": False, "error": "not found"}), 404
+    return jsonify({"ok": True, "listing": row})
+
+
+@bp.post("/market/list")
+@auth.verify_token
+def market_list():
+    """Create a P2P listing.
+
+    body: { asset: "PQB"|"RHD", amount: <coins float or base_units int>,
+            price_usd: <float> }
+    """
+    body   = request.get_json(force=True, silent=True) or {}
+    asset  = str(body.get("asset", "PQB")).upper()
+    price_usd = float(body.get("price_usd", 0))
+
+    # Accept either human coins ("amount": 1.5) or base units ("amount_units")
+    if body.get("amount_units"):
+        amount_units = int(body["amount_units"])
+    else:
+        from decimal import Decimal
+        amount_units = int(
+            (Decimal(str(body.get("amount", 0))) *
+             Decimal(config.COIN)).to_integral_value())
+
+    addr = _db().get_setting(f"user_addr:{g.uid}")
+    if not addr:
+        return jsonify({"ok": False,
+                        "error": "register a wallet first"}), 400
+
+    res = _mkt.create_listing(_db(), _chain(), g.uid, addr,
+                              asset, amount_units, price_usd)
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.delete("/market/listing/<lid>")
+@auth.verify_token
+def market_cancel(lid):
+    """Cancel your own open listing."""
+    res = _mkt.cancel_listing(_db(), g.uid, lid)
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.post("/market/buy/<lid>")
+@auth.verify_token
+def market_buy(lid):
+    """Initiate purchase of a listing.
+
+    Returns a Stripe checkout URL (buyer pays gross, 3.301 % tax applied
+    platform-side on webhook confirmation).
+    body: { buyer_addr: "PQB..." }  — address to receive the coins
+    """
+    body       = request.get_json(force=True, silent=True) or {}
+    buyer_addr = body.get("buyer_addr", "").strip()
+
+    db = _db()
+
+    # Allow buyer_addr fallback to registered wallet
+    if not buyer_addr:
+        buyer_addr = db.get_setting(f"user_addr:{g.uid}") or ""
+    if not buyer_addr:
+        return jsonify({"ok": False,
+                        "error": "provide buyer_addr or register a wallet"}), 400
+
+    listing = _mkt.get_listing(db, lid)
+    if not listing:
+        return jsonify({"ok": False, "error": "listing not found"}), 404
+    if listing["status"] != "open":
+        return jsonify({"ok": False,
+                        "error": f"listing is {listing['status']} — unavailable"}), 409
+    if listing["seller_uid"] == g.uid:
+        return jsonify({"ok": False,
+                        "error": "you cannot buy your own listing"}), 400
+
+    # Create Stripe checkout for the full (gross) price
+    res = stripe_pay.create_marketplace_checkout(
+        buyer_uid   = g.uid,
+        buyer_email = g.user_email or "",
+        buyer_addr  = buyer_addr,
+        listing_id  = lid,
+        price_usd   = listing["price_usd"],
+        asset       = listing["asset"],
+        amount_coin = listing["amount_coin"],
+    )
+    if not res.get("ok"):
+        return jsonify(res), 400
+
+    # Reserve the listing so no other buyer can grab it
+    reserve_res = _mkt.reserve_listing(
+        db, lid, g.uid, buyer_addr, res["session"])
+    if not reserve_res.get("ok"):
+        # Race: someone else reserved it between our check and now — cancel
+        # the just-created Stripe session and return the conflict error
+        try:
+            import stripe as _stripe
+            _stripe.checkout.Session.expire(res["session"])
+        except Exception:
+            pass
+        return jsonify(reserve_res), 409
+
+    return jsonify({
+        "ok":          True,
+        "checkoutUrl": res["checkoutUrl"],
+        "session":     res["session"],
+        "listing_id":  lid,
+        "gross_usd":   listing["price_usd"],
+        "tax_usd":     listing["tax_usd"],
+        "seller_net":  listing["seller_net_usd"],
+        "tax_rate_pct": 3.301,
+        "note": ("You pay the full price. 3.301 % goes to the platform; "
+                 "96.699 % to the seller. Coins delivered on payment confirmation."),
+    })
+
+
+@bp.get("/market/my/listings")
+@auth.verify_token
+def market_my_listings():
+    """All listings (any status) posted by the signed-in user."""
+    rows = _mkt.get_my_listings(_db(), g.uid)
+    return jsonify({"ok": True, "listings": rows})
+
+
+@bp.get("/market/my/purchases")
+@auth.verify_token
+def market_my_purchases():
+    """Completed purchases made by the signed-in user."""
+    rows = _mkt.get_my_purchases(_db(), g.uid)
+    return jsonify({"ok": True, "purchases": rows})
+
+
+@bp.get("/market/stats")
+def market_stats_public():
+    """Public platform stats: open listings, total volume, tax revenue."""
+    return jsonify({"ok": True, **_mkt.get_sales_stats(_db())})
+
+
+@bp.get("/market/price")
+def market_price_suggested():
+    """Bonding-curve suggested price for PQB and RHD.
+    Rises with 30-day volume, decays back toward oracle floor when stale.
+    Advisory only — sellers set their own price.
+    """
+    asset  = request.args.get("asset", "PQB").upper()
+    oracle = stripe_pay.pqb_usd_price()
+    data   = _mkt.suggested_price(_db(), oracle, asset)
+    return jsonify({"ok": True, "asset": asset, **data})
+
+
 @bp.get("/btc/rate")
 def btc_rate():
     return jsonify({"ok": True, **btc_rails.rate(_db())})

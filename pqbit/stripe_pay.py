@@ -72,6 +72,51 @@ def create_rhd_checkout(uid: str, email: str, quantity: int = 1):
         return {"ok": False, "error": str(e)}
 
 
+def create_marketplace_checkout(buyer_uid: str, buyer_email: str,
+                                buyer_addr: str, listing_id: str,
+                                price_usd: float, asset: str,
+                                amount_coin: float) -> dict:
+    """Stripe checkout for a P2P listing purchase.
+
+    buyer pays the full (gross) price_usd.
+    Tax split is applied server-side in handle_webhook on confirmation.
+    """
+    _init()
+    if not stripe.api_key:
+        return {"ok": False, "error": "stripe not configured"}
+    if price_usd < 0.50:
+        return {"ok": False, "error": "listing price too low for Stripe ($0.50 min)"}
+
+    asset_label = "PQB" if asset == "PQB" else "RHD"
+    description = (
+        f"{amount_coin:,.6f} {asset_label}  "
+        f"(P2P listing {listing_id[:8]}…)  "
+        f"— 33.01 % platform tax included"
+    )
+    try:
+        sess = stripe.checkout.Session.create(
+            mode="payment",
+            customer_email=buyer_email,
+            line_items=[{"price_data": {
+                "currency": "usd",
+                "unit_amount": int(round(price_usd * 100)),
+                "product_data": {"name": description}},
+                "quantity": 1}],
+            metadata={
+                "kind":        "marketplace_buy",
+                "buyer_uid":   buyer_uid,
+                "buyer_addr":  buyer_addr,
+                "listing_id":  listing_id,
+                "price_usd":   str(price_usd),
+            },
+            success_url=f"{_app_url()}/?paid=mkt&lid={listing_id}",
+            cancel_url =f"{_app_url()}/?cancel=mkt&lid={listing_id}",
+        )
+        return {"ok": True, "checkoutUrl": sess.url, "session": sess.id}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 def create_pqb_checkout(uid: str, email: str, usd_amount: float,
                         credit_cents: int = 0):
     """Buy PQB directly with card. PQB amount fixed at purchase-time oracle.
@@ -126,8 +171,11 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
     sess = event["data"]["object"]
     md = sess.get("metadata") or {}
     kind, uid = md.get("kind"), md.get("uid")
-    if kind not in ("rhd", "pqb"):
+    if kind not in ("rhd", "pqb", "marketplace_buy"):
         return {"ok": False, "error": "unknown kind"}, 400
+    # marketplace_buy uses buyer_uid; rhd/pqb use uid
+    if kind == "marketplace_buy":
+        uid = md.get("buyer_uid")
     if not uid:
         return {"ok": False, "error": "no uid in metadata"}, 400
 
@@ -144,11 +192,14 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
         db.execute("DELETE FROM webhook_processed WHERE event_id=?",
                    (sess["id"],))
 
-    # resolve user's PQB address (registered wallet)
-    addr = db.get_setting(f"user_addr:{uid}")
-    if not addr:
-        _release()
-        return {"ok": False, "error": "user has no PQB address"}, 400
+    # resolve user's PQB address (registered wallet) — not needed for marketplace_buy
+    # (buyer_addr comes from checkout metadata)
+    addr = None
+    if kind in ("rhd", "pqb"):
+        addr = db.get_setting(f"user_addr:{uid}")
+        if not addr:
+            _release()
+            return {"ok": False, "error": "user has no PQB address"}, 400
 
     if kind == "rhd":
         try:
@@ -190,8 +241,76 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
                     {"uid": uid, "pqb": amount, "session": sess["id"]})
         return {"ok": True, "credited": {"pqb": amount}}, 200
 
+    if kind == "marketplace_buy":
+        listing_id = md.get("listing_id")
+        buyer_uid  = md.get("buyer_uid")
+        buyer_addr = md.get("buyer_addr")
+        if not listing_id or not buyer_uid or not buyer_addr:
+            _release()
+            return {"ok": False, "error": "marketplace metadata incomplete"}, 400
+        from . import marketplace as _mkt
+        res = _mkt.settle_sale(db, chain, listing_id)
+        if not res.get("ok"):
+            _release()
+            admin.audit(db, "stripe", "mkt_settle_failed",
+                        {"listing_id": listing_id, "err": res.get("error")})
+            return {"ok": False,
+                    "error": f"marketplace settlement failed: {res.get('error')}"}, 502
+        admin.audit(db, "stripe", "mkt_sale",
+                    {"listing_id": listing_id, "buyer": buyer_uid,
+                     "tax_usd": res.get("tax_usd"),
+                     "seller_net": res.get("seller_net_usd"),
+                     "session": sess["id"]})
+        return {"ok": True, "settled": res}, 200
+
     _release()   # unreachable (kind pre-checked) — defensive
     return {"ok": False, "error": "unknown kind"}, 400
+
+
+# ── Marketplace checkout ──────────────────────────────────────────────
+
+def create_marketplace_checkout(buyer_uid: str, buyer_email: str,
+                                buyer_addr: str, listing_id: str,
+                                price_usd: float, asset: str,
+                                amount_coin: float) -> dict:
+    """Stripe checkout for a P2P listing.
+    Buyer pays the full gross price_usd.
+    33.01 % tax is applied server-side in handle_webhook on confirmation.
+    """
+    _init()
+    if not stripe.api_key:
+        return {"ok": False, "error": "stripe not configured"}
+    if price_usd < 0.50:
+        return {"ok": False, "error": "listing price below Stripe minimum ($0.50)"}
+    label = f"{amount_coin:,.6f} {asset}"
+    try:
+        sess = stripe.checkout.Session.create(
+            mode="payment",
+            customer_email=buyer_email,
+            line_items=[{"price_data": {
+                "currency": "usd",
+                "unit_amount": int(round(price_usd * 100)),
+                "product_data": {
+                    "name": f"PQB Marketplace — {label}",
+                    "description": (
+                        f"P2P listing {listing_id[:8]}… · "
+                        f"33.01 % platform tax included"
+                    ),
+                }},
+                "quantity": 1}],
+            metadata={
+                "kind":       "marketplace_buy",
+                "buyer_uid":  buyer_uid,
+                "buyer_addr": buyer_addr,
+                "listing_id": listing_id,
+                "price_usd":  str(price_usd),
+            },
+            success_url=f"{_app_url()}/?paid=mkt&lid={listing_id}",
+            cancel_url =f"{_app_url()}/?cancel=mkt&lid={listing_id}",
+        )
+        return {"ok": True, "checkoutUrl": sess.url, "session": sess.id}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 def _mint_rhd(chain, db, to_addr, whole_tokens: int, ref: str):

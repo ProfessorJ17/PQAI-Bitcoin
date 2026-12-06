@@ -502,7 +502,7 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
           <div class="skel skel-card"></div>
         </div>
         <div class="card">
-          <div class="card-head"><h3 class="g">Your Miner Address</h3></div>
+          <div class="card-head"><h3 class="g">Your Miner Address</h3><span class="badge g" id="browserMineStatus">⛏️ starting…</span></div>
           <div class="addr-row">
             <span class="a-label">ADDR</span>
             <span class="a-val" id="minerAddr">—</span>
@@ -510,6 +510,7 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button>
           </div>
+          <div style="font-size:12px;color:var(--text-faint);margin-top:8px">Browser shares this session: <span style="color:var(--green);font-family:var(--font-m)" id="mineShareCount">0</span></div>
         </div>
         <div class="card">
           <div class="card-head"><h3 class="p">Epoch History</h3></div>
@@ -545,49 +546,161 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 
   <!-- ═══ MARKETPLACE TAB ═══ -->
   <section class="tab-pane" id="pane-marketplace">
+
+    <!-- Price + credit banners -->
     <div class="banner" id="creditBanner" style="display:none">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 3v6c0 5-3.5 9.5-8 11-4.5-1.5-8-6-8-11V5z"/></svg>
       <span id="creditText"></span>
     </div>
     <div class="banner" style="border-color:rgba(139,92,246,.4);background:rgba(139,92,246,.06);color:var(--purple-soft);margin-bottom:16px" id="modeBanner">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-      <span id="modeBannerText">Loading treasury mode…</span>
+      <span id="modeBannerText">Loading…</span>
     </div>
-    <div class="grid2">
-      <div class="card">
-        <div class="card-head"><h3 class="o">Rhodium Voucher</h3><span class="badge o">RHD</span></div>
-        <div class="card-sub">Physical-backed $5 voucher, redeemable for PQB at $5/RHD value.</div>
-        <div style="font-family:var(--font-m);font-size:28px;font-weight:600;color:var(--orange);margin-bottom:12px">$5 <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ voucher</span></div>
-        <div class="field"><label>Quantity</label>
-          <select id="rhdQty">
-            <option value="1">1 voucher — $5</option>
-            <option value="2">2 vouchers — $10</option>
-            <option value="5">5 vouchers — $25</option>
-            <option value="10">10 vouchers — $50</option>
+
+    <!-- Tab sub-nav: Buy / P2P / Sell / Redeem -->
+    <div style="display:flex;gap:6px;margin-bottom:20px;border-bottom:1px solid var(--border);padding-bottom:0">
+      <button class="tab-btn active" data-mkt="buy" onclick="switchMktTab('buy')">🏦 Buy from Treasury</button>
+      <button class="tab-btn" data-mkt="p2p" onclick="switchMktTab('p2p')">🤝 P2P Market</button>
+      <button class="tab-btn" data-mkt="sell" onclick="switchMktTab('sell')">📤 Sell Your Coins</button>
+      <button class="tab-btn" data-mkt="redeem" onclick="switchMktTab('redeem')">🔥 Redeem RHD</button>
+    </div>
+
+    <!-- ── BUY FROM TREASURY ── -->
+    <div id="mkt-buy">
+      <div class="grid2">
+        <div class="card">
+          <div class="card-head"><h3 class="o">Rhodium Voucher</h3><span class="badge o">RHD</span></div>
+          <div class="card-sub">Physical-backed $5 voucher, redeemable for PQB at $5/RHD value.</div>
+          <div style="font-family:var(--font-m);font-size:28px;font-weight:600;color:var(--orange);margin-bottom:12px">$5 <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ voucher</span></div>
+          <div class="field"><label>Quantity</label>
+            <select id="rhdQty">
+              <option value="1">1 voucher — $5</option>
+              <option value="2">2 vouchers — $10</option>
+              <option value="5">5 vouchers — $25</option>
+              <option value="10">10 vouchers — $50</option>
+            </select>
+          </div>
+          <button class="btn btn-orange" id="rhdBuyBtn" style="width:100%">Buy with Stripe →</button>
+          <div style="font-size:11px;color:var(--text-faint);margin-top:8px">Redirects to Stripe checkout. Vouchers arrive as RHD in your wallet.</div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3 class="g">Buy PQB</h3><span class="badge g" id="pqbPriceBadge">$—</span></div>
+          <div class="card-sub">Purchase PQB directly at the live oracle price.</div>
+          <div style="font-family:var(--font-m);font-size:28px;font-weight:600;color:var(--green);margin-bottom:12px" id="pqbPriceDisplay">$0.0050 <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ PQB</span></div>
+          <div class="field"><label>Amount (USD)</label><input id="pqbUsd" type="text" inputmode="decimal" placeholder="25.00" value="25.00"></div>
+          <div style="font-size:12px;color:var(--green);margin-bottom:12px" id="pqbEst">≈ — PQB</div>
+          <button class="btn btn-green" id="pqbBuyBtn" style="width:100%">Buy PQB with Stripe →</button>
+          <div style="font-size:11px;color:var(--text-faint);margin-top:8px">Voucher credit auto-applied. If it covers the amount, coins sent instantly.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── P2P MARKET ── -->
+    <div id="mkt-p2p" style="display:none">
+      <!-- Market stats bar -->
+      <div class="kpi-row" style="margin-bottom:16px">
+        <div class="kpi g"><div class="kpi-label">Open Listings</div><div class="kpi-val g" id="mktOpenCount">—</div><div class="kpi-foot">available now</div></div>
+        <div class="kpi p"><div class="kpi-label">Suggested PQB Price</div><div class="kpi-val p" id="mktSuggestPrice">—</div><div class="kpi-foot">bonding curve</div></div>
+        <div class="kpi o"><div class="kpi-label">30d Volume</div><div class="kpi-val o" id="mktVolume">—</div><div class="kpi-foot">USD traded</div></div>
+        <div class="kpi b"><div class="kpi-label">Platform Tax</div><div class="kpi-val" style="color:var(--purple-soft)">3.301%</div><div class="kpi-foot">seller keeps 96.699%</div></div>
+      </div>
+      <!-- Filter bar -->
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
+        <div class="field" style="margin:0;flex:none">
+          <select id="mktFilterAsset" onchange="loadP2PListings()" style="padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:12.5px">
+            <option value="">All assets</option>
+            <option value="PQB">PQB only</option>
+            <option value="RHD">RHD only</option>
           </select>
         </div>
-        <button class="btn btn-orange" id="rhdBuyBtn" style="width:100%">Buy with Stripe →</button>
-        <div style="font-size:11px;color:var(--text-faint);margin-top:8px">Redirects to Stripe checkout. Vouchers arrive as RHD in your wallet.</div>
+        <button class="btn btn-ghost btn-sm" onclick="loadP2PListings()">↻ Refresh</button>
+        <span style="font-size:11px;color:var(--text-faint);margin-left:4px">Prices set by sellers — bonding curve above is advisory</span>
       </div>
+      <!-- Listings board -->
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Asset</th><th>Amount</th><th>Ask Price</th><th>Price/Unit</th><th>Seller</th><th>Tax (3.301%)</th><th>You Receive</th><th>Posted</th><th></th></tr></thead>
+          <tbody id="p2pListingsBody"><tr><td colspan="9" style="color:var(--text-faint);padding:14px">Loading listings…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ── SELL YOUR COINS ── -->
+    <div id="mkt-sell" style="display:none">
+      <div class="grid2">
+        <div class="card">
+          <div class="card-head"><h3 class="g">Create a Listing</h3><span class="badge g">3.301% fee</span></div>
+          <div class="card-sub">Set your price in USD. Buyers pay via Stripe — you receive 96.699% of the sale.</div>
+          <!-- Suggested price display -->
+          <div style="padding:12px 14px;border-radius:11px;border:1px solid rgba(0,200,83,.2);background:rgba(0,200,83,.04);margin-bottom:16px;font-size:12.5px">
+            <div style="color:var(--text-faint);font-size:10px;text-transform:uppercase;letter-spacing:1.4px;margin-bottom:5px;font-family:var(--font-m)">SUGGESTED MARKET PRICE (advisory)</div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline">
+              <span style="font-family:var(--font-m);font-size:18px;font-weight:600;color:var(--green)" id="sellSuggestPQB">$—</span>
+              <span style="font-size:11px;color:var(--text-faint)" id="sellSuggestRHD">/ PQB</span>
+            </div>
+            <div style="font-size:10.5px;color:var(--text-faint);margin-top:4px" id="sellSuggestNote">Bonding-curve: rises with volume, decays when stale</div>
+            <button class="btn btn-ghost btn-sm" style="margin-top:8px;padding:5px 12px;font-size:11px" onclick="applySuggestedPrice()">Use this price</button>
+          </div>
+          <form id="createListingForm">
+            <div class="form-row">
+              <div class="field"><label>Asset to sell</label>
+                <select id="listAsset" onchange="updateSellSuggest()">
+                  <option value="PQB">PQB</option>
+                  <option value="RHD">RHD</option>
+                </select>
+              </div>
+              <div class="field"><label>Amount (coins)</label>
+                <input id="listAmount" type="text" inputmode="decimal" placeholder="0.00" required>
+              </div>
+            </div>
+            <div class="field"><label>Your ask price (USD total)</label>
+              <input id="listPrice" type="text" inputmode="decimal" placeholder="e.g. 10.00" required>
+            </div>
+            <div id="listPreview" style="margin-bottom:12px;padding:10px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--border);font-size:12px;display:none">
+              <div class="kv" style="padding:4px 0"><span class="k">You list</span><span class="v" id="prevAmount" style="color:var(--green)">—</span></div>
+              <div class="kv" style="padding:4px 0"><span class="k">Buyer pays</span><span class="v" id="prevGross" style="color:var(--orange)">—</span></div>
+              <div class="kv" style="padding:4px 0"><span class="k">Platform tax (3.301%)</span><span class="v" id="prevTax" style="color:var(--purple-soft)">—</span></div>
+              <div class="kv" style="padding:4px 0"><span class="k">You receive (96.699%)</span><span class="v" id="prevNet" style="color:var(--green)">—</span></div>
+            </div>
+            <button class="btn btn-green" type="submit" style="width:100%" id="createListingBtn">Post listing</button>
+          </form>
+          <div class="rbox" id="createListingResult"></div>
+        </div>
+        <div>
+          <div class="card">
+            <div class="card-head"><h3 class="p">Your Active Listings</h3><button class="btn btn-ghost btn-sm" onclick="loadMyListings()">↻</button></div>
+            <div class="tbl-wrap">
+              <table>
+                <thead><tr><th>Asset</th><th>Amount</th><th>Ask</th><th>Status</th><th></th></tr></thead>
+                <tbody id="myListingsBody"><tr><td colspan="5" style="color:var(--text-faint);padding:11px 14px">—</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3 class="o">How it works</h3></div>
+            <div class="kv"><span class="k">Fee</span><span class="v" style="color:var(--purple-soft)">3.301% of sale price</span></div>
+            <div class="kv"><span class="k">You keep</span><span class="v" style="color:var(--green)">96.699% net</span></div>
+            <div class="kv"><span class="k">Buyer pays</span><span class="v">full USD ask via Stripe</span></div>
+            <div class="kv"><span class="k">Settlement</span><span class="v">on-chain after payment confirms</span></div>
+            <div class="kv"><span class="k">Cancel</span><span class="v">any time while open</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── REDEEM RHD ── -->
+    <div id="mkt-redeem" style="display:none">
       <div class="card">
-        <div class="card-head"><h3 class="g">Buy PQB</h3><span class="badge g" id="pqbPriceBadge">$—</span></div>
-        <div class="card-sub">Purchase PQB directly at the live oracle price.</div>
-        <div style="font-family:var(--font-m);font-size:28px;font-weight:600;color:var(--green);margin-bottom:12px" id="pqbPriceDisplay">$0.0050 <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ PQB</span></div>
-        <div class="field"><label>Amount (USD)</label><input id="pqbUsd" type="text" inputmode="decimal" placeholder="25.00" value="25.00"></div>
-        <div style="font-size:12px;color:var(--green);margin-bottom:12px" id="pqbEst">≈ — PQB</div>
-        <button class="btn btn-green" id="pqbBuyBtn" style="width:100%">Buy PQB with Stripe →</button>
-        <div style="font-size:11px;color:var(--text-faint);margin-top:8px">If your voucher credit covers the amount, PQB is sent from Treasury instantly.</div>
+        <div class="card-head"><h3 class="p">Redeem RHD for PQB</h3></div>
+        <div class="card-sub" id="rhdInfoSub">Send RHD to the burn address, then redeem the burn txid below.</div>
+        <div id="redeemBox" style="display:none">
+          <div class="field"><label>Burn transaction ID</label><input class="mono" id="redeemTxid" placeholder="txid…"></div>
+          <button class="btn btn-purple" id="redeemBtn">Redeem burn →</button>
+        </div>
+        <div id="redeemLoading" style="color:var(--text-faint);font-size:12.5px">Loading RHD info…</div>
       </div>
     </div>
-    <div class="card">
-      <div class="card-head"><h3 class="p">Redeem RHD for PQB</h3></div>
-      <div class="card-sub" id="rhdInfoSub">Send RHD to the burn address, then redeem the burn txid below.</div>
-      <div id="redeemBox" style="display:none">
-        <div class="field"><label>Burn transaction ID</label><input class="mono" id="redeemTxid" placeholder="txid…"></div>
-        <button class="btn btn-purple" id="redeemBtn">Redeem burn →</button>
-      </div>
-      <div id="redeemLoading" style="color:var(--text-faint);font-size:12.5px">Loading RHD info…</div>
-    </div>
+
   </section>
 
   <!-- ═══ TRANSACTIONS TAB ═══ -->
@@ -996,7 +1109,19 @@ window.addEventListener('DOMContentLoaded',()=>{
   refreshTicker();setInterval(refreshTicker,10000);
   loadCaps();
 
-  window.auth.onAuthStateChanged(u=>{currentUser=u;if(u)enterApp();else exitApp();});
+  // Auth state: restore session only if user was ALREADY signed in
+  // (Firebase persistence = LOCAL means they clicked "Sign in" before).
+  // We do NOT auto-enter the app on cold load — user must see the hero
+  // and click "Sign in with Google" explicitly.
+  window.auth.onAuthStateChanged(u=>{
+    if(u){
+      // User has an active session from a previous explicit login
+      currentUser=u;
+      enterApp();
+    } else {
+      exitApp();
+    }
+  });
 });
 
 function signInGoogle(){
@@ -1489,6 +1614,17 @@ async function loadMining(){
 
 // ── Marketplace tab ──────────────────────────────────────────────────
 async function loadMarketplace(){
+// ── Marketplace sub-tab switcher ────────────────────────────────────
+function switchMktTab(name){
+  ['buy','p2p','sell','redeem'].forEach(t=>{
+    const el=$('mkt-'+t);if(el)el.style.display=t===name?'block':'none';
+    document.querySelectorAll('[data-mkt]').forEach(b=>b.classList.toggle('active',b.dataset.mkt===name));
+  });
+  if(name==='p2p')loadP2PListings();
+  if(name==='sell'){loadMyListings();updateSellSuggest();}
+}
+
+async function loadMarketplace(){
   // load credit info
   try{
     if(!state.rhdInfo)state.rhdInfo=await api('/rhd/info');
@@ -1500,22 +1636,18 @@ async function loadMarketplace(){
         $('creditText').textContent=`$${(cents/100).toFixed(2)} voucher credit — auto-applied at checkout.`;
         if($('kpiCredit'))$('kpiCredit').innerHTML=`<span style="color:var(--orange-soft)">$${(cents/100).toFixed(2)}</span>`;
       }
-      // mode banner
       const mode=rhd.mode||rhd.treasury_mode||'credit';
       $('modeBannerText').textContent=mode==='reserve'
         ?'On-chain reserve mode — RHD burns send PQB directly from treasury reserve (2× multiplier active).'
         :'Credit mode active — on-chain redeem is reserve-gated. RHD burns credited for PQB via treasury.';
-      // burn address
       if(rhd.burn_address){
         $('redeemBox').style.display='block';
         $('redeemLoading').style.display='none';
         $('rhdInfoSub').innerHTML=`Send RHD to burn address <span class="mono" style="color:var(--orange-soft)">${esc(rhd.burn_address)}</span> ($${rhd.rhd_price_usd||5}/RHD → PQB), confirm on chain, then paste the burn txid below.`;
-      }else{
-        $('redeemLoading').textContent='Burn address not set — contact support.';
-      }
+      }else{$('redeemLoading').textContent='Burn address not set.';}
     }
-  }catch(e){$('redeemLoading').textContent='Could not load RHD info.';}
-  // load live price
+  }catch(e){if($('redeemLoading'))$('redeemLoading').textContent='Could not load RHD info.';}
+  // live price
   if(!state.rate){try{state.rate=await pubGet('/market/rate');}catch(e){}}
   if(state.rate){
     const p=state.rate.pqb_usd||0;
@@ -1523,13 +1655,171 @@ async function loadMarketplace(){
     if($('pqbPriceDisplay'))$('pqbPriceDisplay').innerHTML=`$${Number(p).toFixed(5)} <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ PQB</span>`;
     updatePqbEstimate();
   }
+  // market stats
+  loadMarketStats();
 }
+
+async function loadMarketStats(){
+  try{
+    const[stats,price]=await Promise.all([
+      pubGet('/market/stats'),
+      pubGet('/market/price?asset=PQB'),
+    ]);
+    if(stats&&stats.ok!==false){
+      if($('mktOpenCount'))$('mktOpenCount').textContent=stats.open_listings??'—';
+      if($('mktVolume'))$('mktVolume').textContent=stats.gross_usd?'$'+Number(stats.gross_usd).toFixed(2):'$0.00';
+    }
+    if(price&&price.ok!==false){
+      const s=price.suggested_usd;
+      if($('mktSuggestPrice'))$('mktSuggestPrice').textContent=s?'$'+Number(s).toFixed(6):'—';
+      if($('sellSuggestPQB'))$('sellSuggestPQB').textContent=s?'$'+Number(s).toFixed(6):'—';
+      if($('sellSuggestNote'))$('sellSuggestNote').textContent=
+        `Volume 30d: $${Number(price.volume_30d_usd||0).toFixed(2)} · decay: ${Number(price.decay_factor||1).toFixed(3)} · oracle floor: $${Number(price.oracle_floor||0).toFixed(6)}`;
+      state.suggestedPrice=s||null;
+    }
+  }catch(e){}
+}
+
 function updatePqbEstimate(){
   const usd=parseFloat($('pqbUsd')&&$('pqbUsd').value)||0;
   const p=state.rate&&state.rate.pqb_usd;
   if(!p||!usd||isNaN(usd)){if($('pqbEst'))$('pqbEst').textContent='≈ — PQB';return;}
   if($('pqbEst'))$('pqbEst').textContent='≈ '+(usd/p).toFixed(4)+' PQB @ $'+Number(p).toFixed(5);
 }
+
+function updateSellSuggest(){
+  const asset=($('listAsset')&&$('listAsset').value)||'PQB';
+  pubGet('/market/price?asset='+asset).then(r=>{
+    if(!r||r.ok===false)return;
+    const s=r.suggested_usd;
+    if($('sellSuggestPQB'))$('sellSuggestPQB').textContent=s?'$'+Number(s).toFixed(6):'—';
+    if($('sellSuggestRHD'))$('sellSuggestRHD').textContent='/ '+asset;
+    state.suggestedPrice=s||null;
+  }).catch(()=>{});
+  updateListingPreview();
+}
+
+function applySuggestedPrice(){
+  if(!state.suggestedPrice)return;
+  const amt=parseFloat($('listAmount').value)||1;
+  if($('listPrice'))$('listPrice').value=(amt*state.suggestedPrice).toFixed(4);
+  updateListingPreview();
+}
+
+function updateListingPreview(){
+  const amt=parseFloat($('listAmount')&&$('listAmount').value)||0;
+  const price=parseFloat($('listPrice')&&$('listPrice').value)||0;
+  const asset=($('listAsset')&&$('listAsset').value)||'PQB';
+  if(!$('listPreview'))return;
+  if(amt>0&&price>0.5){
+    const tax=price*0.03301;
+    const net=price-tax;
+    $('listPreview').style.display='block';
+    $('prevAmount').textContent=amt.toFixed(6)+' '+asset;
+    $('prevGross').textContent='$'+price.toFixed(4)+' USD';
+    $('prevTax').textContent='$'+tax.toFixed(4)+' USD';
+    $('prevNet').textContent='$'+net.toFixed(4)+' USD';
+  }else{$('listPreview').style.display='none';}
+}
+if($('listAmount'))$('listAmount').addEventListener('input',updateListingPreview);
+if($('listPrice'))$('listPrice').addEventListener('input',updateListingPreview);
+if($('createListingForm'))$('createListingForm').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const btn=$('createListingBtn');
+  const asset=($('listAsset')&&$('listAsset').value)||'PQB';
+  const amount=parseFloat($('listAmount').value)||0;
+  const price_usd=parseFloat($('listPrice').value)||0;
+  if(amount<=0){toast('Enter amount','error');return;}
+  if(price_usd<0.5){toast('Minimum ask is $0.50','error');return;}
+  btn.disabled=true;btn.innerHTML='<span class="spin g"></span> Posting…';
+  const box=$('createListingResult');box.className='rbox';
+  try{
+    const r=await api('/market/list',{method:'POST',body:{asset,amount,price_usd}});
+    if(!r.ok)throw new Error(r.error||'failed');
+    box.className='rbox show';
+    box.innerHTML=`<div class="rl">✓ Listing posted</div>
+      <div class="rv">ID: ${esc(r.id)}</div>
+      <div style="margin-top:5px;color:var(--text-faint);font-size:11.5px">Ask: $${esc(r.price_usd)} · Tax: $${esc(r.tax_usd)} · You receive: $${esc(r.seller_net_usd)}</div>`;
+    toast('Listing posted','success');
+    $('listAmount').value='';$('listPrice').value='';
+    $('listPreview').style.display='none';
+    loadMyListings();
+  }catch(e){
+    box.className='rbox show err-box';
+    box.innerHTML=`<div class="rl">✕ Failed</div><div class="rv">${esc(e.message)}</div>`;
+    toast('Failed: '+e.message,'error',6000);
+  }finally{btn.disabled=false;btn.textContent='Post listing';}
+});
+
+async function loadP2PListings(){
+  const asset=($('mktFilterAsset')&&$('mktFilterAsset').value)||'';
+  const url='/market/listings'+(asset?'?asset='+asset:'');
+  $('p2pListingsBody').innerHTML='<tr><td colspan="9" style="color:var(--text-faint);padding:14px">Loading…</td></tr>';
+  try{
+    const r=await pubGet(url);
+    const listings=(r&&r.listings)||[];
+    loadMarketStats();
+    if(!listings.length){
+      $('p2pListingsBody').innerHTML='<tr><td colspan="9" style="color:var(--text-faint);padding:14px">No open listings yet — be the first to sell!</td></tr>';return;
+    }
+    $('p2pListingsBody').innerHTML=listings.map(l=>{
+      const perUnit=(l.price_usd/l.amount).toFixed(6);
+      const isMine=currentUser&&l.seller_uid===currentUser.uid;
+      return`<tr>
+        <td><span class="badge ${l.asset==='PQB'?'g':'o'}">${esc(l.asset)}</span></td>
+        <td style="color:var(--green);font-family:var(--font-m)">${esc(Number(l.amount).toFixed(6))}</td>
+        <td style="color:var(--orange);font-family:var(--font-m)">$${esc(Number(l.price_usd).toFixed(4))}</td>
+        <td style="font-family:var(--font-m);color:var(--text-dim)">$${esc(perUnit)}</td>
+        <td style="font-family:var(--font-m);font-size:11px;color:var(--text-faint)">${esc(truncHash(l.seller_addr,8))}</td>
+        <td style="color:var(--purple-soft);font-family:var(--font-m)">$${esc(Number(l.tax_usd).toFixed(4))}</td>
+        <td style="color:var(--green);font-family:var(--font-m)">$${esc(Number(l.seller_net_usd).toFixed(4))}</td>
+        <td style="font-size:11px;color:var(--text-faint)">${esc(fmtTime(l.created_ts))}</td>
+        <td>${isMine
+          ?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${esc(l.id)}')">Cancel</button>`
+          :`<button class="btn btn-green btn-sm" style="padding:5px 10px;font-size:11px" onclick="buyListing('${esc(l.id)}','${esc(l.asset)}','${esc(l.amount)}','${esc(l.price_usd)}')">Buy →</button>`
+        }</td></tr>`;
+    }).join('');
+  }catch(e){$('p2pListingsBody').innerHTML=`<tr><td colspan="9" style="color:var(--red);padding:14px">${esc(e.message)}</td></tr>`;}
+}
+
+async function loadMyListings(){
+  if(!currentUser)return;
+  try{
+    const r=await api('/market/my/listings');
+    const rows=(r&&r.listings)||[];
+    if(!$('myListingsBody'))return;
+    if(!rows.length){$('myListingsBody').innerHTML='<tr><td colspan="5" style="color:var(--text-faint);padding:11px 14px">No listings yet</td></tr>';return;}
+    $('myListingsBody').innerHTML=rows.map(l=>`<tr>
+      <td><span class="badge ${l.asset==='PQB'?'g':'o'}">${esc(l.asset)}</span></td>
+      <td style="font-family:var(--font-m)">${esc(Number(l.amount_coin||0).toFixed(6))}</td>
+      <td style="font-family:var(--font-m)">$${esc(Number(l.price_usd).toFixed(4))}</td>
+      <td><span class="badge ${l.status==='open'?'g':l.status==='sold'?'p':''}">${esc(l.status)}</span></td>
+      <td>${l.status==='open'?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${esc(l.id)}')">Cancel</button>`:'—'}</td></tr>`).join('');
+  }catch(e){}
+}
+
+async function cancelListing(lid){
+  if(!confirm('Cancel this listing?'))return;
+  try{
+    const r=await api('/market/listing/'+lid,{method:'DELETE'});
+    if(!r.ok)throw new Error(r.error||'failed');
+    toast('Listing cancelled','success');
+    loadMyListings();loadP2PListings();
+  }catch(e){toast('Cancel failed: '+e.message,'error',6000);}
+}
+
+async function buyListing(lid,asset,amount,price){
+  if(!currentUser){toast('Sign in to buy','error');return;}
+  if(!confirm(`Buy ${amount} ${asset} for $${price} USD?\n\n3.301% platform fee applies. You will be redirected to Stripe.`))return;
+  const btn=event.target;btn.disabled=true;btn.textContent='…';
+  try{
+    const r=await api('/market/buy/'+lid,{method:'POST',body:{}});
+    if(!r.ok)throw new Error(r.error||'failed');
+    if(r.checkoutUrl){location.href=r.checkoutUrl;return;}
+    throw new Error('no checkout URL');
+  }catch(e){toast('Purchase failed: '+e.message,'error',6000);btn.disabled=false;btn.textContent='Buy →';}
+}
+
 async function buyRHD(){
   const qty=parseInt($('rhdQty').value)||1;
   const b=$('rhdBuyBtn');b.disabled=true;b.innerHTML='<span class="spin"></span> Creating checkout…';
@@ -1567,6 +1857,132 @@ async function redeemRHD(){
   }catch(e){toast('Redeem failed: '+e.message,'error',6000);}
   finally{b.disabled=false;b.textContent='Redeem burn →';}
 }
+
+// ── Browser Mining Loop ───────────────────────────────────────────────
+// Pure JS SHA3-256 proof-of-participation mining.
+// Runs in the main thread using requestIdleCallback so it never blocks UI.
+// Submits shares to /mining/share when a valid nonce is found.
+// Keeps running as long as the tab is open and user is signed in.
+const miner = {
+  running: false,
+  epoch: null,
+  targetBits: 20,
+  nonce: 0,
+  sharesThisSession: 0,
+  _ric: null,
+};
+
+function startBrowserMining(){
+  if(miner.running)return;
+  miner.running=true;
+  miner.nonce=Math.floor(Math.random()*0xFFFFFFFF);
+  toast('⛏️ Browser mining started — tab stays active','info',3000);
+  _mineStep();
+}
+
+function stopBrowserMining(){
+  miner.running=false;
+  if(miner._ric)cancelIdleCallback(miner._ric);
+  miner._ric=null;
+}
+
+async function _fetchMineState(){
+  try{
+    const r=await pubGet('/epochs/current');
+    if(r&&r.ok!==false){
+      miner.epoch=r.epoch;
+      miner.targetBits=r.target_bits||20;
+    }
+  }catch(e){}
+}
+
+function _mineStep(){
+  if(!miner.running||!currentUser)return;
+  miner._ric=requestIdleCallback(async()=>{
+    if(!miner.running)return;
+    // Refresh epoch every ~30s
+    if(miner.nonce%500===0)await _fetchMineState();
+    if(!miner.epoch){await _fetchMineState();_mineStep();return;}
+    const addr=state.wallet&&state.wallet.address;
+    if(!addr){_mineStep();return;}
+    const chainId=(state.caps&&state.caps.chain_id)||'PQBITCOIN-MAINNET-1';
+    // Share preimage: SHA3-256(chain_id|epoch|miner|nonce)
+    const preimage=chainId+'|'+miner.epoch+'|'+addr+'|'+miner.nonce;
+    const hash=sha3_256(strToBytes(preimage));
+    // Check target: leading zero bits >= targetBits
+    const target=miner.targetBits;
+    let bits=0;
+    for(const b of hash){
+      if(b===0){bits+=8;}
+      else{bits+=Math.clz32(b)-24;break;}
+      if(bits>=target)break;
+    }
+    if(bits>=target){
+      // Valid share found — submit
+      const nonceHex=miner.nonce.toString(16).padStart(8,'0');
+      const shareHash=bytesToHex(hash);
+      try{
+        const r=await api('/mining/share',{method:'POST',body:{
+          miner:addr,epoch:miner.epoch,nonce:nonceHex,hash:shareHash
+        }});
+        if(r&&r.ok!==false){
+          miner.sharesThisSession++;
+          // Update mining tab UI if visible
+          const el=$('epochConsole');
+          if(el){
+            const shareEl=el.querySelector('#browserShareCount');
+            if(shareEl)shareEl.textContent=miner.sharesThisSession;
+          }
+          // Update miner addr cmd if visible
+          const sc=$('mineShareCount');
+          if(sc)sc.textContent=miner.sharesThisSession;
+        }
+      }catch(e){}
+    }
+    miner.nonce=(miner.nonce+1)>>>0;
+    _mineStep();
+  },{timeout:50});
+}
+
+// Start mining automatically when wallet is loaded
+const _origRenderWallet=renderWallet;
+function renderWallet(){
+  _origRenderWallet();
+  if(currentUser&&state.wallet&&state.wallet.address&&!miner.running){
+    startBrowserMining();
+    if($('browserMineStatus'))$('browserMineStatus').textContent='⛏️ mining';
+    if($('browserMineStatus'))$('browserMineStatus').className='badge g';
+  }
+}
+
+// Keepalive: prevent tab from being throttled (plays a silent audio context tick)
+let _keepAliveCtx=null;
+function _startKeepalive(){
+  if(_keepAliveCtx)return;
+  try{
+    _keepAliveCtx=new(window.AudioContext||window.webkitAudioContext)();
+    function _tick(){
+      const osc=_keepAliveCtx.createOscillator();
+      osc.frequency.value=1;
+      const gain=_keepAliveCtx.createGain();
+      gain.gain.value=0.00001;
+      osc.connect(gain);gain.connect(_keepAliveCtx.destination);
+      osc.start();osc.stop(_keepAliveCtx.currentTime+0.001);
+      setTimeout(_tick,20000);
+    }
+    _keepAliveCtx.resume().then(_tick).catch(()=>{});
+  }catch(e){}
+}
+document.addEventListener('click',()=>{if(currentUser)_startKeepalive();},{once:true});
+
+// Show mining indicator in nav when running
+setInterval(()=>{
+  const pill=$('nodePill');
+  if(pill&&miner.running&&miner.sharesThisSession>0){
+    pill.querySelector('span:last-child').textContent=
+      `⛏️ ${miner.sharesThisSession} shares · block #${state.stats&&state.stats.height||'—'}`;
+  }
+},5000);
 
 // ── Transactions tab ─────────────────────────────────────────────────
 async function loadTransactions(force){
