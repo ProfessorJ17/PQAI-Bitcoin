@@ -632,6 +632,24 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
           <div style="font-size:12px;color:var(--green);margin-bottom:12px" id="pqbEst">≈ — PQB</div>
           <button class="btn btn-green" id="pqbBuyBtn" style="width:100%">Buy PQB with Stripe →</button>
           <div style="font-size:11px;color:var(--text-faint);margin-top:8px">Voucher credit auto-applied. If it covers the amount, coins sent instantly.</div>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+            <button class="btn btn-ghost btn-sm" id="btcToggleBtn" onclick="toggleBtcPay()" style="width:100%">₿ Pay with Bitcoin instead</button>
+            <div id="btcPayBox" style="display:none;margin-top:12px">
+              <div class="field"><label>Amount (BTC or satoshis)</label>
+                <input id="btcAmount" type="text" inputmode="decimal" placeholder="e.g. 0.0005 or 50000"></div>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-orange btn-sm" onclick="btcQuote()">Get quote</button>
+                <button class="btn btn-ghost btn-sm" onclick="btcCopyAddr()">Copy BTC address</button>
+              </div>
+              <div id="btcQuoteOut" style="margin-top:10px;font-size:12.5px"></div>
+              <div id="btcInstructions" style="display:none;margin-top:10px;padding:10px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--border);font-size:11.5px;line-height:1.6">
+                Send BTC to treasury address<br>
+                <span class="mono" style="color:var(--orange-soft);word-break:break-all" id="btcTreasury">—</span><br>
+                Add OP_RETURN memo: <span class="mono" style="color:var(--green)" id="btcMemo">—</span><br>
+                <span style="color:var(--text-faint)">PQB is sent to your registered wallet after <span id="btcConfs">2</span> confirmations. The BTC treasury address is receive-only — funds are never spent from it.</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1814,6 +1832,45 @@ function updatePqbEstimate(){
   const p=state.rate&&state.rate.pqb_usd;
   if(!p||!usd||isNaN(usd)){if($('pqbEst'))$('pqbEst').textContent='≈ — PQB';return;}
   if($('pqbEst'))$('pqbEst').textContent='≈ '+(usd/p).toFixed(4)+' PQB @ $'+Number(p).toFixed(5);
+}
+
+// ── BTC payment rail ────────────────────────────────────────────────
+async function toggleBtcPay(){
+  const box=$('btcPayBox');if(!box)return;
+  const open=box.style.display==='none';
+  box.style.display=open?'block':'none';
+  if(open&&!state.btcDeposit){
+    try{
+      const[d,r]=await Promise.all([pubGet('/btc/deposit'),pubGet('/btc/rate')]);
+      state.btcDeposit=d;state.btcRate=r;
+      if($('btcTreasury'))$('btcTreasury').textContent=(d&&d.treasury)||'not configured';
+      if($('btcConfs'))$('btcConfs').textContent=(d&&d.confirmations)||2;
+      const addr=state.wallet&&state.wallet.address;
+      if($('btcMemo'))$('btcMemo').textContent=addr?('pqbc:'+addr):'pqbc:<your-PQB-address>';
+    }catch(e){}
+  }
+}
+function btcCopyAddr(){
+  const a=state.btcDeposit&&state.btcDeposit.treasury;
+  if(a)copyText(a,'BTC treasury address');else toast('No BTC address loaded','error');
+}
+async function btcQuote(){
+  const raw=(($('btcAmount')||{}).value||'').trim();
+  if(!raw){toast('Enter a BTC amount','error');return;}
+  let sat;
+  if(raw.includes('.'))sat=Math.round(parseFloat(raw)*1e8);
+  else sat=parseInt(raw,10);
+  if(!sat||sat<=0||isNaN(sat)){toast('Invalid amount','error');return;}
+  const out=$('btcQuoteOut');out.innerHTML='<span style="color:var(--text-faint)">quoting…</span>';
+  try{
+    const q=await api('/btc/quote',{method:'POST',body:{satoshis:sat},auth:false});
+    if(!q||q.ok===false)throw new Error((q&&q.error)||'quote failed');
+    const btcUsd=state.btcRate&&state.btcRate.btc_usd;
+    out.innerHTML=`<div class="kv" style="padding:3px 0"><span class="k">You send</span><span class="v">${(sat/1e8).toFixed(8)} BTC${btcUsd?' ≈ $'+(sat/1e8*btcUsd).toFixed(2):''}</span></div>
+      <div class="kv" style="padding:3px 0"><span class="k">You receive</span><span class="v" style="color:var(--green)">${Number(q.pqb).toFixed(6)} PQB</span></div>
+      <div style="font-size:10.5px;color:var(--text-faint);margin-top:4px">Rate: live BTC/USD × $${Number(state.rate&&state.rate.pqb_usd||0.005).toFixed(5)}/PQB · credited after ${(state.btcDeposit&&state.btcDeposit.confirmations)||2} confirmations</div>`;
+    $('btcInstructions').style.display='block';
+  }catch(e){out.innerHTML=`<span style="color:var(--red)">${esc(e.message)}</span>`;}
 }
 
 function updateSellSuggest(){
