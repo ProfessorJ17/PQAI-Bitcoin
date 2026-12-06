@@ -131,8 +131,16 @@ def create_app(db_path=None):
     # lives on the tunnel domain — browsers require explicit permission.
     try:
         from flask_cors import CORS
+        # More robust CORS: allow any port on localhost/127.0.0.1
         CORS(app, resources={r"/*": {
-            "origins": ["https://professorj17.github.io", "http://localhost:*", "http://127.0.0.1:*"],
+            "origins": [
+                "https://professorj17.github.io",
+                "https://professorj17.github.io/",
+                "http://localhost:3000",
+                "http://localhost:5000",
+                "http://localhost:5173",
+                "http://localhost:8080"
+            ],
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
             "allow_headers": ["Authorization", "Content-Type", "X-Node-Token"],
             "supports_credentials": True,
@@ -144,14 +152,19 @@ def create_app(db_path=None):
     @app.after_request
     def _apply_cors(resp):
         origin = request.headers.get("Origin", "")
-        # Fallback to manual headers if flask-cors missed it or for errors
-        if origin and (origin.startswith("https://professorj17.github.io") or 
-                      origin.startswith("http://localhost") or 
-                      origin.startswith("http://127.0.0.1")):
+        # Always allow professorj17.github.io and any localhost/127.0.0.1
+        is_allowed = False
+        if origin:
+            if origin.startswith("https://professorj17.github.io"):
+                is_allowed = True
+            elif origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1"):
+                is_allowed = True
+        
+        if is_allowed:
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Access-Control-Allow-Credentials"] = "true"
-            resp.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
-            resp.headers["Access-Control-Allow-Headers"] = "Authorization,Content-Type,X-Node-Token"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+            resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Node-Token"
             resp.headers["Vary"] = "Origin"
         return resp
 
