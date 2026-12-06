@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ℚ PQB Explorer — PQAI-Bitcoin</title>
 <meta name="description" content="Block explorer for PQAI-Bitcoin (PQB) — a pure post-quantum cryptocurrency secured by ML-DSA and SHA3.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg: #0a0a12; --panel: #12121e; --border: #23233a;
@@ -12,12 +14,12 @@
     --green: #3ddc97; --amber: #ffb454; --red: #ff6b6b;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+  body { background: var(--bg); color: var(--text); font-family: 'Ubuntu', sans-serif; font-weight: 700; min-height: 100vh; }
   header { border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  .logo { width: 34px; height: 34px; }
-  h1 { font-size: 1.15rem; font-weight: 700; letter-spacing: .5px; }
+  .logo { width: 48px; height: 48px; }
+  h1 { font-size: 1.3rem; font-weight: 700; letter-spacing: .5px; }
   h1 span { color: var(--accent); }
-  .badge { font-size: .68rem; padding: 3px 10px; border-radius: 20px; background: rgba(124,108,255,.15); color: var(--accent2); border: 1px solid rgba(124,108,255,.35); text-transform: uppercase; letter-spacing: 1px; }
+  .badge { font-size: .68rem; padding: 3px 10px; border-radius: 20px; background: rgba(124,108,255,.15); color: var(--accent2); border: 1px solid rgba(124,108,255,.35); text-transform: uppercase; letter-spacing: 1px; font-weight: 700; }
   .net { margin-left: auto; font-size: .75rem; color: var(--muted); display: flex; gap: 10px; align-items: center; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; padding: 20px 24px; }
