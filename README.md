@@ -271,12 +271,13 @@ See `deploy/README.md` for the GCP VM runbook (systemd + nginx).
   secp256k1/P-256 — confirmed or rumored — cannot touch PQB's money path.
   If the *lattice* assumptions ever fail, the sigset registry rotates
   schemes without a fork.
-- **Single-writer consensus (Phase 1):** one authoritative primary settles
-  epochs and produces blocks; followers replicate and re-verify every
-  signature/UTXO rule (`PQBIT_ROLE=follower` + `PQBIT_PEERS`). True
-  multi-writer PoP consensus (fork choice over competing miner sets) is
-  the next research phase — see `deploy/README.md` for the hot-standby
-  topology that works today.
+- **Single-writer settlement:** one node holds the writer lease per epoch.
+  Mesh mode (`PQBIT_MESH=1`) fails it over automatically — next-lowest live
+  `NODE_ID` takes over in seconds with deterministic `(height, shares,
+  hash)` fork choice and `reorg_to()` rollback; star mode
+  (`PQBIT_ROLE=primary/follower`) promotes manually. Competing concurrent
+  writers (Bitcoin-style mining competition) remain the next research
+  phase — see `deploy/README.md` for node setup.
 - **Firebase/Stripe are classical** — identity and payments plumbing only;
   they cannot forge ledger transactions. TLS will gain PQ key exchange
   (ML-KEM hybrids are already browser-standard) transparently.
