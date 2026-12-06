@@ -26,7 +26,7 @@ import time
 import uuid
 from decimal import Decimal, ROUND_DOWN
 
-from . import admin_send, config
+from . import admin, admin_send, config
 
 # ── Constants ────────────────────────────────────────────────────────
 PLATFORM_TAX_RATE = Decimal("0.03301")      # 3.301 % to Treasury
@@ -36,6 +36,16 @@ MIN_LISTING_USD   = Decimal("0.50")         # floor so fees make sense
 MAX_LISTING_USD   = Decimal("100000.00")
 
 TREASURY_ADDR = "Treasury"   # maps to genesis_vault Treasury key in admin_send
+
+
+def _escrow_vault(db) -> str:
+    """Genesis vault that holds escrowed listing deposits (default Escrow)."""
+    return admin.get_param(db, "market_escrow_vault") or "Escrow"
+
+
+def escrow_address(db) -> str:
+    w = admin_send.vault_wallet(_escrow_vault(db))
+    return (w or {}).get("address", "")
 
 # ── Bonding-curve pricing ─────────────────────────────────────────────
 # Price discovery algorithm:
@@ -240,16 +250,11 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
     tax_usd        = (price * PLATFORM_TAX_RATE).quantize(Decimal("0.0001"))
     seller_net_usd = (price * SELLER_NET_RATE ).quantize(Decimal("0.0001"))
 
-    # ── Escrow: move coins from seller → Treasury escrow immediately ──
-    # We use admin_send which draws from Treasury's own keys; since users
-    # don't hold private keys server-side we implement escrow as:
-    #   "lock the UTXO by flagging it in the listing — settlement moves it
-    #    to buyer on webhook confirmation"
-    # On-chain escrow via real TX requires the seller's private key which
-    # only exists client-side (ML-DSA).  Instead we use a soft-escrow:
-    # the listing record IS the escrow commitment; we validate the seller
-    # still holds the coins at buy-time before accepting payment.
-    # This is the honest v1 approach (documented in the listing response).
+    # ── v2 escrow: listing starts 'funding' — it only becomes 'open'
+    # (buyable) after the seller sends the exact amount to the Escrow
+    # vault on-chain and sync_escrow() matches the confirmed deposit.
+    # Until then the coins never leave the seller's control and nobody
+    # can buy an unfunded listing.
     bal = chain.balance(seller_addr, asset)
     if bal < amount_units:
         coin_amt = _coin(amount_units)
@@ -262,12 +267,13 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
 
     lid = _listing_id()
     now = _now()
+    esc_addr = escrow_address(db)
     db.execute(
         "INSERT INTO market_listings"
         "(id,seller_uid,seller_addr,asset,amount,price_usd,status,created_ts,updated_ts)"
-        " VALUES(?,?,?,?,?,?,?,?,?)",
+        " VALUES(?,?,?,?,?,?,'funding',?,?)",
         (lid, seller_uid, seller_addr, asset, amount_units,
-         float(price), "open", now, now)
+         float(price), now, now)
     )
 
     return {
@@ -280,31 +286,104 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
         "tax_usd": float(tax_usd),
         "seller_net_usd": float(seller_net_usd),
         "tax_rate_pct": float(PLATFORM_TAX_RATE * 100),
-        "status": "open",
+        "status": "funding",
+        "escrow_address": esc_addr,
+        "escrow_amount_units": amount_units,
         "note": (
-            "Soft-escrow: coins remain in your wallet until a buyer completes "
-            "payment. Cancel any time while status=open."
+            "Send exactly the listed amount of " + asset + " to the escrow "
+            "address below from your wallet. The listing activates "
+            "automatically once the deposit confirms. Cancel before "
+            "funding costs nothing; cancelling after funding refunds "
+            "automatically."
         ),
     }
 
 
-def cancel_listing(db, seller_uid: str, listing_id: str) -> dict:
-    """Cancel an open listing.  Only the seller can cancel, and only while open."""
+def sync_escrow(db) -> dict:
+    """Match confirmed deposits into the Escrow vault to 'funding' listings.
+
+    A deposit UTXO (owner = escrow vault, unspent) is attributed to a
+    listing only when ALL of these hold:
+      - the funding tx has exactly ONE distinct input owner (the seller)
+      - that owner has a 'funding' listing with matching asset+amount
+      - exactly ONE such listing exists (ambiguous -> left for admin)
+
+    Idempotent: matched listings flip to 'open' so they never rematch.
+    """
+    w = admin_send.vault_wallet(_escrow_vault(db))
+    if not w:
+        return {"ok": False, "error": "no escrow vault configured"}
+    esc_addr = w["address"]
+    deposits = db.query(
+        "SELECT txid,vout,amount,asset FROM utxos"
+        " WHERE owner=? AND spent=0", (esc_addr,))
+    matched = 0
+    for d in deposits:
+        # who funded this escrow output? inputs of tx d.txid are marked
+        # spent_by=<txid> on their prevout rows — distinct owners = senders
+        senders = db.query(
+            "SELECT DISTINCT owner FROM utxos WHERE spent_by=?",
+            (d["txid"],))
+        if len(senders) != 1:
+            continue                      # multi-party tx — admin reviews
+        seller = senders[0]["owner"]
+        if seller == esc_addr:
+            continue                      # escrow change output, not a deposit
+        cands = db.query(
+            "SELECT id FROM market_listings"
+            " WHERE status='funding' AND seller_addr=? AND asset=?"
+            " AND amount=?", (seller, d["asset"], d["amount"]))
+        if len(cands) != 1:
+            continue                      # 0 or ambiguous — no guessing
+        cur = db.execute(
+            "UPDATE market_listings SET status='open',"
+            " escrow_txid=?, escrow_vout=?, updated_ts=?"
+            " WHERE id=? AND status='funding'",
+            (d["txid"], d["vout"], _now(), cands[0]["id"]))
+        if cur.rowcount:
+            matched += 1
+    return {"ok": True, "matched": matched,
+            "escrow_addr": esc_addr,
+            "escrow_utxos": len(deposits)}
+
+
+def cancel_listing(db, chain, seller_uid: str, listing_id: str) -> dict:
+    """Cancel a listing.  Only the seller can cancel.
+
+    - 'funding' (unpaid deposit yet): free cancel, nothing moved.
+    - 'open' (funded, escrowed): refund the escrowed coins back to the
+      seller automatically, then mark cancelled.  If the refund tx
+      fails the listing stays open so funds are never stranded silently.
+    """
     row = db.query_one(
         "SELECT * FROM market_listings WHERE id=?", (listing_id,))
     if not row:
         return {"ok": False, "error": "listing not found"}
     if row["seller_uid"] != seller_uid:
         return {"ok": False, "error": "not your listing"}
-    if row["status"] != "open":
+    if row["status"] not in ("funding", "open"):
         return {"ok": False,
                 "error": f"cannot cancel — listing is '{row['status']}'"}
 
+    if row["status"] == "open" and row["escrow_txid"]:
+        # funded — return the escrowed coins first
+        ref = admin_send.send(db, chain, _escrow_vault(db),
+                              row["seller_addr"], row["amount"], row["asset"])
+        if not ref.get("ok"):
+            return {"ok": False,
+                    "error": f"escrow refund failed: {ref.get('error')} — "
+                             "listing left open, try again or contact admin"}
+        db.execute(
+            "INSERT INTO events(kind,ref,amount,ts) VALUES('escrow_refund',"
+            "?,?,?)",
+            (listing_id, row["amount"], _now()))
+
     db.execute(
         "UPDATE market_listings SET status='cancelled', updated_ts=?"
-        " WHERE id=? AND status='open'",
+        " WHERE id=? AND status IN ('funding','open')",
         (_now(), listing_id))
-    return {"ok": True, "id": listing_id, "status": "cancelled"}
+    return {"ok": True, "id": listing_id, "status": "cancelled",
+            "refunded": row["status"] == "open"}
 
 
 def get_listings(db, asset: str = None, status: str = "open",
@@ -456,8 +535,11 @@ def settle_sale(db, chain, listing_id: str) -> dict:
     tax_usd     = (price_usd * PLATFORM_TAX_RATE).quantize(Decimal("0.0001"))
     net_usd     = (price_usd * SELLER_NET_RATE ).quantize(Decimal("0.0001"))
 
-    # ── Send asset from Treasury to buyer ────────────────────────────
-    send_res = admin_send.send(db, chain, TREASURY_ADDR, buyer_addr,
+    # ── Send asset from Escrow vault to buyer ─────────────────────────
+    # v2: the seller's coins are already sitting in the Escrow vault
+    # (funding deposit matched by sync_escrow).  Settlement just moves
+    # them escrow → buyer.  The seller keeps NOTHING extra — real escrow.
+    send_res = admin_send.send(db, chain, _escrow_vault(db), buyer_addr,
                                amount, asset)
     if not send_res.get("ok"):
         return {
@@ -517,7 +599,8 @@ def settle_sale(db, chain, listing_id: str) -> dict:
 def get_my_listings(db, uid: str) -> list:
     """All listings (any status) for a given seller uid."""
     rows = db.query(
-        "SELECT id,asset,amount,price_usd,status,buyer_addr,created_ts,updated_ts"
+        "SELECT id,asset,amount,price_usd,status,buyer_addr,created_ts,"
+        "updated_ts,escrow_txid,escrow_vout"
         " FROM market_listings WHERE seller_uid=?"
         " ORDER BY created_ts DESC LIMIT 200",
         (uid,))
@@ -525,7 +608,7 @@ def get_my_listings(db, uid: str) -> list:
     for r in rows:
         tax = round(r["price_usd"] * float(PLATFORM_TAX_RATE), 4)
         out.append({
-            **r,
+            **dict(r),
             "amount_coin": float(_coin(r["amount"])),
             "tax_usd":     tax,
             "seller_net_usd": round(r["price_usd"] - tax, 4),

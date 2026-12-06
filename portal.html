@@ -1966,10 +1966,17 @@ if($('createListingForm'))$('createListingForm').addEventListener('submit',async
     const r=await api('/market/list',{method:'POST',body:{asset,amount,price_usd}});
     if(!r.ok)throw new Error(r.error||'failed');
     box.className='rbox show';
-    box.innerHTML=`<div class="rl">✓ Listing posted</div>
+    const funded=r.status==='open';
+    box.innerHTML=`<div class="rl">${funded?'✓ Listing live':'⏳ Listing created — fund it to activate'}</div>
       <div class="rv">ID: ${esc(r.id)}</div>
-      <div style="margin-top:5px;color:var(--text-faint);font-size:11.5px">Ask: $${esc(r.price_usd)} · Tax: $${esc(r.tax_usd)} · You receive: $${esc(r.seller_net_usd)}</div>`;
-    toast('Listing posted','success');
+      <div style="margin-top:5px;color:var(--text-faint);font-size:11.5px">Ask: $${esc(r.price_usd)} · Tax: $${esc(r.tax_usd)} · You receive: $${esc(r.seller_net_usd)}</div>
+      ${funded?'':`<div style="margin-top:10px;padding:10px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--border);font-size:11.5px;line-height:1.7">
+        Send <b style="color:var(--green)">${esc(Number(r.amount).toFixed(6))} ${esc(asset)}</b> to the escrow address to activate:<br>
+        <span class="mono" style="color:var(--orange-soft);word-break:break-all">${esc(r.escrow_address||'')}</span><br>
+        <button class="btn btn-ghost btn-sm" style="margin-top:6px;padding:4px 10px;font-size:11px" onclick="copyText('${esc(r.escrow_address||'')}','Escrow address')">Copy address</button>
+        <div style="color:var(--text-faint);margin-top:4px">Use Wallet → Send ${esc(asset)}. The listing goes live automatically once the deposit confirms. Cancelling before funding is free; after funding it refunds automatically.</div>
+      </div>`}`;
+    toast(funded?'Listing live':'Listing created — fund to activate',funded?'success':'info',6000);
     $('listAmount').value='';$('listPrice').value='';
     $('listPreview').style.display='none';
     loadMyListings();
@@ -2020,17 +2027,21 @@ async function loadMyListings(){
     const rows=(r&&r.listings)||[];
     if(!$('myListingsBody'))return;
     if(!rows.length){$('myListingsBody').innerHTML='<tr><td colspan="5" style="color:var(--text-faint);padding:11px 14px">No listings yet</td></tr>';return;}
-    $('myListingsBody').innerHTML=rows.map(l=>`<tr>
+    $('myListingsBody').innerHTML=rows.map(l=>{
+      const stBadge=l.status==='funding'?'<span class="badge o">funding</span>':l.status==='open'?'<span class="badge g">open</span>':l.status==='sold'?'<span class="badge p">sold</span>':`<span class="badge">${esc(l.status)}</span>`;
+      const fundNote=l.status==='funding'?`<div style="font-size:10.5px;color:var(--text-faint);margin-top:3px">send ${esc(Number(l.amount_coin||0).toFixed(6))} ${esc(l.asset)} to escrow to activate</div>`:'';
+      return`<tr>
       <td><span class="badge ${l.asset==='PQB'?'g':'o'}">${esc(l.asset)}</span></td>
-      <td style="font-family:var(--font-m)">${esc(Number(l.amount_coin||0).toFixed(6))}</td>
+      <td style="font-family:var(--font-m)">${esc(Number(l.amount_coin||0).toFixed(6))}${fundNote}</td>
       <td style="font-family:var(--font-m)">$${esc(Number(l.price_usd).toFixed(4))}</td>
-      <td><span class="badge ${l.status==='open'?'g':l.status==='sold'?'p':''}">${esc(l.status)}</span></td>
-      <td>${l.status==='open'?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${esc(l.id)}')">Cancel</button>`:'—'}</td></tr>`).join('');
+      <td>${stBadge}</td>
+      <td>${(l.status==='funding'||l.status==='open')?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${esc(l.id)}')">Cancel</button>`:'—'}</td></tr>`;
+    }).join('');
   }catch(e){}
 }
 
 async function cancelListing(lid){
-  if(!confirm('Cancel this listing?'))return;
+  if(!confirm('Cancel this listing? Funded listings are refunded automatically.'))return;
   try{
     const r=await api('/market/listing/'+lid,{method:'DELETE'});
     if(!r.ok)throw new Error(r.error||'failed');
