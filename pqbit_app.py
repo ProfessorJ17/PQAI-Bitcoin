@@ -129,48 +129,46 @@ def create_app(db_path=None):
 
     # ---- CORS: the SPA is static-hosted (GitHub Pages) while the API
     # lives on the tunnel domain — browsers require explicit permission.
-    # Allowlist only; never '*', and only for this API's origins.
-    _ALLOWED_ORIGINS = {
-        "https://pqb.caimeo-ai.online",
-        "https://professorj17.github.io",
-        "https://professorj17.github.io/PQAI-Bitcoin",
-        "http://localhost:5000", "http://127.0.0.1:5000",
-        "http://localhost:5173", "http://127.0.0.1:5173",
-        "http://localhost:3000", "http://127.0.0.1:3000",
-    }
+    try:
+        from flask_cors import CORS
+        CORS(app, resources={r"/*": {
+            "origins": [
+                "https://professorj17.github.io",
+                "https://pqb.caimeo-ai.online",
+                "http://localhost:*",
+                "http://127.0.0.1:*"
+            ],
+            "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            "allow_headers": ["Authorization", "Content-Type", "X-Node-Token"],
+            "supports_credentials": True,
+            "max_age": 600
+        }})
+        app.logger.info("Flask-CORS initialized for app")
+    except ImportError:
+        # Fallback to manual headers if flask-cors is missing
+        _ALLOWED_ORIGINS = {
+            "https://pqb.caimeo-ai.online",
+            "https://professorj17.github.io",
+            "http://localhost:5000", "http://127.0.0.1:5000",
+            "http://localhost:5173", "http://127.0.0.1:5173",
+            "http://localhost:3000", "http://127.0.0.1:3000",
+        }
 
-    def _apply_cors_headers(resp, origin):
-        """Stamp CORS headers onto a response for an allowed origin."""
-        resp.headers["Access-Control-Allow-Origin"] = origin
-        resp.headers["Access-Control-Allow-Credentials"] = "true"
-        resp.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = (
-            "Authorization,Content-Type,X-Node-Token"
-        )
-        resp.headers["Access-Control-Max-Age"] = "600"
-        resp.headers["Vary"] = "Origin"
-        return resp
+        def _apply_cors_headers(resp, origin):
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Access-Control-Allow-Credentials"] = "true"
+            resp.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
+            resp.headers["Access-Control-Allow-Headers"] = "Authorization,Content-Type,X-Node-Token"
+            resp.headers["Access-Control-Max-Age"] = "600"
+            resp.headers["Vary"] = "Origin"
+            return resp
 
-    @app.before_request
-    def _cors_preflight():
-        """Answer OPTIONS preflight immediately — before any route or auth
-        handler runs. Without this Flask returns 405 for unrouted OPTIONS
-        and the after_request hook never fires, breaking cross-origin fetches
-        from professorj17.github.io."""
-        if request.method != "OPTIONS":
-            return None          # continue to normal route handler
-        origin = request.headers.get("Origin", "")
-        if origin not in _ALLOWED_ORIGINS:
-            return None          # not our origin — let Flask 405 naturally
-        resp = app.make_response(("", 204))
-        return _apply_cors_headers(resp, origin)
-
-    @app.after_request
-    def _cors(resp):
-        origin = request.headers.get("Origin", "")
-        if origin in _ALLOWED_ORIGINS:
-            _apply_cors_headers(resp, origin)
-        return resp
+        @app.after_request
+        def _cors(resp):
+            origin = request.headers.get("Origin", "")
+            if origin in _ALLOWED_ORIGINS:
+                _apply_cors_headers(resp, origin)
+            return resp
 
     @app.route("/health")
     def health():

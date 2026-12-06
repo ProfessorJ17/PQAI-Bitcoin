@@ -8,7 +8,7 @@
 <meta name="description" content="ℚ PQ-Bitcoin: a pure post-quantum cryptocurrency — ML-DSA signatures, ML-KEM encryption, Proof-of-Participation consensus, crypto-agile by design (PQAI).">
 <style>
   :root{
-    --bg:#030b07; --bg2:#05130c; --card:rgba(10,30,18,.55);
+    --bg:#000000; --bg2:#05130c; --card:rgba(10,30,18,.55);
     --border:rgba(71,133,89,.18); --neon:#478559; --cyan:#59a570;
     --text:#eafff4; --dim:#8fb8a3;
   }
@@ -46,9 +46,10 @@
     border-bottom:1px solid var(--border);
   }
   .brand{display:flex; align-items:center; gap:12px; text-decoration:none; color:var(--text)}
-  .brand svg{width:50px;height:50px;}
-  .brand b{font-size:1.15rem; letter-spacing:.5px}
+  .brand svg{width:64px;height:64px;}
+  .brand b{font-size:1.4rem; letter-spacing:.5px}
   .brand b span{color:var(--neon)}
+  .pq{color:var(--neon); font-size:1.2em; vertical-align:middle; margin-right:4px}
   .navlinks{display:flex; gap:26px}
   .navlinks a{color:var(--dim); text-decoration:none; font-size:.92rem; transition:color .2s}
   .navlinks a:hover{color:var(--neon)}
@@ -121,7 +122,7 @@
 <nav>
   <a class="brand" href="#top">
     <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <text x="50" y="75" text-anchor="middle" font-size="80" fill="#478559" font-family="serif" font-weight="bold">ℚ</text>
+      <text x="50" y="82" text-anchor="middle" font-size="100" fill="#478559" font-family="serif" font-weight="bold">ℚ</text>
     </svg>
     <b>PQ<span>-Bitcoin</span></b>
   </a>
@@ -136,7 +137,7 @@
 <header class="hero" id="top">
   <div class="wrap">
     <svg class="mark" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <text x="50" y="75" text-anchor="middle" font-size="80" fill="#478559" font-family="serif" font-weight="bold">ℚ</text>
+      <text x="50" y="82" text-anchor="middle" font-size="100" fill="#478559" font-family="serif" font-weight="bold">ℚ</text>
     </svg>
     <h1><span class="pq">ℚ</span> PQ-Bitcoin</h1>
     <p class="sub">Money built for the post-quantum era — <b>pure PQ, no hybrid fallback</b>.
