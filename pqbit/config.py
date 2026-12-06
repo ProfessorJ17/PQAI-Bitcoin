@@ -42,6 +42,7 @@ GENESIS_ALLOCATIONS = {
     "Creator":  653_110 * COIN,
     "Treasury": 2_000_000 * COIN,
     "Pool":     1_000_000 * COIN,
+    "Escrow":          0,                  # marketplace escrow vault (no premine)
 }
 GENESIS_RHD = {                            # Rhodium tokens seeded to Treasury
     "Treasury": 7_700 * COIN,

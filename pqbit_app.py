@@ -133,14 +133,19 @@ def create_app(db_path=None):
         threading.Thread(target=_sync_loop,
                          args=(app, chain, db), daemon=True).start()
 
-    # ---- BTC deposit scanner (every 60s) ----
+    # ---- BTC deposit scanner + marketplace escrow matcher (every 30s) ----
+    from pqbit import marketplace as _mkt_sync
     def _btc_loop():
         while True:
             try:
                 btc_rails.scan_deposits(db, chain)
             except Exception:
                 pass
-            time.sleep(60)
+            try:
+                _mkt_sync.sync_escrow(db)
+            except Exception:
+                pass
+            time.sleep(30)
     threading.Thread(target=_btc_loop, daemon=True).start()
 
     app.register_blueprint(pqbit_bp)

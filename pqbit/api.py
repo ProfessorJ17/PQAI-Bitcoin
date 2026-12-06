@@ -617,8 +617,8 @@ def market_list():
 @bp.delete("/market/listing/<lid>")
 @auth.verify_token
 def market_cancel(lid):
-    """Cancel your own open listing."""
-    res = _mkt.cancel_listing(_db(), g.uid, lid)
+    """Cancel your own listing (funding = free, open = auto-refund)."""
+    res = _mkt.cancel_listing(_db(), _chain(), g.uid, lid)
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
@@ -646,6 +646,9 @@ def market_buy(lid):
     listing = _mkt.get_listing(db, lid)
     if not listing:
         return jsonify({"ok": False, "error": "listing not found"}), 404
+    # Only funded ('open') listings are buyable — 'funding' listings
+    # haven't deposited to escrow yet.  get_listing returns any status,
+    # so enforce here explicitly.
     if listing["status"] != "open":
         return jsonify({"ok": False,
                         "error": f"listing is {listing['status']} — unavailable"}), 409

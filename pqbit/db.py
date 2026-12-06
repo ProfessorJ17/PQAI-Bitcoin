@@ -157,6 +157,8 @@ CREATE TABLE IF NOT EXISTS market_listings (
     buyer_uid   TEXT,
     buyer_addr  TEXT,
     stripe_session TEXT,                     -- Stripe checkout session id
+    escrow_txid  TEXT,                       -- funding deposit txid (v2 escrow)
+    escrow_vout  INTEGER,                    -- funding deposit vout
     created_ts  INTEGER NOT NULL,
     updated_ts  INTEGER NOT NULL
 );
@@ -199,6 +201,15 @@ class DB:
         self.conn.execute("PRAGMA synchronous=NORMAL")
         with self._lock:
             self.conn.executescript(SCHEMA)
+            # lightweight column migrations for pre-existing DBs —
+            # CREATE TABLE IF NOT EXISTS never alters old tables
+            cols = {r[1] for r in self.conn.execute(
+                "PRAGMA table_info(market_listings)")}
+            for col, ddl in (("escrow_txid", "TEXT"),
+                             ("escrow_vout", "INTEGER")):
+                if col not in cols:
+                    self.conn.execute(
+                        f"ALTER TABLE market_listings ADD COLUMN {col} {ddl}")
             self.conn.commit()
 
     # -- helpers ---------------------------------------------------------
