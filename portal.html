@@ -642,11 +642,15 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
                 <button class="btn btn-ghost btn-sm" onclick="btcCopyAddr()">Copy BTC address</button>
               </div>
               <div id="btcQuoteOut" style="margin-top:10px;font-size:12.5px"></div>
+              <div id="btcIntentBox" style="display:none;margin-top:10px">
+                <button class="btn btn-green btn-sm" onclick="btcRegisterIntent()">I've sent it — match without memo</button>
+                <div id="btcIntentStatus" style="margin-top:8px;font-size:11.5px"></div>
+              </div>
               <div id="btcInstructions" style="display:none;margin-top:10px;padding:10px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--border);font-size:11.5px;line-height:1.6">
                 Send BTC to treasury address<br>
                 <span class="mono" style="color:var(--orange-soft);word-break:break-all" id="btcTreasury">—</span><br>
-                Add OP_RETURN memo: <span class="mono" style="color:var(--green)" id="btcMemo">—</span><br>
-                <span style="color:var(--text-faint)">PQB is sent to your registered wallet after <span id="btcConfs">2</span> confirmations. The BTC treasury address is receive-only — funds are never spent from it.</span>
+                <span id="btcMemoLine">Add OP_RETURN memo: <span class="mono" style="color:var(--green)" id="btcMemo">—</span><br></span>
+                <span style="color:var(--text-faint)">No memo needed if you registered a match above — or add memo <span class="mono">pqbc:<your address></span>. PQB is sent to your wallet after <span id="btcConfs">2</span> confirmations. The BTC treasury address is receive-only — funds are never spent from it.</span>
               </div>
             </div>
           </div>
@@ -1870,7 +1874,42 @@ async function btcQuote(){
       <div class="kv" style="padding:3px 0"><span class="k">You receive</span><span class="v" style="color:var(--green)">${Number(q.pqb).toFixed(6)} PQB</span></div>
       <div style="font-size:10.5px;color:var(--text-faint);margin-top:4px">Rate: live BTC/USD × $${Number(state.rate&&state.rate.pqb_usd||0.005).toFixed(5)}/PQB · credited after ${(state.btcDeposit&&state.btcDeposit.confirmations)||2} confirmations</div>`;
     $('btcInstructions').style.display='block';
+    $('btcIntentBox').style.display='block';
+    state._btcSats=sat;
+    btcPollIntents();
   }catch(e){out.innerHTML=`<span style="color:var(--red)">${esc(e.message)}</span>`;}
+}
+async function btcRegisterIntent(){
+  const sat=state._btcSats;
+  if(!sat){toast('Get a quote first','error');return;}
+  const st=$('btcIntentStatus');st.innerHTML='<span style="color:var(--text-faint)">registering…</span>';
+  try{
+    const r=await api('/btc/intent',{method:'POST',body:{satoshis:sat}});
+    if(!r.ok)throw new Error(r.error||'failed');
+    st.innerHTML=`<span style="color:var(--green)">✓ Match registered for ${sat.toLocaleString()} sats — send exactly that amount within the hour, no memo needed.</span>`;
+    toast('BTC match registered','success');
+    btcPollIntents();
+  }catch(e){st.innerHTML=`<span style="color:var(--red)">${esc(e.message)}</span>`;}
+}
+async function btcPollIntents(){
+  if(!currentUser)return;
+  try{
+    const r=await api('/btc/intents');
+    const intents=(r&&r.intents)||[];
+    const st=$('btcIntentStatus');if(!st)return;
+    const open=intents.find(i=>i.status==='open');
+    const matched=intents.find(i=>i.status==='matched');
+    if(matched){
+      st.innerHTML=`<span style="color:var(--green)">✓ Deposit matched! ${Number(matched.satoshis).toLocaleString()} sats → PQB sent. BTC tx: <span class="mono">${esc(truncHash(matched.matched_txid))}</span></span>`;
+      loadWallet&&loadWallet();
+      return;
+    }
+    if(open){
+      const mins=Math.max(0,Math.round((open.expires_ts-Date.now()/1000)/60));
+      st.innerHTML=`<span style="color:var(--orange-soft)">⏳ Waiting for ${Number(open.satoshis).toLocaleString()} sats — ${mins}m left</span>`;
+      setTimeout(btcPollIntents,30000);
+    }
+  }catch(e){}
 }
 
 function updateSellSuggest(){

@@ -436,6 +436,19 @@ def settle_sale(db, chain, listing_id: str) -> dict:
         return {"ok": False,
                 "error": f"listing status is '{row['status']}' — cannot settle"}
 
+    # Re-verify the seller still holds the coins — soft-escrow means they
+    # could have listed, then spent/transferred the UTXOs before payment
+    # settled.  Without this check the platform would pay out coins the
+    # seller no longer owns.
+    if chain.balance(row["seller_addr"], row["asset"]) < row["amount"]:
+        db.execute(
+            "UPDATE market_listings SET status='settle_failed',"
+            " updated_ts=? WHERE id=? AND status IN ('open','reserved')",
+            (_now(), listing_id))
+        return {"ok": False,
+                "error": "seller no longer holds the listed coins — "
+                         "listing voided"}
+
     buyer_addr  = row["buyer_addr"]
     asset       = row["asset"]
     amount      = row["amount"]          # base units

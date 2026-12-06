@@ -12,6 +12,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 
@@ -235,9 +236,25 @@ def p2p_snapshot():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+_tx_hits: dict = {}
+
+
 @bp.post("/tx")
 def p2p_tx():
     """Peer-submitted tx — same admission rules as /tx/send."""
+    # Rate-limit: this endpoint is unauthenticated (peers relay txs), and
+    # consensus validation runs expensive ML-DSA signature checks, so an
+    # open flood would be a CPU DoS. 60/min per IP is generous for real
+    # relay traffic.
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    now = time.time()
+    hits = [t for t in _tx_hits.get(ip, []) if now - t < 60]
+    if len(hits) >= 60:
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    hits.append(now)
+    _tx_hits[ip] = hits
+    if len(_tx_hits) > 10000:
+        _tx_hits.clear()
     data = request.get_json(silent=True) or {}
     tx = data.get("tx") or data
     r = _chain().accept_tx(tx)
