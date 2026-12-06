@@ -124,6 +124,45 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- ── P2P Marketplace ──────────────────────────────────────────────────
+-- A listing is an escrow commitment: seller locks coins on creation,
+-- buyer pays USD via Stripe, we take 33.01% tax to Treasury, seller
+-- gets 66.99% of face value as PQB (oracle price) or direct on-chain.
+CREATE TABLE IF NOT EXISTS market_listings (
+    id          TEXT PRIMARY KEY,            -- uuid4 hex, used in URLs
+    seller_uid  TEXT NOT NULL,               -- Firebase UID
+    seller_addr TEXT NOT NULL,               -- on-chain PQB/RHD address
+    asset       TEXT NOT NULL,               -- 'PQB' or 'RHD'
+    amount      INTEGER NOT NULL,            -- base units of asset
+    price_usd   REAL NOT NULL,               -- total ask price in USD
+    status      TEXT NOT NULL DEFAULT 'open',-- open|reserved|sold|cancelled
+    buyer_uid   TEXT,
+    buyer_addr  TEXT,
+    stripe_session TEXT,                     -- Stripe checkout session id
+    created_ts  INTEGER NOT NULL,
+    updated_ts  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mkt_status  ON market_listings(status, created_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_mkt_seller  ON market_listings(seller_uid);
+
+-- Completed sale record — immutable audit trail
+CREATE TABLE IF NOT EXISTS market_sales (
+    id              TEXT PRIMARY KEY,        -- same as listing id
+    asset           TEXT NOT NULL,
+    amount          INTEGER NOT NULL,        -- base units transferred to buyer
+    price_usd       REAL NOT NULL,           -- gross buyer paid (USD)
+    tax_usd         REAL NOT NULL,           -- 33.01% kept as Treasury revenue
+    seller_net_usd  REAL NOT NULL,           -- 66.99% — what seller receives
+    seller_uid      TEXT NOT NULL,
+    seller_addr     TEXT NOT NULL,
+    buyer_uid       TEXT NOT NULL,
+    buyer_addr      TEXT NOT NULL,
+    seller_txid     TEXT,                    -- on-chain: escrow→buyer
+    tax_txid        TEXT,                    -- on-chain: escrow→Treasury (tax)
+    stripe_session  TEXT,
+    ts              INTEGER NOT NULL
+);
 """
 
 
