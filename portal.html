@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PQ-Bitcoin — Portal</title>
-<meta name="description" content="PQ-Bitcoin Portal — post-quantum money secured by ML-DSA.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 28 9v14l-12 7L4 23V9z' fill='none' stroke='%2300c853' stroke-width='2'/%3E%3Ctext x='16' y='21' font-family='monospace' font-size='11' fill='%2300c853' text-anchor='middle'%3EPQ%3C/text%3E%3C/svg%3E">
+<title>PQB — PostQuantumBitcoin</title>
+<meta name="description" content="PQB PostQuantumBitcoin — post-quantum money secured by ML-DSA. Wallet, mining, marketplace, explorer.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='15' r='11' fill='none' stroke='%2300c853' stroke-width='2'/%3E%3Ctext x='16' y='20' font-family='serif' font-size='16' font-weight='bold' fill='%2300c853' text-anchor='middle'%3E%F0%9D%95%BC%3C/text%3E%3Cline x1='20' y1='22' x2='24' y2='27' stroke='%2300c853' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
@@ -313,12 +313,18 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 <!-- ══════════════════════ TOP NAV ══════════════════════ -->
 <nav class="topnav">
   <a class="brand" href="#" onclick="return false">
-    <svg viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M16 2 28 9v14l-12 7L4 23V9z" fill="rgba(0,200,83,.07)" stroke="#00c853" stroke-width="1.8" stroke-linejoin="round"/>
-      <path d="M11 21V11h4.4c2 0 3.5 1.3 3.5 3 0 1.4-.9 2.4-2.1 2.8l2.3 4.7h-2l-2.1-4.2H13v4.2H11zm2.1-5.8h1.9c1.1 0 1.8-.6 1.8-1.5s-.7-1.5-1.8-1.5H13v3z" fill="#00c853"/>
-      <circle cx="28" cy="9" r="2.2" fill="#f7931a"/>
+    <svg viewBox="0 0 36 36" width="36" height="36" aria-label="PQB" aria-hidden="true">
+      <!-- Double-struck Q — circle with tail, two vertical strokes inside -->
+      <circle cx="17" cy="16" r="12" fill="none" stroke="#00c853" stroke-width="2.2"/>
+      <!-- Double vertical strokes (double-struck style) -->
+      <line x1="13" y1="10" x2="13" y2="22" stroke="#00c853" stroke-width="2" stroke-linecap="round"/>
+      <line x1="17" y1="10" x2="17" y2="22" stroke="#00c853" stroke-width="2" stroke-linecap="round"/>
+      <!-- Horizontal cross-bar -->
+      <line x1="13" y1="17" x2="17" y2="17" stroke="#00c853" stroke-width="1.6" stroke-linecap="round"/>
+      <!-- Q tail -->
+      <line x1="22" y1="23" x2="27" y2="29" stroke="#f7931a" stroke-width="2.5" stroke-linecap="round"/>
     </svg>
-    <span class="brand-name">PQ-Bitcoin<small>Post-Quantum Money</small></span>
+    <span class="brand-name">PQB<small>PostQuantumBitcoin</small></span>
   </a>
   <div class="nav-right">
     <span class="node-pill" id="nodePill"><span class="dot"></span><span id="nodeId">connecting…</span></span>
@@ -829,10 +835,11 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 <footer>
   <span>PQ-Bitcoin · ML-DSA · ML-KEM-768 · SHA3 · Proof-of-Participation</span>
   <div class="flinks">
-    <a href="https://github.com/ProfessorJ17/PQAI-Bitcoin" target="_blank" rel="noopener">Whitepaper / Repo</a>
-    <a id="fExplorer" href="#" target="_blank" rel="noopener">Explorer</a>
-    <a id="fHealth" href="#" target="_blank" rel="noopener">Health</a>
+    <a href="https://github.com/ProfessorJ17/PQAI-Bitcoin/blob/main/whitepaper.md" target="_blank" rel="noopener">Whitepaper</a>
+    <a href="https://professorj17.github.io/PQAI-Bitcoin/explorer/" target="_blank" rel="noopener">Explorer</a>
+    <a href="https://pqb.caimeo-ai.online/api/pqbit/health" target="_blank" rel="noopener">Health</a>
     <a href="https://pqb.caimeo-ai.online/PQBMiner.exe" target="_blank" rel="noopener">PQBMiner.exe</a>
+    <a href="https://github.com/ProfessorJ17/PQAI-Bitcoin" target="_blank" rel="noopener">GitHub</a>
   </div>
 </footer>
 
@@ -849,9 +856,9 @@ const API_ORIGIN = IS_STATIC
   ? 'https://pqb.caimeo-ai.online'
   : (location.origin && location.origin !== 'null' ? location.origin : 'https://pqb.caimeo-ai.online');
 const API = API_ORIGIN + '/api/pqbit';
-document.getElementById('fExplorer').href = API_ORIGIN + '/explorer/';
-document.getElementById('fHealth').href = API + '/health';
-document.getElementById('fullExplorerLink').href = API_ORIGIN + '/explorer/';
+// All footer/explorer links are hardcoded to real URLs — no dynamic assignment needed
+if(document.getElementById('fullExplorerLink'))
+  document.getElementById('fullExplorerLink').href='https://professorj17.github.io/PQAI-Bitcoin/explorer/';
 
 // ── SHA3-256 (Keccak-f[1600]) ───────────────────────────────────────
 const K_RC=[0x0000000000000001n,0x0000000000008082n,0x800000000000808an,0x8000000080008000n,0x000000000000808bn,0x0000000080000001n,0x8000000080008081n,0x8000000000008009n,0x000000000000008an,0x0000000000000088n,0x0000000080008009n,0x000000008000000an,0x000000008000808bn,0x800000000000008bn,0x8000000000008089n,0x8000000000008003n,0x8000000000008002n,0x8000000000000080n,0x000000000000800an,0x800000008000000an,0x8000000080008081n,0x8000000000008080n,0x0000000080000001n,0x8000000080008008n];
