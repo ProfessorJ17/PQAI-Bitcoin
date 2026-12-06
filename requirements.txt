@@ -13,6 +13,7 @@ ecdsa
 falcon
 firebase-admin
 flask
+flask-cors
 Flask-SocketIO
 google-api-core
 google-auth
