@@ -539,9 +539,12 @@ def market_listings():
     status = request.args.get("status", "open")
     limit  = min(int(request.args.get("limit",  50)), 200)
     offset = int(request.args.get("offset", 0))
+    sort   = request.args.get("sort", "official")
+    if sort not in ("official", "price", "newest"):
+        sort = "official"
     rows = _mkt.get_listings(_db(), asset=asset, status=status,
-                             limit=limit, offset=offset)
-    return jsonify({"ok": True, "listings": rows,
+                             limit=limit, offset=offset, sort=sort)
+    return jsonify({"ok": True, "listings": rows, "sort": sort,
                     "tax_rate_pct": 3.301, "count": len(rows)})
 
 
@@ -695,6 +698,9 @@ def market_price_suggested():
     asset  = request.args.get("asset", "PQB").upper()
     oracle = stripe_pay.pqb_usd_price()
     data   = _mkt.suggested_price(_db(), oracle, asset)
+    # Live market price: windowed VWAP of recent sales, floored at the
+    # oracle (starting) price. Advisory feed — consensus never reads it.
+    data["market"] = _mkt.market_price(_db(), asset, oracle)
     return jsonify({"ok": True, "asset": asset, **data})
 
 

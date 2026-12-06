@@ -120,6 +120,83 @@ def suggested_price(db, pqb_oracle_usd: float,
         ),
     }
 
+
+# ── Market price (windowed VWAP) ─────────────────────────────────────
+# Live market price = volume-weighted average price of recent confirmed
+# marketplace sales:
+#
+#   vwap = Σ(price_usd) / Σ(amount_coin)
+#
+# over the trailing 24h window (max 50 most recent sales), computed with
+# Decimal arithmetic — amounts are 1e12-base-unit integers, so float math
+# would silently lose precision.
+#
+# Guards:
+#   - fewer than VWAP_MIN_TRADES sales, or window volume below
+#     VWAP_MIN_VOLUME_USD  →  fall back to the oracle reference price and
+#     label source='oracle' so the UI can say which price is shown.
+#   - hard floor at the oracle price: the market price can rise or fall
+#     with trading but NEVER below the configured starting price.
+#
+# This is a display/valuation feed only — Chain consensus never reads it,
+# so price movement cannot affect ledger determinism.
+
+VWAP_WINDOW_SECONDS = 24 * 3600
+VWAP_MAX_TRADES     = 50
+VWAP_MIN_TRADES     = 3
+VWAP_MIN_VOLUME_USD = Decimal("10")
+
+
+def market_price(db, asset: str = "PQB", oracle_usd: float = 0.005) -> dict:
+    """Return the live market price for `asset`.
+
+    {market_usd, source: 'vwap'|'oracle', window_trades,
+     window_volume_usd, window_coins, oracle_floor, formula, note}
+    """
+    oracle = Decimal(str(oracle_usd or 0.005))
+    cutoff = int(time.time()) - VWAP_WINDOW_SECONDS
+    rows = db.query(
+        "SELECT price_usd, amount FROM market_sales"
+        " WHERE asset=? AND ts>=? ORDER BY ts DESC LIMIT ?",
+        (asset, cutoff, VWAP_MAX_TRADES))
+    trades = len(rows)
+    vol   = sum((Decimal(str(r["price_usd"])) for r in rows), Decimal(0))
+    coins = sum((Decimal(r["amount"]) / Decimal(config.COIN)
+                 for r in rows), Decimal(0))
+    base = {
+        "oracle_floor":       float(oracle),
+        "window_hours":       24,
+        "window_trades":      trades,
+        "window_volume_usd":  float(vol),
+        "window_coins":       float(coins),
+        "formula":            "Σ price_usd / Σ amount_coin, trailing 24h (≤50 sales)",
+    }
+    if trades < VWAP_MIN_TRADES or vol < VWAP_MIN_VOLUME_USD or coins <= 0:
+        return {**base, "market_usd": float(oracle), "source": "oracle",
+                "note": "thin trading — showing reference price"}
+    vwap = vol / coins
+    px   = max(vwap, oracle)          # hard floor: never below start price
+    return {**base, "market_usd": float(px), "source": "vwap",
+            "vwap_raw_usd": float(vwap),
+            "note": "volume-weighted average of recent marketplace sales"}
+
+
+# ── Official-listing detection ───────────────────────────────────────
+_OFFICIAL_CACHE: dict = {}
+
+
+def _is_official(seller_uid: str) -> bool:
+    """Admin/official seller = Firebase admin claim (cached per process)."""
+    if seller_uid in _OFFICIAL_CACHE:
+        return _OFFICIAL_CACHE[seller_uid]
+    try:
+        from . import auth as _auth
+        ok = bool(_auth.is_admin(seller_uid))
+    except Exception:
+        ok = False
+    _OFFICIAL_CACHE[seller_uid] = ok
+    return ok
+
 # ── Internal helpers ─────────────────────────────────────────────────
 
 def _coin(base_units: int) -> Decimal:
@@ -231,8 +308,15 @@ def cancel_listing(db, seller_uid: str, listing_id: str) -> dict:
 
 
 def get_listings(db, asset: str = None, status: str = "open",
-                 limit: int = 50, offset: int = 0) -> list:
-    """Return open (or filtered) listings, newest first."""
+                 limit: int = 50, offset: int = 0,
+                 sort: str = "official") -> list:
+    """Return listings with deterministic ordering.
+
+    sort='official' (default): admin/official listings first, then by
+    unit price ascending — like an exchange's official book then the
+    open market.  sort='price': pure best-price.  sort='newest': newest
+    first.  Ties break on created_ts then id so pagination is stable.
+    """
     params: list = []
     clauses = ["status=?"]
     params.append(status)
@@ -240,31 +324,40 @@ def get_listings(db, asset: str = None, status: str = "open",
         clauses.append("asset=?")
         params.append(asset)
     where = " AND ".join(clauses)
-    params += [limit, offset]
     rows = db.query(
-        f"SELECT id,seller_addr,asset,amount,price_usd,status,created_ts"
+        f"SELECT id,seller_uid,seller_addr,asset,amount,price_usd,status,created_ts"
         f" FROM market_listings WHERE {where}"
-        f" ORDER BY created_ts DESC LIMIT ? OFFSET ?",
-        params)
+        f" ORDER BY created_ts DESC LIMIT 1000", params)
     out = []
     for r in rows:
         tax    = round(r["price_usd"] * float(PLATFORM_TAX_RATE), 4)
         net    = round(r["price_usd"] - tax, 4)
         coin   = float(_coin(r["amount"]))
+        unit   = r["price_usd"] / coin if coin else 0.0
         out.append({
             "id":           r["id"],
+            "seller_uid":   r["seller_uid"],
             "seller_addr":  r["seller_addr"],
             "asset":        r["asset"],
             "amount":       coin,
             "amount_units": r["amount"],
             "price_usd":    r["price_usd"],
+            "unit_price_usd": round(unit, 8),
+            "official":     _is_official(r["seller_uid"]),
             "tax_usd":      tax,
             "seller_net_usd": net,
             "tax_rate_pct": float(PLATFORM_TAX_RATE * 100),
             "status":       r["status"],
             "created_ts":   r["created_ts"],
         })
-    return out
+    if sort == "price":
+        out.sort(key=lambda l: (l["unit_price_usd"], l["created_ts"], l["id"]))
+    elif sort == "newest":
+        out.sort(key=lambda l: (-l["created_ts"], l["id"]))
+    else:  # official: official first, then best unit price
+        out.sort(key=lambda l: (not l["official"],
+                                l["unit_price_usd"], l["created_ts"], l["id"]))
+    return out[offset:offset + limit]
 
 
 def get_listing(db, listing_id: str) -> dict | None:

@@ -429,7 +429,7 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
   <div class="kpi-row" id="kpiRow">
     <div class="kpi g"><div class="kpi-label">PQB Balance</div><div class="kpi-val g skel skel-line" id="kpiPQB" style="height:24px;width:60%"></div><div class="kpi-foot">post-quantum coins</div></div>
     <div class="kpi o"><div class="kpi-label">RHD Balance</div><div class="kpi-val o skel skel-line" id="kpiRHD" style="height:24px;width:60%"></div><div class="kpi-foot">rhodium voucher asset</div></div>
-    <div class="kpi p"><div class="kpi-label">PQB Price</div><div class="kpi-val p skel skel-line" id="kpiPrice" style="height:24px;width:60%"></div><div class="kpi-foot">USD oracle</div></div>
+    <div class="kpi p"><div class="kpi-label">PQB Price</div><div class="kpi-val p skel skel-line" id="kpiPrice" style="height:24px;width:60%"></div><div class="kpi-foot" id="kpiPriceFoot">USD oracle</div></div>
     <div class="kpi b"><div class="kpi-label">Voucher Credit</div><div class="kpi-val skel skel-line" id="kpiCredit" style="height:24px;width:60%"></div><div class="kpi-foot">auto-applied at checkout</div></div>
   </div>
 
@@ -652,6 +652,11 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
             <option value="">All assets</option>
             <option value="PQB">PQB only</option>
             <option value="RHD">RHD only</option>
+          </select>
+          <select id="mktSort" onchange="loadP2PListings()" style="padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:12.5px">
+            <option value="official">Official first · Best price</option>
+            <option value="price">Lowest price</option>
+            <option value="newest">Newest</option>
           </select>
         </div>
         <button class="btn btn-ghost btn-sm" onclick="loadP2PListings()">↻ Refresh</button>
@@ -1284,8 +1289,9 @@ function switchTab(name){
 
 // ── Ticker ───────────────────────────────────────────────────────────
 async function refreshTicker(){
-  const[stats,rate,epoch,mempool]=await Promise.all([
+  const[stats,rate,epoch,mempool,mktPrice]=await Promise.all([
     pubGet('/chain/stats'),pubGet('/market/rate'),pubGet('/epochs/current'),pubGet('/mempool'),
+    pubGet('/market/price?asset=PQB'),
   ]);
   if(stats&&stats.ok!==false){
     state.stats=stats;
@@ -1296,12 +1302,17 @@ async function refreshTicker(){
   }
   if(rate&&rate.ok!==false){
     state.rate=rate;
-    const p=rate.pqb_usd;
+    // Live market price (VWAP of recent sales) floored at the oracle —
+    // falls back to oracle automatically while trading is thin.
+    const m=mktPrice&&mktPrice.market;
+    const p=(m&&m.market_usd)||rate.pqb_usd;
+    const src=(m&&m.source==='vwap')?'market VWAP':'reference';
     $('tkPrice').innerHTML=p?`$${Number(p).toFixed(5)} <span class="unit">USD</span>`:'—';
     updatePqbEstimate();
     if($('kpiPrice'))$('kpiPrice').innerHTML=`<span style="color:var(--purple-soft)">$${Number(p||0).toFixed(5)}</span>`;
+    if($('kpiPriceFoot'))$('kpiPriceFoot').textContent=src;
     if($('pqbPriceBadge'))$('pqbPriceBadge').textContent='$'+Number(p||0).toFixed(5);
-    if($('pqbPriceDisplay'))$('pqbPriceDisplay').innerHTML=`$${Number(p||0).toFixed(5)} <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ PQB</span>`;
+    if($('pqbPriceDisplay'))$('pqbPriceDisplay').innerHTML=`$${Number(p||0).toFixed(5)} <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ PQB · ${src}</span>`;
   }
   if(epoch&&epoch.ok!==false){
     const left=epoch.seconds_left||0;
@@ -1784,12 +1795,16 @@ async function loadMarketStats(){
       if($('mktVolume'))$('mktVolume').textContent=stats.gross_usd?'$'+Number(stats.gross_usd).toFixed(2):'$0.00';
     }
     if(price&&price.ok!==false){
-      const s=price.suggested_usd;
-      if($('mktSuggestPrice'))$('mktSuggestPrice').textContent=s?'$'+Number(s).toFixed(6):'—';
-      if($('sellSuggestPQB'))$('sellSuggestPQB').textContent=s?'$'+Number(s).toFixed(6):'—';
+      const m=price.market||{};
+      const mktPx=(m.source==='vwap'&&m.market_usd)?m.market_usd:price.suggested_usd;
+      const srcLabel=m.source==='vwap'
+        ?`VWAP · ${m.window_trades||0} trades / 24h`
+        :`reference $${Number(price.oracle_floor||0).toFixed(6)} (thin trading)`;
+      if($('mktSuggestPrice'))$('mktSuggestPrice').textContent=mktPx?'$'+Number(mktPx).toFixed(6):'—';
+      if($('sellSuggestPQB'))$('sellSuggestPQB').textContent=mktPx?'$'+Number(mktPx).toFixed(6):'—';
       if($('sellSuggestNote'))$('sellSuggestNote').textContent=
-        `Volume 30d: $${Number(price.volume_30d_usd||0).toFixed(2)} · decay: ${Number(price.decay_factor||1).toFixed(3)} · oracle floor: $${Number(price.oracle_floor||0).toFixed(6)}`;
-      state.suggestedPrice=s||null;
+        `${srcLabel} · volume 30d: $${Number(price.volume_30d_usd||0).toFixed(2)} · floor: $${Number(price.oracle_floor||0).toFixed(6)}`;
+      state.suggestedPrice=mktPx||null;
     }
   }catch(e){}
 }
@@ -1805,9 +1820,13 @@ function updateSellSuggest(){
   const asset=($('listAsset')&&$('listAsset').value)||'PQB';
   pubGet('/market/price?asset='+asset).then(r=>{
     if(!r||r.ok===false)return;
-    const s=r.suggested_usd;
+    const m=r.market||{};
+    const s=(m.source==='vwap'&&m.market_usd)?m.market_usd:r.suggested_usd;
     if($('sellSuggestPQB'))$('sellSuggestPQB').textContent=s?'$'+Number(s).toFixed(6):'—';
     if($('sellSuggestRHD'))$('sellSuggestRHD').textContent='/ '+asset;
+    if($('sellSuggestNote'))$('sellSuggestNote').textContent=
+      m.source==='vwap'?`Market VWAP · ${m.window_trades||0} trades/24h · floor $${Number(r.oracle_floor||0).toFixed(6)}`
+        :`Reference price (thin trading) · floor $${Number(r.oracle_floor||0).toFixed(6)}`;
     state.suggestedPrice=s||null;
   }).catch(()=>{});
   updateListingPreview();
@@ -1867,7 +1886,9 @@ if($('createListingForm'))$('createListingForm').addEventListener('submit',async
 
 async function loadP2PListings(){
   const asset=($('mktFilterAsset')&&$('mktFilterAsset').value)||'';
-  const url='/market/listings'+(asset?'?asset='+asset:'');
+  const sort=($('mktSort')&&$('mktSort').value)||'official';
+  const sep=asset?'&':'?';
+  const url='/market/listings?sort='+sort+(asset?sep+'asset='+asset:'');
   $('p2pListingsBody').innerHTML='<tr><td colspan="9" style="color:var(--text-faint);padding:14px">Loading…</td></tr>';
   try{
     const r=await pubGet(url);
@@ -1880,7 +1901,7 @@ async function loadP2PListings(){
       const perUnit=(l.price_usd/l.amount).toFixed(6);
       const isMine=currentUser&&l.seller_uid===currentUser.uid;
       return`<tr>
-        <td><span class="badge ${l.asset==='PQB'?'g':'o'}">${esc(l.asset)}</span></td>
+        <td><span class="badge ${l.asset==='PQB'?'g':'o'}">${esc(l.asset)}</span>${l.official?' <span class="badge p" style="font-size:9px" title="Official listing">★ Official</span>':''}</td>
         <td style="color:var(--green);font-family:var(--font-m)">${esc(Number(l.amount).toFixed(6))}</td>
         <td style="color:var(--orange);font-family:var(--font-m)">$${esc(Number(l.price_usd).toFixed(4))}</td>
         <td style="font-family:var(--font-m);color:var(--text-dim)">$${esc(perUnit)}</td>
