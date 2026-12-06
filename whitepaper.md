@@ -84,6 +84,50 @@ trade-off: **if a primitive is not post-quantum, it does not sign money.**
 | Sovereign custody | Client-held keys; ledger verifies, never custodies |
 | Fair launch economics | Fixed cap, flat emission, published premine |
 
+### 1.3a Transport PQ vs. ledger PQ — why "post-quantum ready" is not one thing
+
+A public example makes the distinction concrete. X Money (X Corp., 2025)
+announced browser connections "post-quantum ready": TLS 1.3 only,
+`X25519MLKEM-768` hybrid key exchange, and P-384 certificates aligned
+with interim NSA CNSA 2.0 guidance. That is real, competent work — and
+it is also *hybrid and transport-scoped*. The layers break down as:
+
+| Layer | X Money (announced) | PQB |
+|---|---|---|
+| Session confidentiality (recorded traffic) | ML-KEM-768 hybrid — genuine PQ protection against harvest-now-decrypt-later | TLS 1.3 today; hybrid PQ key exchange is a drop-in upgrade, not a redesign |
+| Session/server authentication | P-384 ECDSA certificates — **classical**; P-384 is the NSA's interim pick precisely because it is *not* PQ | N/A at transport; the asset layer below needs no certificates at all |
+| Money-layer authentication | Out of scope — custodial account balances, not self-sovereign signatures | **ML-DSA on every transaction, every address, every UTXO spend** |
+| Money-layer confidentiality | Custodial — the operator sees everything | ML-KEM-768 key encapsulation for payment payloads |
+| Ledger integrity | Private, opaque | Public, independently auditable (§4.6 `/p2p/verify`) |
+
+Three honest conclusions follow:
+
+1. **Hybrid key exchange is correct engineering, not a flaw.** NIST
+   itself recommends hybrid (classical + PQ) during the migration
+   window because a pure-PQ handshake has no conservative fallback.
+   X Money's choice is defensible *for transport*. The mistake would be
+   calling it "the money is post-quantum."
+2. **Certificates are the tell.** "PQ certificates" in the wild are
+   almost always hybrid or classical-signed — P-384 remains an
+   elliptic curve, and elliptic curves are exactly what Shor's
+   algorithm breaks. A PQ-authenticated session protecting a
+   classical-authenticated ledger would be a locked door on a glass
+   room.
+3. **PQB is PQ at the layer that matters most.** The thing a quantum
+   computer can actually *forge* is a signature — spend someone else's
+   coins, mint an address, rewrite a payment. PQB's forgery surface is
+   ML-DSA (module lattices, FIPS 204) end to end: there is no
+   secp256k1, no ECDSA, no RSA anywhere in the money path — not as a
+   fallback, not "for now," not hybrid. Hybrid survives in PQB only
+   where hybrid belongs: optionally bolting PQ key exchange onto TLS
+   transport, which protects metadata and is orthogonal to asset
+   security.
+
+So the accurate one-liner is not "X Money is fake PQ" — it is:
+**transport-hybrid PQ protects your session; ledger-native PQ protects
+your money. PQB is the second kind, and it is the kind that had to be
+built from genesis rather than bolted on.**
+
 ### 1.4 Design lineage — what Satoshi got right, and what PQB completes
 
 It is worth being precise about what the Bitcoin design anticipated,
