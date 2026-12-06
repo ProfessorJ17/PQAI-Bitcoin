@@ -131,7 +131,6 @@ def create_app(db_path=None):
     # Consolidate into flask-cors to avoid duplicate headers which cause Cloudflare 530 errors.
     try:
         from flask_cors import CORS
-        import os
 
         # Support dynamic origins via environment variable for production/Cloudflare
         extra_origins = [o.strip() for o in os.environ.get("PQBIT_CORS_ORIGINS", "").split(",") if o.strip()]
