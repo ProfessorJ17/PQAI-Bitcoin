@@ -16,6 +16,7 @@ import tempfile
 from flask import Blueprint, current_app, jsonify, request, send_file
 
 from . import config
+from .mesh import NODE_ID, mesh
 
 bp = Blueprint("pqbit_p2p", __name__, url_prefix="/api/pqbit/p2p")
 
@@ -26,6 +27,21 @@ def _db():
 
 def _chain():
     return current_app.config["pqb_chain"]
+
+
+def _tip_block_info():
+    """(shares, hash) of the tip block — feeds canonical peer ranking."""
+    db = _db()
+    tip_h = int(db.get_meta("tip_height"))
+    row = db.query_one(
+        "SELECT data_json,hash FROM blocks WHERE height=?", (tip_h,))
+    if not row:
+        return 0, ""
+    try:
+        d = json.loads(row["data_json"])
+        return int(d.get("shares") or 0), row["hash"]
+    except Exception:
+        return 0, row["hash"]
 
 
 def _node_ok():
@@ -41,12 +57,18 @@ def p2p_state():
     c = _chain()
     db = _db()
     tip = c.tip()
+    shares, tip_hash = _tip_block_info()
+    peer_urls = ([u for u in mesh.all_urls() if u != mesh.self_url]
+                 if config.MESH else config.PEERS)
     return jsonify({
         "ok": True,
         "role": config.ROLE,
         "chain": config.CHAIN_NAME,
+        "node_id": NODE_ID,
+        "writer": mesh.writer_id() if config.MESH else NODE_ID,
         "height": int(db.get_meta("tip_height")),
         "tip_hash": tip["hash"] if tip else None,
+        "tip_shares": shares,
         "epoch": c.current_epoch(),
         "epoch_cursor": int(db.get_meta("epoch_cursor")),
         "issued": int(db.get_meta("issued")),
@@ -54,7 +76,7 @@ def p2p_state():
         "fee_pool": int(db.get_meta("fee_pool")),
         "mempool": db.query_one(
             "SELECT COUNT(*) c FROM mempool")["c"],
-        "peers": config.PEERS,
+        "peers": {"urls": peer_urls},
     })
 
 
@@ -179,7 +201,12 @@ def p2p_verify():
 @bp.get("/peers")
 def p2p_peers():
     return jsonify({"ok": True, "role": config.ROLE,
-                    "peers": config.PEERS})
+                    "node_id": NODE_ID,
+                    "mesh": config.MESH,
+                    "writer": mesh.writer_id() if config.MESH else NODE_ID,
+                    "peers": ([u for u in mesh.all_urls()
+                               if u != mesh.self_url]
+                              if config.MESH else config.PEERS)})
 
 
 @bp.get("/snapshot")
@@ -214,15 +241,23 @@ def p2p_tx():
     data = request.get_json(silent=True) or {}
     tx = data.get("tx") or data
     r = _chain().accept_tx(tx)
-    # followers also forward to their primary peers (best-effort)
-    if config.ROLE == "follower" and r.get("ok") and config.PEERS:
+    # non-writer nodes also forward to the current writer (best-effort)
+    if r.get("ok") and (config.ROLE == "follower" or config.MESH):
         import threading
         def _fwd():
             import requests
-            for p in config.PEERS:
+            if config.MESH:
                 try:
-                    requests.post(p + "/api/pqbit/p2p/tx", json={"tx": tx},
-                                  timeout=5)
+                    w = mesh.writer_url()
+                    targets = [w] if w and w != mesh.self_url else []
+                except Exception:
+                    targets = []
+            else:
+                targets = list(config.PEERS)
+            for p in targets:
+                try:
+                    requests.post(p + "/api/pqbit/p2p/tx",
+                                  json={"tx": tx}, timeout=5)
                     break
                 except Exception:
                     continue

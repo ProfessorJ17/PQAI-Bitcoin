@@ -3,6 +3,7 @@
 Firebase = auth only. Ledger = own SQLite chain (data/pqbit_chain.db).
 PoP consensus scheduler runs inside Chain.
 """
+import json
 import os
 import sys
 import threading
@@ -86,16 +87,30 @@ def create_app(db_path=None):
     # ---- Ledger ----
     db_path = db_path or config.DB_PATH
     is_follower = config.ROLE == "follower"
-    if is_follower:
+    # Mesh mode: EVERY node runs the sync loop (best-chain pull from any
+    # peer) and the scheduler (gated by the writer lease inside
+    # Chain.settle_due — only the lowest live node_id actually settles).
+    mesh_mode = config.MESH
+    run_sync = is_follower or mesh_mode
+    # Empty DB + known peers -> join the existing chain via snapshot.
+    # Mesh mode: ANY node bootstraps this way (a fresh mesh node must
+    # never self-genesis a competing chain); legacy mode: followers only.
+    if (is_follower and not mesh_mode) or mesh_mode:
         _follower_bootstrap(db_path)
     app.config["pqb_db_lock"] = _acquire_db_lock(db_path)
     db = DB(db_path)
-    chain = Chain(db.path, start_scheduler=not is_follower)
+    chain = Chain(db.path,
+                  start_scheduler=(not is_follower) or mesh_mode)
     app.config["pqb_db"] = db
     app.config["pqb_chain"] = chain
     stripe_pay.bind(db)
-    if is_follower:
-        threading.Thread(target=_follower_sync_loop,
+    if mesh_mode:
+        from pqbit.mesh import mesh
+        mesh.set_self_url(os.environ.get(
+            "PQBIT_PUBLIC_URL",
+            f"http://localhost:{os.environ.get('PQBIT_PORT', '5000')}"))
+    if run_sync:
+        threading.Thread(target=_sync_loop,
                          args=(app, chain, db), daemon=True).start()
 
     # ---- BTC deposit scanner (every 60s) ----
@@ -201,41 +216,128 @@ def _follower_bootstrap(db_path):
           "and will only sync blocks produced after bootstrap")
 
 
-def _follower_sync_loop(app, chain, db):
-    """Pull blocks + mempool from peers; longest-valid-chain wins."""
+def _resolve_fork(chain, app, src, fork_height):
+    """Peer's chain beat ours at fork_height. Walk back up to 64 blocks
+    to find the common ancestor, reorg to it, then replay the peer's
+    blocks forward. Returns True when our tip reaches fork_height on
+    the peer's chain."""
     import requests
+    for depth in range(0, 64):
+        target = fork_height - 1 - depth
+        if target < 0:
+            break
+        rr = chain.reorg_to(target)
+        if not rr.get("ok"):
+            app.logger.warning("[mesh] reorg to %s failed: %s",
+                               target, rr.get("error"))
+            return False
+        try:
+            r = requests.get(
+                src + "/api/pqbit/p2p/blocks"
+                f"?after={target}&limit=500", timeout=30).json()
+        except Exception as e:
+            app.logger.warning("[mesh] fork refetch failed: %s", e)
+            return False
+        applied = True
+        for b2 in r.get("blocks", []):
+            res = chain.import_block(b2)
+            if not res.get("ok"):
+                applied = False
+                break
+        if applied and int(chain.db.get_meta("tip_height")) >= fork_height:
+            app.logger.info("[mesh] fork resolved at depth %s "
+                            "(ancestor h=%s)", depth, target)
+            return True
+        # partial apply or still-shorter chain — walk deeper next pass
+    app.logger.warning("[mesh] fork at h=%s unresolved after 64 tries",
+                       fork_height)
+    return False
+
+
+def _sync_loop(app, chain, db):
+    """Pull blocks + mempool from peers; best canonical chain wins.
+
+    Mesh mode: refresh liveness/gossip for ALL known peers each tick,
+    sync from the canonically-best tip (height -> shares -> hash), and
+    resolve same-height conflicts via reorg_to + re-import. Non-mesh
+    follower mode keeps the original single-primary behavior."""
+    import requests
+    from pqbit.mesh import mesh
     tick = 0
     while True:
         tick += 1
         try:
-            # pick the peer with the highest advertised tip
-            best_peer, best_h = None, -1
-            states = []
-            for p in config.PEERS:
-                try:
-                    st = requests.get(p + "/api/pqbit/p2p/state",
-                                      timeout=5).json()
-                    states.append((p, st))
-                    if st.get("height", -1) > best_h:
-                        best_h, best_peer = st["height"], p
-                except Exception:
-                    continue
+            if config.MESH:
+                mesh.refresh()
+                best_url, _key = mesh.best_peer()
+                peer_list = [best_url] if best_url else []
+                states = [(u, r["state"]) for u, r in mesh.peers.items()
+                          if r["state"]]
+            else:
+                peer_list = []
+                states = []
+                best_peer, best_h = None, -1
+                for p in config.PEERS:
+                    try:
+                        st = requests.get(
+                            p + "/api/pqbit/p2p/state",
+                            timeout=5).json()
+                        states.append((p, st))
+                        if st.get("height", -1) > best_h:
+                            best_h, best_peer = st["height"], p
+                    except Exception:
+                        continue
+                peer_list = [best_peer] if best_peer else []
             local_h = int(db.get_meta("tip_height"))
-            if best_peer and best_h > local_h:
+            src = peer_list[0] if peer_list else None
+            src_key = None
+            if src:
+                for u, st in states:
+                    if u == src:
+                        src_key = (int(st.get("height", -1)),
+                                   int(st.get("tip_shares") or 0),
+                                   str(st.get("tip_hash") or ""))
+                        break
+            pull = False
+            if config.MESH and src_key is not None:
+                # pull whenever the peer's tip is canonically BETTER —
+                # covers both longer chains and same-height fork wins
+                lrow = db.query_one(
+                    "SELECT hash,data_json FROM blocks WHERE height=?",
+                    (local_h,))
+                lshares = 0
+                if lrow:
+                    try:
+                        lshares = int(json.loads(
+                            lrow["data_json"]).get("shares") or 0)
+                    except Exception:
+                        pass
+                local_key = (local_h, lshares,
+                             lrow["hash"] if lrow else "")
+                pull = src_key > local_key
+            elif src_key is not None:
+                pull = src_key[0] > local_h
+            if src and pull:
+                after = local_h - 1 if config.MESH else local_h
                 r = requests.get(
-                    best_peer + "/api/pqbit/p2p/blocks"
-                    f"?after={local_h}&limit=500", timeout=30).json()
+                    src + "/api/pqbit/p2p/blocks"
+                    f"?after={after}&limit=500", timeout=30).json()
                 for b in r.get("blocks", []):
                     res = chain.import_block(b)
-                    if not res.get("ok"):
-                        app.logger.warning(
-                            "[p2p] import_block h=%s failed: %s — "
-                            "will resync via snapshot on restart",
-                            b.get("height"), res.get("error"))
-                        break
-            # mempool gossip every ~10 ticks (~20s): keep replica's
-            # mempool view warm so /mempool and tx forwarding look right
-            if tick % 10 == 0:
+                    if res.get("ok"):
+                        continue
+                    err = res.get("error", "")
+                    if err in ("fork_conflict", "prev_hash mismatch") \
+                            and config.MESH and src:
+                        if _resolve_fork(chain, app, src,
+                                         int(b.get("height", 0))):
+                            continue
+                    app.logger.warning(
+                        "[p2p] import h=%s failed: %s — will retry",
+                        b.get("height"), err)
+                    break
+            # mempool gossip every ~10 ticks (~20s)
+            if tick % 10 == 0 and states:
                 for p, _ in states:
                     try:
                         mp = requests.get(p + "/api/pqbit/p2p/mempool",

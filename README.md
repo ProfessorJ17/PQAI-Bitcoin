@@ -145,14 +145,42 @@ adopt them automatically while history keeps verifying.
 
 ---
 
-## Network resilience — primary + follower nodes
+## Network resilience — mesh nodes, automatic failover
 
-PQB runs as a **single-writer cluster**, not a single point of failure:
+PQB runs as a **verifiable mesh**, not a single point of failure.
+Two modes, both built on the same replication layer:
 
-| Role | `PQBIT_ROLE` | Behavior |
+| Mode | Env | Behavior |
 |---|---|---|
-| `primary` (default) | settles epochs, produces blocks, mines, serves writes |
-| `follower` | never settles; pulls sealed blocks from `PQBIT_PEERS`, re-verifies everything, serves reads, forwards txs/shares to the primary |
+| Star (default) | `PQBIT_ROLE=primary/follower` | one writer + verified replicas |
+| **Mesh** | `PQBIT_MESH=1` | peer gossip, any-node sync, **automatic writer failover** |
+
+**Mesh mode** (`PQBIT_MESH=1` + `PQBIT_PEERS` seeds):
+
+- **Peer discovery:** every node gossips its peer list via `/p2p/state`;
+  the pool self-organizes (bounded by `PQBIT_MESH_MAX_PEERS`). No central
+  bootstrap beyond the seed list.
+- **Writer lease:** exactly one node settles each epoch — the lowest
+  `NODE_ID` among nodes seen alive within `PQBIT_MESH_ALIVE` seconds
+  (default 15s). Node IDs are stable per node (`data/node_id` or
+  `PQBIT_NODE_ID` env).
+- **Automatic failover:** writer dies → next-lowest live node_id takes
+  over within seconds, resumes settlement from the replicated
+  `epoch_cursor` with zero manual steps. Writer returns → it reclaims the
+  lease and the old writer demotes to replication automatically.
+- **Fork choice:** competing tips order by `(height, epoch shares,
+  block hash)` — deterministic on every node. Same-height conflicts
+  trigger `reorg_to()`: rollback to the common ancestor and replay the
+  winning chain; rolled-back txs return to mempool.
+- **Writes:** txs/shares submitted to any node forward to the current
+  lease holder, so clients can hit any mesh node.
+- **Bootstrap:** an empty node downloads `/p2p/snapshot` from any peer
+  instead of self-genesis — a fresh node can never fork the chain at
+  genesis.
+
+Star-mode roles still work: `PQBIT_ROLE=follower` + `PQBIT_PEERS` gives a
+read-only hot standby that promotes manually (`PQBIT_ROLE=primary` +
+restart) if the primary is lost permanently.
 
 - **Sync:** `GET /api/pqbit/p2p/blocks?after=N` feeds full block payloads;
   `Chain.import_block()` re-verifies height/prev-hash/block-hash, every
@@ -164,9 +192,10 @@ PQB runs as a **single-writer cluster**, not a single point of failure:
   verbatim, so economics can't drift or be rewritten in transit.
 - **Bootstrap:** empty followers download `/p2p/snapshot` (token-gated
   SQLite backup via `PQBIT_NODE_TOKEN`) then sync incrementally.
-- **Mempool + writes:** followers gossip `/p2p/mempool` and forward user
-  txs (`/p2p/tx`) and mining shares (`/mining/share`) to primaries, so any
-  node can serve users.
+- **Mempool + writes:** nodes gossip `/p2p/mempool` and forward user txs
+  (`/p2p/tx`) and mining shares (`/mining/share`) to the current writer
+  (mesh lease holder, or primaries in star mode), so any node can serve
+  users.
 - **SPV:** v2 blocks carry `tx_root` (SHA3 merkle root); `/p2p/headers`
   feeds light clients and `/p2p/txproof/<txid>` returns inclusion proofs.
 - **Public self-verification:** `GET /api/pqbit/p2p/verify` (and
@@ -175,9 +204,9 @@ PQB runs as a **single-writer cluster**, not a single point of failure:
   and **supply conservation** — `issued == unspent UTXOs + pending
   payouts + fee pool + in-flight mempool outputs`. Anyone can audit any
   node; `ok:false` names the exact failing check.
-- **Promotion:** if the primary dies permanently, set `PQBIT_ROLE=primary`
-  on a follower and restart — it resumes settling from the last epoch
-  with the complete ledger.
+- **Promotion:** mesh mode needs none — the lease moves automatically.
+  Star mode: set `PQBIT_ROLE=primary` on a follower and restart — it
+  resumes settling from the last epoch with the complete ledger.
 
 **Process safety:** `pqbit_app.py` takes a per-database lock — a second
 instance on the same DB refuses to start (no more split-brain dev

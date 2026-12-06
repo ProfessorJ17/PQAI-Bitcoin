@@ -204,7 +204,7 @@ async function sendTransaction(app) {
         const outputs = [{ owner: toAddress, amount: sendAmt.toString(), asset: 'PQB' }];
         if (change > 0n) outputs.push({ owner: fromAddress, amount: change.toString(), asset: 'PQB' });
 
-        const txSans = { version: 1,
+        const txSans = { version: 1, chain: PQCrypto.CHAIN_ID_GET(),
             inputs: picked.map(u => ({ txid: u.txid, vout: u.vout })),
             outputs };
         const txid = PQCrypto.txidOf(txSans);
