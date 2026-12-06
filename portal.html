@@ -70,7 +70,7 @@ input,select,textarea{font-family:inherit}
 /* NAV */
 .topnav{position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;padding:12px clamp(16px,3vw,40px);background:rgba(0,0,0,.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid var(--border)}
 .brand{display:flex;align-items:center;gap:11px;text-decoration:none;color:inherit}
-.brand svg{width:48px;height:48px;flex:none}
+.brand svg{width:64px;height:64px;flex:none}
 .brand-name{font-family:var(--font-d);font-weight:700;font-size:20px;letter-spacing:.3px}
 .brand-name small{display:block;font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--text-faint);font-weight:700;margin-top:-2px}
 .nav-right{display:flex;align-items:center;gap:10px}
@@ -320,10 +320,13 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 <!-- ══════════════════════ TOP NAV ══════════════════════ -->
 <nav class="topnav">
   <a class="brand" href="#" onclick="return false">
-    <svg viewBox="0 0 32 32" width="48" height="48" aria-label="ℚ" aria-hidden="true">
-      <circle cx="16" cy="16" r="11" stroke="#00c853" stroke-width="2.4" fill="none"/>
-      <path d="M 11 8 A 8 8 0 0 0 11 24" stroke="#00c853" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-      <line x1="21" y1="21" x2="27" y2="27" stroke="#00c853" stroke-width="2.6" stroke-linecap="round"/>
+    <svg viewBox="0 0 100 100" width="64" height="64" aria-label="ℚ" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+       <g fill="none" stroke="#478559" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="50" cy="50" r="35" />
+        <line x1="75" y1="75" x2="90" y2="90" />
+        <line x1="43" y1="5" x2="43" y2="95" />
+        <line x1="57" y1="5" x2="57" y2="95" />
+      </g>
     </svg>
     <span class="brand-name">PQAI-BTC<small>Post Quantum Bitcoin</small></span>
   </a>
