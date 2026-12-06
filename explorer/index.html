@@ -100,9 +100,11 @@
 </footer>
 
 <script>
-const API = location.hostname.endsWith('github.io')
-  ? 'https://pqb.caimeo-ai.online'
-  : location.origin;
+const LS_API = 'pqb_api_origin';
+const DEFAULT_ORIGIN = 'https://pqb.caimeo-ai.online';
+const API = localStorage.getItem(LS_API) || (location.hostname.endsWith('github.io')
+  ? DEFAULT_ORIGIN
+  : location.origin);
 const BASE = API + '/api/pqbit';
 const COMPAT = BASE + '/compat';
 let tab = 'blocks';

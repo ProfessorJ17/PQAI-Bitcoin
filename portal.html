@@ -12,52 +12,111 @@
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script>
 const firebaseConfig={apiKey:"AIzaSyDYXyAmDC_HF4scI21VeLlS4aM2k2RJ1Wc",authDomain:"mainframe-e3b13.firebaseapp.com",projectId:"mainframe-e3b13",storageBucket:"mainframe-e3b13.firebasestorage.app",messagingSenderId:"85561924382",appId:"1:85561924382:web:5d5eddda04a466ec56870f"};
-if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);
-window.auth=firebase.auth();
-window.auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
+function initFirebase() {
+  if (typeof firebase === 'undefined') {
+    console.error('Firebase SDK failed to load.');
+    return;
+  }
+  if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);
+  window.auth=firebase.auth();
+  window.auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
+}
+initFirebase();
 </script>
 <style>
 :root{
-  --bg:#000000;
-  --bg2:#060809;
-  --panel:#0a0d0f;
-  --panel2:#0f1316;
-  --border:#1a2020;
-  --border-hi:#263030;
-  --text:#e2ede8;
-  --text-dim:#7a9e8c;
-  --text-faint:#3d5a4a;
-  /* BCH green */
-  --green:#478559;
-  --green-dim:#3a6d49;
-  --green-soft:#59a570;
-  --green-glow:rgba(71,133,89,.18);
-  /* Kiro purple */
-  --purple:#8b5cf6;
-  --purple-hi:#a855f7;
-  --purple-soft:#c084fc;
-  --purple-glow:rgba(139,92,246,.2);
-  /* BTC orange */
-  --orange:#f7931a;
-  --orange-soft:#ffb347;
-  --orange-glow:rgba(247,147,26,.18);
-  /* red */
-  --red:#f87171;
-  --grad:linear-gradient(115deg,#00c853 0%,#8b5cf6 50%,#f7931a 100%);
-  --btn-green:#478559;
-  --btn-purple:#8b5cf6;
-  --radius:16px;
-  --font-d:'Ubuntu',sans-serif;
-  --font-b:'Ubuntu',sans-serif;
-  --font-m:'Ubuntu',monospace;
+  --bg:#020202;
+  --bg2:#0a0a0a;
+  --panel:#121212;
+  --panel2:#1a1a1a;
+  --border:#282828;
+  --border-hi:#3f3f3f;
+  --text:#ffffff;
+  --text-dim:#aaaaaa;
+  --text-faint:#717171;
+  /* YouTube Green */
+  --green:#2ba640;
+  --green-dim:#1d7a2d;
+  --green-soft:#34d399;
+  --green-glow:rgba(43,166,64,.15);
+  /* YouTube UI Purple */
+  --purple:#7c4dff;
+  --purple-hi:#9e7aff;
+  --purple-soft:#b392ff;
+  --purple-glow:rgba(124,77,255,.2);
+  /* Accent Orange */
+  --orange:#ff8f00;
+  --orange-soft:#ffb300;
+  --orange-glow:rgba(255,143,0,.15);
+  /* Error Red */
+  --red:#ff4e4e;
+  --grad:linear-gradient(115deg,#2ba640 0%,#7c4dff 50%,#ff8f00 100%);
+  --btn-green:#2ba640;
+  --btn-purple:#7c4dff;
+  --radius:12px;
+  --font-d:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+  --font-b:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+  --font-m:'Consolas','Courier New',monospace;
 }
 *{margin:0;padding:0;box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{background:var(--bg);color:var(--text);font-family:var(--font-b);font-weight:700;font-size:15px;line-height:1.55;min-height:100vh;overflow-x:hidden;-webkit-font-smoothing:antialiased}
-.bg-fx{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
-.bg-fx::before{content:'';position:absolute;width:700px;height:700px;background:radial-gradient(circle,rgba(0,200,83,.09) 0%,transparent 68%);top:-200px;left:-200px;border-radius:50%}
-.bg-fx::after{content:'';position:absolute;width:600px;height:600px;background:radial-gradient(circle,rgba(139,92,246,.1) 0%,transparent 68%);bottom:-220px;right:-180px;border-radius:50%}
-.bg-grid{position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.3;background-image:linear-gradient(rgba(0,200,83,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(0,200,83,.04) 1px,transparent 1px);background-size:48px 48px}
+body{background:var(--bg);color:var(--text);font-family:var(--font-b);font-weight:400;font-size:14px;line-height:1.5;min-height:100vh;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+.bg-fx{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 50% -20%, #1a1a1a 0%, transparent 70%)}
+.bg-grid{position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.05;background-image:linear-gradient(var(--border) 1px,transparent 1px),linear-gradient(90deg,var(--border) 1px,transparent 1px);background-size:40px 40px}
+
+/* SIDEBAR LAYOUT */
+.app-shell{display:flex;min-height:100vh}
+.sidebar{width:240px;height:100vh;position:sticky;top:0;background:var(--bg);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;z-index:70}
+.sidebar-logo{padding:18px 24px;display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit}
+.sidebar-logo svg{width:32px;height:32px}
+.sidebar-logo b{font-size:18px;letter-spacing:-0.5px}
+.sidebar-nav{flex:1;padding:12px;overflow-y:auto}
+.nav-group{margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.nav-group:last-child{border-bottom:none}
+.nav-item-btn{width:100%;display:flex;align-items:center;gap:24px;padding:10px 12px;border-radius:10px;color:var(--text);font-size:14px;font-weight:400;transition:background .15s;text-align:left}
+.nav-item-btn:hover{background:rgba(255,255,255,0.1)}
+.nav-item-btn.active{background:rgba(255,255,255,0.15);font-weight:500}
+.nav-item-btn .ni-icon{font-size:20px;width:24px;text-align:center}
+
+.main-wrap{flex:1;min-width:0;display:flex;flex-direction:column}
+
+/* TOPNAV Refined */
+.topnav{height:56px;position:sticky;top:0;z-index:60;display:flex;align-items:center;justify-content:space-between;padding:0 24px;background:rgba(15,15,15,0.95);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+.nav-search{flex:1;max-width:600px;margin:0 40px;display:flex}
+.search-input-wrap{flex:1;display:flex;background:#121212;border:1px solid var(--border);border-radius:40px 0 0 40px;padding:0 16px;align-items:center}
+.search-input-wrap:focus-within{border-color:#3ea6ff;box-shadow:inset 0 1px 2px rgba(0,0,0,0.3)}
+.search-input-wrap input{background:none;border:none;color:white;width:100%;height:38px;outline:none;font-size:16px}
+.search-btn{background:#222222;border:1px solid var(--border);border-left:none;padding:0 20px;border-radius:0 40px 40px 0;cursor:pointer}
+.search-btn:hover{background:#272727}
+
+.nav-right{display:flex;align-items:center;gap:16px}
+.settings-btn{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.settings-btn:hover{background:rgba(255,255,255,0.1)}
+
+/* CARDS YouTube Style */
+.card{background:transparent;border:none;border-radius:0;padding:0;margin-bottom:24px}
+.card-head{display:flex;align-items:center;justify-content:space-between;padding:12px 0;margin-bottom:8px}
+.card h3{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card-content{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
+
+/* DASHBOARD Refined */
+.dashboard{padding:24px}
+.ticker{background:#0f0f0f;border-bottom:1px solid var(--border);padding:12px 24px}
+.ticker-inner{display:flex;gap:32px;overflow-x:auto;scrollbar-width:none}
+.tick-item{flex-shrink:0;display:flex;flex-direction:column;gap:2px}
+.tick-label{font-size:12px;color:var(--text-dim);text-transform:none;letter-spacing:0}
+.tick-value{font-size:16px;font-weight:600}
+
+/* RESPONSIVE Sidebar */
+@media(max-width:1000px){
+  .sidebar{width:72px}
+  .sidebar-logo b, .nav-item-btn span{display:none}
+  .nav-item-btn{justify-content:center;padding:12px 0}
+  .nav-item-btn .ni-icon{margin:0}
+}
+@media(max-width:600px){
+  .sidebar{display:none}
+}
 ::selection{background:rgba(0,200,83,.3)}
 a{color:var(--green);text-decoration:none}
 a:hover{text-decoration:underline}
@@ -317,16 +376,55 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 <div class="bg-grid"></div>
 <div id="toasts"></div>
 
-<!-- ══════════════════════ TOP NAV ══════════════════════ -->
+<div id="offlineBanner" style="display:none;background:#f87171;color:#000;text-align:center;padding:8px;font-size:12px;font-weight:700;position:sticky;top:0;z-index:100">
+  ⚠️ Node Offline: Unable to connect to https://pqb.caimeo-ai.online. Retrying…
+</div>
+
+<div class="app-shell">
+  <!-- SIDEBAR -->
+  <aside class="sidebar" id="sidebar" style="display:none">
+    <a class="sidebar-logo" href="#" onclick="return false">
+      <svg viewBox="0 0 100 100" width="32" height="32" aria-label="ℚ" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <text x="50" y="82" text-anchor="middle" font-size="100" fill="#478559" font-family="serif" font-weight="bold">ℚ</text>
+      </svg>
+      <b>PQAI-BTC</b>
+    </a>
+    <div class="sidebar-nav">
+      <div class="nav-group">
+        <button class="nav-item-btn active" data-tab="dashboard"><span class="ni-icon">📊</span> <span>Dashboard</span></button>
+        <button class="nav-item-btn" data-tab="wallet"><span class="ni-icon">👛</span> <span>Wallet</span></button>
+        <button class="nav-item-btn" data-tab="mining"><span class="ni-icon">⛏️</span> <span>Mining</span></button>
+        <button class="nav-item-btn" data-tab="marketplace"><span class="ni-icon">🏪</span> <span>Marketplace</span></button>
+        <button class="nav-item-btn" data-tab="transactions"><span class="ni-icon">💸</span> <span>Transactions</span></button>
+        <button class="nav-item-btn" data-tab="explorer"><span class="ni-icon">🔎</span> <span>Explorer</span></button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
 <nav class="topnav">
-  <a class="brand" href="#" onclick="return false">
-    <svg viewBox="0 0 100 100" width="64" height="64" aria-label="ℚ" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-       <text x="50" y="82" text-anchor="middle" font-size="100" fill="#478559" font-family="serif" font-weight="bold">ℚ</text>
-     </svg>
-    <span class="brand-name">PQAI-BTC<small>Post Quantum Bitcoin</small></span>
-  </a>
+  <div class="nav-left">
+    <a class="brand" href="#" onclick="return false">
+      <svg viewBox="0 0 100 100" width="40" height="40" aria-label="ℚ" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+         <text x="50" y="82" text-anchor="middle" font-size="100" fill="#478559" font-family="serif" font-weight="bold">ℚ</text>
+       </svg>
+      <span class="brand-name">PQAI-BTC</span>
+    </a>
+  </div>
+
+  <div class="nav-search">
+    <div class="search-input-wrap">
+      <input id="globalSearch" placeholder="Search block / tx / address...">
+    </div>
+    <button class="search-btn" id="globalSearchBtn">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    </button>
+  </div>
+
   <div class="nav-right">
-    <span class="node-pill" id="nodePill"><span class="dot"></span><span id="nodeId">connecting…</span></span>
+    <button class="icon-btn" id="nodeSettingsBtn" title="Node Settings" style="border-radius:50%">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+    </button>
     <div class="user-chip" id="userChip" style="display:none">
       <span class="uname" id="userEmail"></span>
       <div class="avatar" id="userAvatar">?</div>
@@ -387,8 +485,8 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
     <div class="kpi b"><div class="kpi-label">Voucher Credit</div><div class="kpi-val skel skel-line" id="kpiCredit" style="height:24px;width:60%"></div><div class="kpi-foot">auto-applied at checkout</div></div>
   </div>
 
-  <!-- Tab bar -->
-  <div class="tabbar" id="tabbar">
+  <!-- Tab bar hidden (using sidebar) -->
+  <div class="tabbar" id="tabbar" style="display:none">
     <button class="tab-btn active" data-tab="dashboard">📊 Dashboard</button>
     <button class="tab-btn" data-tab="wallet">👛 Wallet</button>
     <button class="tab-btn" data-tab="mining">⛏️ Mining</button>
@@ -776,6 +874,28 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
   </section>
 </main>
 
+<!-- ══════════════════════ NODE SETTINGS ══════════════════════ -->
+<div class="wiz-overlay" id="nodeWiz" style="display:none">
+  <div class="wiz" style="max-width:500px">
+    <div class="wiz-head">
+      <div>
+        <div class="wiz-title">Node Settings</div>
+        <div class="wiz-sub">Configure API connection</div>
+      </div>
+      <button class="icon-btn" onclick="$('nodeWiz').style.display='none'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="field">
+      <label>API Origin</label>
+      <input id="nodeApiInput" placeholder="https://..." value="https://pqb.caimeo-ai.online">
+      <div class="hint">Default: https://pqb.caimeo-ai.online</div>
+    </div>
+    <div style="display:flex;gap:10px">
+      <button class="btn btn-green" id="saveNodeBtn" style="flex:1">Save &amp; Reload</button>
+      <button class="btn btn-ghost" id="resetNodeBtn">Reset</button>
+    </div>
+  </div>
+</div>
+
 <!-- ══════════════════════ WALLET WIZARD ══════════════════════ -->
 <div class="wiz-overlay" id="wizOverlay" style="display:none">
   <div class="wiz" role="dialog" aria-modal="true">
@@ -840,7 +960,8 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
     <a href="https://pqb.caimeo-ai.online/PQBMiner.exe" target="_blank" rel="noopener">PQBMiner.exe</a>
     <a href="https://github.com/ProfessorJ17/PQAI-Bitcoin" target="_blank" rel="noopener">GitHub</a>
   </div>
-</footer>
+  </div> <!-- end main-wrap -->
+</div> <!-- end app-shell -->
 
 <script>
 'use strict';
@@ -850,10 +971,12 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
    ═══════════════════════════════════════════════════════════════ */
 
 // ── API origin ──────────────────────────────────────────────────────
+const LS_API = 'pqb_api_origin';
 const IS_STATIC = /(^|\.)github\.io$/i.test(location.hostname);
-const API_ORIGIN = IS_STATIC
-  ? 'https://pqb.caimeo-ai.online'
-  : (location.origin && location.origin !== 'null' ? location.origin : 'https://pqb.caimeo-ai.online');
+const DEFAULT_ORIGIN = 'https://pqb.caimeo-ai.online';
+const API_ORIGIN = localStorage.getItem(LS_API) || (IS_STATIC
+  ? DEFAULT_ORIGIN
+  : (location.origin && location.origin !== 'null' ? location.origin : DEFAULT_ORIGIN));
 const API = API_ORIGIN + '/api/pqbit';
 // All footer/explorer links are hardcoded to real URLs — no dynamic assignment needed
 if(document.getElementById('fullExplorerLink'))
@@ -958,16 +1081,40 @@ async function idToken(){if(!currentUser)return null;return currentUser.getIdTok
 async function api(path,{method='GET',body,auth=true}={}){
   const h={'Content-Type':'application/json'};
   if(auth){const t=await idToken();if(t)h['Authorization']='Bearer '+t;}
-  const r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined});
-  let data=null;try{data=await r.json();}catch(e){}
-  if(!r.ok||(data&&data.ok===false)){
-    const err=new Error((data&&(data.error||data.message))||('HTTP '+r.status));
-    err.status=r.status;err.data=data;throw err;
+  try {
+    const r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined});
+    let data=null;try{data=await r.json();}catch(e){}
+    if(!r.ok||(data&&data.ok===false)){
+      const err=new Error((data&&(data.error||data.message))||('HTTP '+r.status));
+      err.status=r.status;err.data=data;throw err;
+    }
+    $('offlineBanner').style.display='none';
+    return data;
+  } catch (e) {
+    if (e.status !== 401 && e.status !== 403) {
+      $('offlineBanner').style.display='block';
+    }
+    throw e;
   }
-  return data;
 }
 async function pubGet(path){
-  try{const r=await fetch(API+path);return r.json();}catch(e){return null;}
+  try{
+    const r=await fetch(API+path);
+    if (!r.ok) {
+       if (r.status === 530) throw new Error('Cloudflare 530');
+       // Handle 404/500 etc.
+       const errData = await r.json().catch(()=>({}));
+       throw new Error(errData.error || `HTTP ${r.status}`);
+    }
+    const data = await r.json();
+    $('offlineBanner').style.display='none';
+    return data;
+  }catch(e){
+    console.warn('[PQB] Fetch failed:', path, e.message);
+    // Show banner if height check failed (critical)
+    if(path === '/chain/stats') $('offlineBanner').style.display='block';
+    return null;
+  }
 }
 
 // ── App state ────────────────────────────────────────────────────────
@@ -1072,6 +1219,33 @@ window.addEventListener('DOMContentLoaded',()=>{
     switchTab('explorer');
   });
 
+  // node settings
+  $('nodeSettingsBtn').addEventListener('click',()=>{
+    $('nodeApiInput').value = API_ORIGIN;
+    $('nodeWiz').style.display = 'flex';
+  });
+  $('saveNodeBtn').addEventListener('click',()=>{
+    const val = $('nodeApiInput').value.trim().replace(/\/+$/,'');
+    if(val){ localStorage.setItem(LS_API, val); location.reload(); }
+  });
+  $('resetNodeBtn').addEventListener('click',()=>{
+    localStorage.removeItem(LS_API); location.reload();
+  });
+
+  // global search
+  const doGlobalSearch = () => {
+    const q = $('globalSearch').value.trim();
+    if(!q) return;
+    switchTab('explorer');
+    $('exSearch').value = q;
+    explorerSearch();
+  };
+  $('globalSearchBtn').addEventListener('click', doGlobalSearch);
+  $('globalSearch').addEventListener('keydown', e=>{ if(e.key==='Enter') doGlobalSearch(); });
+
+  // sidebar buttons
+  document.querySelectorAll('.nav-item-btn').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
+
   // tabs
   document.querySelectorAll('.tab-btn').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
 
@@ -1142,6 +1316,7 @@ function signOut(){window.auth.signOut().catch(e=>toast('Sign-out error: '+e.mes
 function enterApp(){
   $('hero').style.display='none';
   $('dashboard').style.display='block';
+  $('sidebar').style.display='flex';
   $('googleBtn').style.display='none';
   const em=currentUser.email||'user';
   $('userChip').style.display='flex';
@@ -1155,6 +1330,7 @@ function exitApp(){
   currentUser=null;state.wallet=null;state.walletMeta=null;
   $('hero').style.display='block';
   $('dashboard').style.display='none';
+  $('sidebar').style.display='none';
   $('googleBtn').style.display='inline-flex';
   $('userChip').style.display='none';
 }
@@ -1165,6 +1341,7 @@ function switchTab(name){
   if(!pub.includes(name)&&!currentUser){toast('Sign in first','info');return;}
   localStorage.setItem(LS_TAB,name);
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+  document.querySelectorAll('.nav-item-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.toggle('active',p.id==='pane-'+name));
   // lazy load tabs
   if(name==='dashboard')loadDashboard();
