@@ -135,8 +135,12 @@ class QCoinApp {
                 if (window.PQCrypto && this.caps) {
                     PQCrypto.configureCaps(this.caps);
                 }
+            } else {
+                console.warn('[QCOIN] API capabilities check failed:', r.status);
             }
-        } catch (e) { /* offline — defaults in pqcrypto.js still apply */ }
+        } catch (e) { 
+            console.warn('[QCOIN] API offline or unreachable. Using client-side defaults.', e.message);
+        }
     }
 
     getWalletLabel(address) {

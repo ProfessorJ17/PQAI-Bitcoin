@@ -20,7 +20,7 @@ class MiningManager {
         // cached epoch state
         this.epoch = null;
         this.targetBits = null;
-        this.target = nulln;
+        this.target = BigInt(0);
         this.lastEpochFetch = 0;
         this._stop = false;
 
