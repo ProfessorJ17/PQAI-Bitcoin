@@ -1,4 +1,4 @@
-# ℚ — PQAI-Bitcoin (PQB)
+PℚAI-Bitcoin (PQB)
 
 **The post-quantum cryptocurrency. Pure PQ — no hybrid, no classical fallback in the money path.**
 
