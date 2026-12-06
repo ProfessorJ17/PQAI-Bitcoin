@@ -76,6 +76,23 @@ _RATE = {}
 _RATE_LOCK = __import__("threading").Lock()
 
 
+def _client_ip() -> str:
+    """Real client IP for rate limiting / audit.
+
+    CF-Connecting-IP is set authoritatively by Cloudflare — client-supplied
+    copies are overwritten at the edge.  X-Forwarded-For is only a fallback
+    and we take the RIGHTMOST entry: proxies append, clients can prepend
+    arbitrary spoofed values, so the leftmost/whole header is untrusted.
+    """
+    cf = (request.headers.get("CF-Connecting-IP") or "").strip()
+    if cf:
+        return cf
+    xff = request.headers.get("X-Forwarded-For") or ""
+    if xff:
+        return xff.split(",")[-1].strip() or "?"
+    return request.remote_addr or "?"
+
+
 def _rate_limit(key: str, max_hits: int, window_s: int = 60):
     now = time.time()
     with _RATE_LOCK:
@@ -268,7 +285,7 @@ def wallet_sign():
     deterministic signature. The key transits TLS only for this call —
     the chain still verifies everything, so a malicious/compromised signer
     can only produce invalid txs, never forge valid ones."""
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    ip = _client_ip()
     if not _rate_limit(f"sign:{ip}:{g.uid}", 60, 60):
         return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(force=True)
@@ -365,7 +382,7 @@ def wallet_balance(address):
 @bp.post("/tx/send")
 @auth.verify_token
 def tx_send():
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    ip = _client_ip()
     if not _rate_limit(f"tx:{ip}:{g.uid}", 30, 60):
         return jsonify({"ok": False, "error": "rate limited"}), 429
     tx = request.get_json(force=True)
@@ -395,7 +412,7 @@ def mempool():
 def mining_share():
     """Submit a PoP share. No auth needed to mine (payouts go to the
     miner address); rate-limit by share target difficulty."""
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    ip = _client_ip()
     if not _rate_limit(f"share:{ip}", 240, 60):     # 4/s sustained per IP
         return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(force=True)
@@ -437,7 +454,10 @@ def mining_stats():
 @auth.verify_token
 def rhd_checkout():
     body = request.get_json(silent=True) or {}
-    qty = int(body.get("quantity", 1))
+    try:
+        qty = int(body.get("quantity", 1))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "bad quantity"}), 400
     res = stripe_pay.create_rhd_checkout(g.uid, g.user_email or "", qty)
     return jsonify(res), (200 if res.get("ok") else 400)
 
@@ -446,7 +466,13 @@ def rhd_checkout():
 @auth.verify_token
 def pqb_checkout():
     body = request.get_json(silent=True) or {}
-    usd = float(body.get("usd", 0))
+    try:
+        usd = float(body.get("usd", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "bad usd amount"}), 400
+    if not (0.01 <= usd <= 100_000):
+        return jsonify({"ok": False,
+                        "error": "usd must be 0.01..100000"}), 400
     db = _db()
     # RHD voucher credit: auto-applied as a discount. Deducted at session
     # creation (optimistic) so it can't be double-spent across sessions.
@@ -719,7 +745,7 @@ def btc_deposit():
 
 @bp.post("/btc/quote")
 def btc_quote():
-    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?")
+    ip = _client_ip()
     if not _rate_limit(f"btcq:{ip}", 30, 60):
         return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(force=True)

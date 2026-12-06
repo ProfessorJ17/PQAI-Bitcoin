@@ -170,11 +170,26 @@ def create_app(db_path=None):
             "origins": origin_regex,
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
             "allow_headers": ["Authorization", "Content-Type", "X-Node-Token"],
-            "supports_credentials": True,
+            "supports_credentials": False,
             "max_age": 600
         }})
     except ImportError:
         pass
+
+    @app.after_request
+    def _security_headers(resp):
+        """Baseline hardening headers on every response."""
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        # API returns JSON only — deny all framing/resource loads there.
+        # HTML routes keep a permissive policy (portal is a single-file
+        # app with inline scripts; CSP would need unsafe-inline anyway).
+        if request.path.startswith("/api/"):
+            resp.headers["Content-Security-Policy"] = \
+                "default-src 'none'; frame-ancestors 'none'"
+        return resp
 
     @app.route("/health")
     def health():
