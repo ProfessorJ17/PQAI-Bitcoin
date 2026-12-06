@@ -140,7 +140,8 @@ def main():
                 region_name=os.environ.get(
                     "PQBIT_BACKUP_S3_REGION", "auto"),
                 config=Config(signature_version="s3v4",
-                              retries={"max_attempts": 3}))
+                              connect_timeout=10, read_timeout=30,
+                              retries={"max_attempts": 2}))
             prefix = os.environ.get(
                 "PQBIT_BACKUP_S3_PREFIX", "pqbit").strip("/")
             uploaded = 0
