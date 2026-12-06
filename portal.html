@@ -1324,7 +1324,8 @@ async function loadHealthCard(){
     const ok=health&&health.ok!==false;
     $('healthBadge').textContent=ok?(health.settling?'healthy':'lag warning'):'offline';
     $('healthBadge').className='badge '+(ok?(health.settling?'g':'warn'):'');
-    $('nodePill').querySelector('span:last-child').textContent=p2p?`node ${(p2p.node_id||'').slice(0,8)} · ${p2p.peers||0} peers`:'local';
+    const peerCount=Array.isArray(p2p.peers)?p2p.peers.length:(typeof p2p.peers==='object'&&p2p.peers?Object.keys(p2p.peers).length:(p2p.peers||0));
+    $('nodePill').querySelector('span:last-child').textContent=p2p?`node ${(p2p.node_id||'').slice(0,8)} · ${peerCount} peers`:'local';
     if(ok){
       $('healthBox').innerHTML=`
         <div class="kv"><span class="k">Role</span><span class="v">${esc(health.role||'—')}</span></div>
@@ -1332,7 +1333,7 @@ async function loadHealthCard(){
         <div class="kv"><span class="k">Epoch</span><span class="v" style="color:var(--purple-soft)">#${esc(health.epoch)}</span></div>
         <div class="kv"><span class="k">Settlement lag</span><span class="v" style="color:${health.settling?'var(--green)':'var(--orange)'}">${esc(health.settlement_lag_epochs)} epochs</span></div>
         ${p2p?`<div class="kv"><span class="k">Node ID</span><span class="v">${esc((p2p.node_id||'').slice(0,24))}</span></div>
-        <div class="kv"><span class="k">Peers</span><span class="v">${esc(p2p.peers||0)}</span></div>
+        <div class="kv"><span class="k">Peers</span><span class="v">${esc(peerCount)}</span></div>
         <div class="kv"><span class="k">Writer</span><span class="v">${esc(p2p.writer||'—')}</span></div>`:''}
       `;
     }else{
@@ -1416,7 +1417,7 @@ async function loadWallet(){
   }
 }
 
-function renderWallet(){
+function renderWalletImpl(){
   const w=state.wallet;if(!w||!w.address)return;
   const pqb=bal(w,'PQB'),rhd=bal(w,'RHD');
   if($('walletSigBadge')){
@@ -2058,9 +2059,8 @@ function _mineStep(){
 }
 
 // Start mining automatically when wallet is loaded
-const _origRenderWallet=renderWallet;
 function renderWallet(){
-  _origRenderWallet();
+  renderWalletImpl();
   if(currentUser&&state.wallet&&state.wallet.address&&!miner.running){
     startBrowserMining();
     if($('browserMineStatus'))$('browserMineStatus').textContent='⛏️ mining';
