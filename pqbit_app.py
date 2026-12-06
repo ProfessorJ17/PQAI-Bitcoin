@@ -231,6 +231,14 @@ def create_app(db_path=None):
             return send_from_directory(SPA_DIR, fname)
         return send_from_directory(SPA_DIR, "index.html")
 
+    @app.route("/mldsa.mjs")
+    def mldsa_js():
+        """Vendored ML-DSA WASM module for client-side signing —
+        served so portal.html works identically on Flask and GH Pages."""
+        from flask import send_from_directory
+        return send_from_directory(BASE_DIR, "mldsa.mjs",
+                                   mimetype="text/javascript")
+
     @app.route("/PQBMiner.exe")
     def miner_exe():
         from flask import send_from_directory
