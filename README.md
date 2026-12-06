@@ -41,6 +41,15 @@ no classical cryptography anywhere in consensus, keys, or hashing.**
 If post-quantum cryptography itself ever falls, tagged signatures mean history
 stays valid and a new scheme activates by policy — the chain doesn't brick.
 
+**Transport PQ ≠ ledger PQ.** Fintech "post-quantum" announcements (e.g. X
+Money's 2025 TLS 1.3 + `X25519MLKEM-768` + P-384 certs) are hybrid *transport*
+protections — real work, but the certificates are still classical elliptic
+curves and the money layer is custodial/out of scope. PQB's PQ coverage is at
+the layer a quantum computer can actually forge: every transaction signature
+is ML-DSA, payment payloads use ML-KEM, and no classical primitive exists in
+the money path — not even as a fallback. Whitepaper §1.3a has the layer-by-layer
+comparison.
+
 ---
 
 ## Consensus — Proof-of-Participation (PoP)
