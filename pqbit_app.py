@@ -154,8 +154,19 @@ def create_app(db_path=None):
     def health():
         return jsonify({"ok": True, "service": "pqbit"})
 
-    # ---- SPA: serve newbitcoin/ same-origin so the app works directly
-    # on the tunnel/domain URL (GitHub Pages remains an alternate host).
+    # ---- Portal: single-file app (portal.html) is the primary UI.
+    PORTAL = os.path.join(BASE_DIR, "portal.html")
+
+    @app.route("/")
+    @app.route("/portal")
+    @app.route("/portal.html")
+    @app.route("/PQB.html")
+    def portal():
+        from flask import send_from_directory
+        fname = "PQB.html" if request.path.endswith("PQB.html") else "portal.html"
+        return send_from_directory(BASE_DIR, fname)
+
+    # ---- Legacy SPA: newbitcoin/ stays available under /app
     SPA_DIR = os.path.join(BASE_DIR, "newbitcoin")
     SPA_FILES = {
         "", "index.html", "app.js", "wallet.js", "mining.js",
@@ -163,16 +174,22 @@ def create_app(db_path=None):
         "styles.css",
     }
 
-    @app.route("/")
-    @app.route("/<path:fname>")
+    @app.route("/app")
+    @app.route("/app/")
+    @app.route("/app/<path:fname>")
     def spa(fname=""):
         from flask import send_from_directory
         if fname in SPA_FILES:
             return send_from_directory(SPA_DIR, fname or "index.html")
         if fname.startswith("assets/") and ".." not in fname:
             return send_from_directory(SPA_DIR, fname)
-        # unknown non-API path -> SPA shell (future client-side routes)
         return send_from_directory(SPA_DIR, "index.html")
+
+    @app.route("/PQBMiner.exe")
+    def miner_exe():
+        from flask import send_from_directory
+        return send_from_directory(os.path.join(BASE_DIR, "dist"),
+                                   "PQBMiner.exe")
 
     return app
 

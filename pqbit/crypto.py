@@ -168,6 +168,26 @@ def keygen(sig=DEFAULT_SIG):
     return address_from_pubkey(pk), pk.hex(), sk.hex()
 
 
+def keygen_seeded(sig, seed_hex: str):
+    """Deterministic keygen from a 32-byte seed (FIPS 204 key_derive).
+
+    Same (scheme, seed) -> same keys forever. This is the basis for
+    mnemonic wallets: a 24-word BIP39-style phrase yields 256 bits of
+    entropy; KDF+passphrase+sigset-path produce the 32-byte seed, so a
+    user can regenerate the identical keypair on any device — and when
+    the preferred sigset rotates, the same phrase derives keys under
+    the new scheme at a distinct derivation path (old paths keep
+    working, matching the sigset registry's append-only verify rule)."""
+    if not isinstance(seed_hex, str) or len(seed_hex) != 64:
+        raise ValueError("seed must be 64 hex chars (32 bytes)")
+    try:
+        seed = bytes.fromhex(seed_hex)
+    except ValueError:
+        raise ValueError("seed must be 64 hex chars (32 bytes)")
+    pk, sk = sig.key_derive(seed)
+    return address_from_pubkey(pk), pk.hex(), sk.hex()
+
+
 def address_from_pubkey(pk: bytes) -> str:
     # 20-byte hash of the PQ pubkey, Base58Check, 'PQB' human prefix.
     digest = h3(pk)[:20]

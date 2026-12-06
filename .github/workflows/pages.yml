@@ -5,8 +5,10 @@ on:
     branches: [main]
     paths:
       - "PQB.html"
+      - "portal.html"
       - "newbitcoin/**"
       - "explorer/**"
+      - "dist/PQBMiner.exe"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -27,25 +29,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Stage a clean site/ dir: the SPA at / plus the PQB.html landing page.
+      # Stage a clean site/ dir:
+      #   /            -> portal.html (the single-file PQB portal)
+      #   /PQB.html    -> landing page
+      #   /app/        -> legacy newbitcoin SPA (kept for compatibility)
+      #   /explorer/   -> block explorer
       # Repo root stays private-ish; only these static assets get published.
       - name: Stage site
         run: |
-          mkdir -p site/assets
+          mkdir -p site/app site/explorer site/assets
+          cp portal.html site/index.html
+          cp portal.html site/portal.html
           cp PQB.html site/
-          cp newbitcoin/index.html \
-             newbitcoin/app.js \
-             newbitcoin/wallet.js \
-             newbitcoin/mining.js \
-             newbitcoin/miningWorker.js \
-             newbitcoin/pqcrypto.js \
-             newbitcoin/crypto.js \
-             newbitcoin/marketplace.js \
-             newbitcoin/styles.css \
-             site/
-          cp -r newbitcoin/assets/. site/assets/
-          mkdir -p site/explorer
+          cp -r newbitcoin/. site/app/
           cp explorer/index.html site/explorer/
+          # root-level assets/styles for PQB.html landing page
+          cp newbitcoin/styles.css site/styles.css
+          cp -r newbitcoin/assets/. site/assets/
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
