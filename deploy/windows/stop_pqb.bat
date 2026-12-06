@@ -10,7 +10,9 @@ for %%F in (node miner) do (
     if exist "!PIDFILE!" (
         set /p PID=<"!PIDFILE!"
         echo stopping %%F pid=!PID!
-        taskkill /PID !PID! >nul 2>&1
+        REM /F required: children run under pythonw.exe (no console),
+        REM and plain taskkill /PID can't signal them
+        taskkill /PID !PID! /F >nul 2>&1
         del "!PIDFILE!" >nul 2>&1
     )
 )

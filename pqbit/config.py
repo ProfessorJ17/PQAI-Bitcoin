@@ -98,6 +98,19 @@ DB_PATH = os.environ.get("PQBIT_DB_PATH",
     os.path.join(DATA_DIR, "pqbit_chain.db"))
 SYNC_INTERVAL_SECONDS = float(os.environ.get("PQBIT_SYNC_INTERVAL", "2"))
 
+# --- Mesh mode (multi-writer failover) ---
+# MESH=1 turns the star into a real mesh: every node gossips its peer
+# list, syncs the best chain from ANY known peer, and exactly ONE node
+# writes each epoch — the lowest NODE_ID among nodes seen alive within
+# MESH_ALIVE_SECONDS. Primary death -> next-lowest alive node takes over
+# automatically; a returning node demotes itself and re-syncs. Forks
+# (partitions) resolve deterministically: height, then epoch shares,
+# then block hash.
+MESH = os.environ.get("PQBIT_MESH", "") == "1"
+NODE_ID = os.environ.get("PQBIT_NODE_ID", "")   # empty = generated, see mesh.py
+MESH_ALIVE_SECONDS = float(os.environ.get("PQBIT_MESH_ALIVE", "15"))
+MESH_MAX_PEERS = int(os.environ.get("PQBIT_MESH_MAX_PEERS", "64"))
+
 # --- Assets ---
 ASSET_PQB = "PQB"
 ASSET_RHD = "RHD"

@@ -273,16 +273,47 @@ pool + in-flight mempool outputs` exact at every commit.
 - **Miner collusion on empty epochs** is impossible by design: no shares →
   no block → pot carries.
 
-### 4.6 Network topology — primary/follower replication
+### 4.6 Network topology — mesh with writer lease
 
-The reference network runs as a **single-writer cluster**:
+The reference network runs as a **verifiable mesh**. Two operating modes
+share the same replication layer:
 
-- **Primary** (`PQBIT_ROLE=primary`, default): the sole epoch settler and
-  block producer. All economic state transitions happen here.
-- **Followers** (`PQBIT_ROLE=follower` + `PQBIT_PEERS`): never settle or
-  produce. They pull sealed blocks via `GET /api/pqbit/p2p/blocks?after=N`
-  and apply them through `Chain.import_block()`, which independently
-  re-verifies:
+- **Star mode** (`PQBIT_ROLE=primary|follower`, default): one
+  authoritative writer plus verified read replicas — hot standby with
+  manual promotion.
+- **Mesh mode** (`PQBIT_MESH=1`): peer gossip, any-node sync, and
+  **automatic writer failover** — the production resilience profile.
+
+**Mesh mode details:**
+
+- **Identity.** Each node has a stable `NODE_ID` (`PQBIT_NODE_ID` env or
+  generated once into `data/node_id`). IDs are local-only — they never
+  enter the ledger.
+- **Peer discovery.** Nodes are seeded with `PQBIT_PEERS` URLs and learn
+  additional peers through gossip: `/p2p/state` advertises the caller's
+  known peer set, and each node merges peer lists (bounded by
+  `PQBIT_MESH_MAX_PEERS`). The overlay self-organizes without a central
+  directory.
+- **Writer lease.** Exactly one node settles each epoch: the lowest
+  `NODE_ID` among nodes observed alive within `PQBIT_MESH_ALIVE` seconds
+  (default 15). A node that has completed no peer refresh yet never
+  writes — a rebooting node cannot fork the chain during its discovery
+  window. When the writer dies, the next-lowest live ID takes over
+  automatically and resumes settlement from the replicated
+  `epoch_cursor`; when it returns it reclaims the lease and the interim
+  writer demotes to replication. No manual promotion step exists.
+- **Fork choice.** Competing tips order canonically by
+  `(height, epoch shares, block hash)` — identical on every node given
+  the same blocks. Same-height conflicts trigger `Chain.reorg_to()`:
+  rollback to the common ancestor (restoring the hash-committed
+  settlement meta of that block) and replay the winning chain;
+  rolled-back transactions return to the mempool. Forks are therefore
+  *resolved*, never permanent — under partitions two writers may
+  transiently exist, and the deterministic rule converges the mesh on
+  one chain once connectivity heals.
+- **Replication verification.** Every node — writer or not — pulls
+  blocks via `GET /api/pqbit/p2p/blocks?after=N` and applies them
+  through `Chain.import_block()`, which independently re-verifies:
   - sequential height and `prev_hash` linkage,
   - the block hash recomputed over the canonical payload,
   - every transaction's signatures (per-tag sigset dispatch), signer↔owner
@@ -295,20 +326,23 @@ The reference network runs as a **single-writer cluster**:
 Blocks are version 2 and carry `tx_root`, a SHA3-256 merkle root over the
 block's transaction ids, enabling SPV-style inclusion proofs
 (`/p2p/txproof/<txid>`) and headers-only sync (`/p2p/headers`) for light
-clients. Empty followers bootstrap from `/p2p/snapshot` — a token-gated
-(`PQBIT_NODE_TOKEN`) consistent SQLite backup — then sync incrementally.
-Mempool state gossips via `/p2p/mempool`; user transactions and mining
-shares submitted to a follower are relayed to a reachable primary, so any
-node can serve clients.
+clients. Any mesh node with an empty database bootstraps from
+`/p2p/snapshot` — a token-gated (`PQBIT_NODE_TOKEN`) consistent SQLite
+backup — then syncs incrementally; a fresh node joins the existing chain
+rather than self-genesis. Mempool state gossips via `/p2p/mempool`; user
+transactions and mining shares submitted to a non-writer are relayed to
+the current lease holder, so any node can serve clients.
 
-**Failure model.** If the primary is lost, a follower is promoted by
-setting `PQBIT_ROLE=primary` and restarting: it resumes epoch settlement
-from the last committed cursor with the complete, independently verified
-ledger. This is hot standby, not yet multi-writer consensus — competing
-primaries and fork choice by cumulative participation remain future work
-(§11). Until then, the cluster tolerates primary loss with a promotion
-delay of seconds, and tolerates any number of follower failures with zero
-ledger impact.
+**Failure model.** Mesh mode tolerates writer loss automatically: the
+lease passes to the next-lowest live node ID within one liveness window
+(≈15 s), settlement resumes from the replicated cursor, and the mesh
+converges on one canonical chain via deterministic fork choice. Node
+losses of any other kind — follower, API, miner — have zero ledger
+impact. Star mode remains available as manual hot standby
+(`PQBIT_ROLE` promotion). Multi-writer *competition* (several nodes
+settling the same epochs concurrently, as in Bitcoin-style mining) is
+intentionally absent: PoP equal-split makes concurrent writers wasteful,
+so the lease serializes writing while the mesh provides the redundancy.
 
 **Process safety.** Each node holds a per-database file lock — a second
 instance on the same DB refuses to start. `pqbit_watchdog.py` supervises

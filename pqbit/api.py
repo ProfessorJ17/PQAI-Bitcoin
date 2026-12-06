@@ -30,15 +30,27 @@ def _event(kind, ref=None, amount=None):
 
 
 def _follower_forward(path: str, payload: dict):
-    """On follower nodes, relay writes to the first reachable primary so
-    user txs/shares aren't stranded in a replica's mempool."""
-    if config.ROLE != "follower" or not config.PEERS:
+    """Relay writes to the authoritative writer so they aren't stranded
+    in a replica's mempool. Mesh mode: target = current writer lease
+    holder (lowest live node_id). Legacy mode: followers -> PEERS."""
+    targets = []
+    if config.MESH:
+        try:
+            from .mesh import mesh
+            w = mesh.writer_url()
+            if w and w != mesh.self_url:
+                targets = [w]
+        except Exception:
+            pass
+    elif config.ROLE == "follower" and config.PEERS:
+        targets = list(config.PEERS)
+    if not targets:
         return None
     import threading
 
     def _fwd():
         import requests
-        for p in config.PEERS:
+        for p in targets:
             try:
                 r = requests.post(p + path, json=payload, timeout=5)
                 if r.ok:
@@ -86,7 +98,31 @@ def _pub(fn):
 
 @bp.get("/health")
 def health():
-    return jsonify({"ok": True, "service": "pqbit", "ts": int(time.time())})
+    """Deep health: not just 'HTTP alive' but 'chain actually settling'.
+
+    External monitors (UptimeRobot/Healthchecks.io) should watch
+    `settlement_lag_epochs` — a node can serve HTTP forever while its
+    epoch scheduler is dead. ok stays true for read-availability; the
+    lag fields tell the truth about liveness."""
+    db = _db()
+    try:
+        tip_h = int(db.get_meta("tip_height"))
+        cursor = int(db.get_meta("epoch_cursor"))
+        current = _chain().current_epoch()
+        # settlement should be within ~2 epochs of wall-clock time
+        lag = max(0, current - 1 - cursor)
+        return jsonify({
+            "ok": True, "service": "pqbit", "ts": int(time.time()),
+            "role": config.ROLE,
+            "height": tip_h,
+            "epoch": current,
+            "epoch_cursor": cursor,
+            "settlement_lag_epochs": lag,
+            "settling": lag <= 2,
+        })
+    except Exception as e:
+        return jsonify({"ok": False, "service": "pqbit",
+                        "error": str(e), "ts": int(time.time())}), 500
 
 
 @bp.get("/chain/stats")
@@ -362,9 +398,10 @@ def mining_share():
     except Exception:
         return jsonify({"ok": False, "error": "nonce must be int"}), 400
     res = _chain().submit_share(str(miner), nonce)
-    # followers don't settle epochs — relay the share to a primary so the
+    # non-writer nodes don't settle — relay the share to the current
+    # writer (mesh lease holder, or primary peers in legacy mode) so the
     # miner's work still counts toward the authoritative chain
-    if config.ROLE == "follower":
+    if config.MESH or config.ROLE == "follower":
         _follower_forward("/api/pqbit/mining/share",
                           {"miner": str(miner), "nonce": nonce})
     return jsonify(res)

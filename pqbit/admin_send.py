@@ -49,7 +49,7 @@ def send(db, chain, from_name: str, to: str, amount: int,
     if change > 0:
         outputs.append({"owner": w["address"], "amount": change,
                         "asset": asset})
-    tx = {"version": 1,
+    tx = {"version": 1, "chain": config.CHAIN_ID,
           "inputs": [{"txid": ut["txid"], "vout": ut["vout"]}],
           "outputs": outputs}
     sans = {k: v for k, v in tx.items() if k not in ("signatures", "txid")}

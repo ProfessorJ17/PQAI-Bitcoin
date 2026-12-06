@@ -31,6 +31,19 @@ import re as _re
 _AMOUNT_RE = _re.compile(r"^(0|[1-9][0-9]*)$")
 
 
+def canon_key(block: dict):
+    """Canonical fork-choice key for a block: higher is better.
+    height -> epoch shares (participation weight) -> hash.
+    Deterministic across all nodes given the same blocks."""
+    return (int(block.get("height", -1)),
+            int(block.get("shares") or 0),
+            str(block.get("hash") or ""))
+
+
+def canon_better(a: dict, b: dict) -> bool:
+    return canon_key(a) > canon_key(b)
+
+
 class Chain:
     def __init__(self, db_path=None, start_scheduler=True):
         self.db = DB(db_path)
@@ -239,6 +252,14 @@ class Chain:
                 return None, "tx exceeds input/output bounds"
             if len(sigs) != len(ins):
                 return None, "signature count mismatch"
+            # optional chain binding: new clients embed "chain" inside the
+            # signed payload, so a tx crafted for a sibling chain (testnet,
+            # fork) can't replay here. Absent = legacy tx (still valid —
+            # UTXO sets differ across chains anyway); present-but-wrong
+            # is always rejected.
+            if tx.get("chain") is not None \
+                    and tx.get("chain") != config.CHAIN_ID:
+                return None, "chain_id mismatch"
             sans = self._tx_sans_sigs(tx)
             txid = crypto.txid_of(sans)
             if tx.get("txid") and tx["txid"] != txid:
@@ -313,7 +334,8 @@ class Chain:
                     if not _AMOUNT_RE.match(raw_amt):
                         return None, "non-canonical amount string"
                     amt = int(raw_amt)
-                elif isinstance(raw_amt, int):
+                elif isinstance(raw_amt, int) \
+                        and not isinstance(raw_amt, bool):
                     amt = raw_amt
                 else:
                     return None, "bad output amount"
@@ -363,6 +385,22 @@ class Chain:
 
     def settle_due(self):
         """Settle every epoch whose window has fully elapsed."""
+        # Mesh mode: only the writer lease holder (lowest live node_id)
+        # may settle/produce. Everyone else replicates via import_block.
+        # Non-writers return early — their epoch state arrives inside
+        # imported blocks' coinbase.meta, keeping economics identical.
+        if config.MESH:
+            try:
+                from .mesh import mesh
+                # wait for the first peer refresh before writing —
+                # otherwise a rebooting node sees an empty peer table,
+                # thinks it's alone, and forks the chain for ~2s
+                if mesh._last_refresh == 0 \
+                        or not mesh.is_writer():
+                    return int(self.db.get_meta("epoch_cursor"))
+            except Exception:
+                pass  # mesh layer failure must not stall the chain —
+                # worst case is a fork, which canon_key resolves
         now = int(time.time())
         # Fast-forward provably-empty epochs (no shares were ever submitted
         # for them): their only effect is carry += emission + a one-time
@@ -398,9 +436,16 @@ class Chain:
         with self._lock:
             cursor = int(self.db.get_meta("epoch_cursor"))
             e = cursor + 1
-            # find run of empty epochs (shares are only recorded for the
-            # epoch that was current at submit time — closed epochs are final)
-            while e <= upto_epoch and not self._epoch_has_shares(e):
+            # mempool txs must reach _settle_one to confirm — never
+            # fast-forward while the pool is non-empty
+            mempool_pending = self.db.query_one(
+                "SELECT 1 x FROM mempool LIMIT 1") is not None
+            # find run of skippable epochs: no shares AND not a checkpoint
+            # epoch (checkpoints must reach _settle_one to produce their
+            # block — skipping them would stall the ledger on idle nets)
+            while e <= upto_epoch and not self._epoch_has_shares(e) \
+                    and (e % config.CHECKPOINT_EVERY_EPOCHS != 0) \
+                    and not mempool_pending:
                 e += 1
             last_empty = e - 1
             if last_empty <= cursor:
@@ -455,6 +500,13 @@ class Chain:
         if not active:
             # nobody showed up: the whole pot (emission+carry+fees) rolls on
             self.db.set_meta("carry", str(pot))
+            # ...but checkpoint/mempool epochs still produce a block so the
+            # ledger visibly advances and replicas receive fresh settlement
+            # meta even when no miner showed up (spec: §4.3)
+            if mempool or checkpoint:
+                self._produce_block(
+                    e, [], [json.loads(t["data_json"]) for t in mempool],
+                    {"epoch_pot": pot, "epoch_miners": 0})
             self.db.set_meta("epoch_cursor", str(e))
             return
 
@@ -562,7 +614,11 @@ class Chain:
         # follower nodes can reconstruct IDENTICAL state (issued/carry/
         # pending liabilities/param overrides/freeze set) — all bound by
         # the block hash, so a peer can't silently rewrite economics.
-        coinbase["meta"] = self._settlement_snapshot(epoch_index)
+        # The snapshot must EXCLUDE liabilities flushed into THIS block's
+        # payout UTXOs (deleted in the same commit) — including them would
+        # double-count on followers that apply meta verbatim.
+        coinbase["meta"] = self._settlement_snapshot(
+            epoch_index, pending_rows)
         # tx_root commits to every txid in the block (SPV inclusion proofs).
         # Payout pseudo-txids are excluded — they commit to the block hash
         # itself, so they can't be leaves without a circular dependency.
@@ -628,9 +684,13 @@ class Chain:
         return block
 
     # ------------------------------------------------------------ P2P sync
-    def _settlement_snapshot(self, epoch_index: int) -> dict:
+    def _settlement_snapshot(self, epoch_index: int,
+                             flushed_rows=None) -> dict:
         """Full ledger-economics state committed into each new block's
-        coinbase.meta — followers apply it verbatim (hash-bound)."""
+        coinbase.meta — followers apply it verbatim (hash-bound).
+        flushed_rows: pending_payouts rows being converted to UTXOs in
+        THIS block — excluded so followers don't double-count them."""
+        flushed = {(r["miner"], r["asset"]) for r in flushed_rows or []}
         params = {}
         for k in admin.EDITABLE_PARAMS:
             v = self.db.get_setting(f"param:{k}")
@@ -644,8 +704,11 @@ class Chain:
             "carry": int(self.db.get_meta("carry")),
             "fee_pool": int(self.db.get_meta("fee_pool")),
             "epoch_cursor": epoch_index,
-            "pending_payouts": self.db.query(
-                "SELECT miner,asset,amount,last_epoch FROM pending_payouts"),
+            "pending_payouts": [
+                r for r in self.db.query(
+                    "SELECT miner,asset,amount,last_epoch "
+                    "FROM pending_payouts")
+                if (r["miner"], r["asset"]) not in flushed],
             "epoch_miners": self.db.query(
                 "SELECT miner,share_count FROM epoch_shares "
                 "WHERE epoch_index=?", (epoch_index,)),
@@ -671,6 +734,16 @@ class Chain:
                 if not isinstance(h, int) or h < 0:
                     return {"ok": False, "error": "bad height"}
                 tip_h = int(self.db.get_meta("tip_height"))
+                if h <= tip_h:
+                    # already have this height — same hash = duplicate,
+                    # different hash = competing fork (caller reorgs)
+                    row = self.db.query_one(
+                        "SELECT hash FROM blocks WHERE height=?", (h,))
+                    if row and row["hash"] == block.get("hash"):
+                        return {"ok": True, "height": h,
+                                "duplicate": True}
+                    return {"ok": False, "error": "fork_conflict",
+                            "height": h}
                 if h != tip_h + 1:
                     return {"ok": False,
                             "error": f"expected height {tip_h + 1}, "
@@ -806,6 +879,119 @@ class Chain:
             return {"ok": True, "height": h, "hash": block["hash"]}
         except Exception as e:
             return {"ok": False, "error": f"import error: {e}"}
+
+    # ------------------------------------------------------------ reorg
+    def reorg_to(self, fork_height: int) -> dict:
+        """Roll back every block above fork_height and restore the exact
+        settlement state committed in that block's coinbase.meta.
+
+        Used when a peer's chain wins fork choice (mesh mode). All-or-
+        nothing inside one transaction. Rolled-back confirmed txs return
+        to the mempool so they can confirm on the winning fork.
+        """
+        try:
+            with self._lock:
+                tip_h = int(self.db.get_meta("tip_height"))
+                if not isinstance(fork_height, int) or fork_height < 0:
+                    return {"ok": False, "error": "bad fork height"}
+                if fork_height >= tip_h:
+                    return {"ok": True, "rolled": 0}
+                conn = self.db.conn
+                txrows = conn.execute(
+                    "SELECT txid,data_json FROM txs WHERE height>?",
+                    (fork_height,)).fetchall()
+                # unspend inputs of every rolled-back tx FIRST
+                for r in txrows:
+                    try:
+                        t = json.loads(r["data_json"])
+                    except Exception:
+                        continue
+                    for inp in t.get("inputs", []):
+                        conn.execute(
+                            "UPDATE utxos SET spent=0, spent_by=NULL "
+                            "WHERE txid=? AND vout=?",
+                            (inp.get("txid"), inp.get("vout")))
+                # remove everything the rolled-back blocks created
+                conn.execute("DELETE FROM utxos WHERE height>?",
+                             (fork_height,))
+                conn.execute("DELETE FROM txs WHERE height>?",
+                             (fork_height,))
+                conn.execute("DELETE FROM blocks WHERE height>?",
+                             (fork_height,))
+                # restore settlement state committed at the fork point
+                if fork_height > 0:
+                    fblk = conn.execute(
+                        "SELECT coinbase_json FROM blocks WHERE height=?",
+                        (fork_height,)).fetchone()
+                    meta = {}
+                    if fblk:
+                        try:
+                            meta = (json.loads(fblk["coinbase_json"])
+                                    .get("meta") or {})
+                        except Exception:
+                            meta = {}
+                    if not meta:
+                        conn.rollback()
+                        return {"ok": False,
+                                "error": "fork block lacks settlement "
+                                         "meta — cannot reorg safely"}
+                    for k in admin.EDITABLE_PARAMS:
+                        pv = (meta.get("params") or {}).get(k)
+                        conn.execute(
+                            "DELETE FROM settings WHERE key=?",
+                            (f"param:{k}",))
+                        if pv is not None:
+                            conn.execute(
+                                "INSERT INTO settings(key,value) "
+                                "VALUES(?,?)", (f"param:{k}", str(pv)))
+                    conn.execute(
+                        "DELETE FROM settings WHERE key LIKE 'frozen:%'")
+                    for a in meta.get("frozen") or []:
+                        conn.execute(
+                            "INSERT INTO settings(key,value) "
+                            "VALUES(?,?)", (f"frozen:{a}", "1"))
+                    for k in ("issued", "carry", "fee_pool", "epoch_cursor"):
+                        if meta.get(k) is not None:
+                            conn.execute(
+                                "INSERT INTO meta(key,value) VALUES(?,?) "
+                                "ON CONFLICT(key) DO UPDATE SET "
+                                "value=excluded.value",
+                                (k, str(meta[k])))
+                    conn.execute("DELETE FROM pending_payouts")
+                    for r in meta.get("pending_payouts") or []:
+                        conn.execute(
+                            "INSERT INTO pending_payouts(miner,asset,"
+                            "amount,last_epoch) VALUES(?,?,?,?)",
+                            (r["miner"], r.get("asset", ASSET_PQB),
+                             r["amount"], r.get("last_epoch", fork_height)))
+                else:
+                    # genesis fork point: premine state, empty liabilities
+                    conn.execute(
+                        "INSERT INTO meta(key,value) VALUES('issued',?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (self.db.get_meta("premine_issued") or "0",))
+                    for k, v in (("carry", "0"), ("fee_pool", "0"),
+                                 ("epoch_cursor", "0")):
+                        conn.execute(
+                            "INSERT INTO meta(key,value) VALUES(?,?) "
+                            "ON CONFLICT(key) DO UPDATE SET "
+                            "value=excluded.value", (k, v))
+                    conn.execute("DELETE FROM pending_payouts")
+                conn.execute(
+                    "INSERT INTO meta(key,value) VALUES('tip_height',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(fork_height),))
+                # rolled-back txs re-enter the mempool for the new fork
+                for r in txrows:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO mempool(txid,data_json,ts) "
+                        "VALUES(?,?,?)",
+                        (r["txid"], r["data_json"], int(time.time())))
+                conn.commit()
+            return {"ok": True, "rolled": tip_h - fork_height,
+                    "tip_height": fork_height}
+        except Exception as e:
+            return {"ok": False, "error": f"reorg error: {e}"}
 
     # ------------------------------------------------------------ audit
     def verify_integrity(self) -> dict:
