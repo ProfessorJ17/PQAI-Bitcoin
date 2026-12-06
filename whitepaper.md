@@ -330,23 +330,28 @@ pool + in-flight mempool outputs` exact at every commit.
   does, and does not require stake the way PoS does.
 - **Quantum-safe throughout.** Share hashing is SHA3; miner identity in
   payouts is ML-DSA-signed transactions like everything else.
+- **Empty-epoch collusion resistance.** If an epoch receives no valid
+  shares, no block is produced and the pot carries forward automatically
+  — miners cannot collude on empty windows to manufacture rewards or
+  drain an empty epoch.
 
 ### 4.5 Known limitations (stated honestly)
 
-- **Single-writer Phase 1.** One authoritative primary settles epochs and
-  produces blocks. Follower nodes (`PQBIT_ROLE=follower`) replicate the
-  ledger over `/api/pqbit/p2p/*`: they pull sealed blocks, re-verify every
-  transaction signature and UTXO rule independently, and apply the
-  hash-committed settlement state verbatim — a malicious or buggy peer can
-  waste bandwidth but cannot forge ledger state. Blocks carry `tx_root`
-  (SHA3 merkle root) enabling SPV-style inclusion proofs via
-  `/p2p/txproof`. Multi-writer PoP consensus (competing miner sets,
-  fork choice) remains future work.
+- **Single-writer settlement.** One node holds the writer lease per
+  epoch (§4.6). In mesh mode (`PQBIT_MESH=1`) that lease fails over
+  automatically to the next-lowest live `NODE_ID` with deterministic
+  fork choice and `reorg_to()` rollback; in star mode
+  (`PQBIT_ROLE=primary/follower`) promotion is manual. Either way the
+  *writer* is singular — competing concurrent writers (Bitcoin-style
+  mining competition) remain future work. Follower/replica nodes pull
+  sealed blocks, re-verify every transaction signature and UTXO rule
+  independently, and apply the hash-committed settlement state verbatim
+  — a malicious or buggy peer can waste bandwidth but cannot forge
+  ledger state. Blocks carry `tx_root` (SHA3 merkle root) enabling
+  SPV-style inclusion proofs via `/p2p/txproof`.
 - **Share-replay within window.** A captured valid share can be resubmitted
   by anyone within the same epoch — harmless, since payout is per-address
   and the resubmitter gains nothing they didn't already earn.
-- **Miner collusion on empty epochs** is impossible by design: no shares →
-  no block → pot carries.
 
 ### 4.6 Network topology — mesh with writer lease
 
