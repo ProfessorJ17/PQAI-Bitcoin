@@ -85,3 +85,48 @@ ROLE and restart; it resumes settling from the last epoch).
 
 `PQBMiner.exe --api https://pqb-api.yourdomain.com --miner PQB... --threads 4`
 — works identically against the VM.
+
+## Second mesh node (automatic failover — recommended over manual promote)
+
+Mesh mode removes the manual `PQBIT_ROLE` flip: the lowest live
+`NODE_ID` holds the writer lease each epoch and hands off
+automatically. Run node B on a **separate failure domain** — different
+machine, ideally different network/power (a Raspberry Pi, old laptop,
+free-tier VM, or friend's server all qualify; do NOT run it on the same
+PC or same home ISP if you want real outage protection).
+
+Setup (any OS with Python 3.11+):
+
+```bash
+git clone https://github.com/ProfessorJ17/PQAI-Bitcoin.git && cd PQAI-Bitcoin
+python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Windows
+# .venv/bin/pip install -r requirements.txt                            # Linux
+cp pqbit/.env.example pqbit/.env   # then fill in real values
+cp pqbit_node.env.example pqbit_node.env
+```
+
+`pqbit_node.env` minimum for a mesh peer:
+
+```
+PQBIT_MESH=1
+PQBIT_PEERS=https://pqb.caimeo-ai.online
+PQBIT_NODE_TOKEN=<same token as primary>   # needed for snapshot bootstrap
+# PQBIT_NODE_ID=PQB-node-b                  # optional, auto-generated
+```
+
+Run: `python pqbit_node.py` (or under `pqbit_watchdog.py` for
+auto-restart). First boot with an empty DB pulls `/p2p/snapshot` from a
+peer, then joins incremental sync. Verify: `GET /api/pqbit/p2p/state`
+shows `writer` = whichever node currently holds the lease; kill the
+writer and confirm the other node's `writer` field flips within ~15 s
+and blocks keep being produced.
+
+Notes:
+- `data/genesis_vault.json` is only needed to *create* a genesis — a
+  joining node does not need it (it inherits chain state via snapshot).
+  Keep vault + `.env` backed up via `python pqbit_backup.py` on each host.
+- For transport privacy between nodes prefer a private path
+  (Tailscale/WireGuard/LAN IPs) in `PQBIT_PEERS`; plain HTTPS works but
+  peer gossip/write-forwarding is observable on the public tunnel.
+- Mesh peers do NOT need inbound ports — they make outbound requests
+  only, same as the follower design.

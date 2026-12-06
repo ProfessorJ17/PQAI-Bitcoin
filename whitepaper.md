@@ -713,6 +713,12 @@ reachable even if the API origin is down (writes need the API).
 4. **Decentralized oracle** — median-of-sources `pqb_usd_price`.
 5. **Second asset classes** — additional UTXO assets via the existing
    multi-asset machinery.
+6. **Hybrid PQ transport** — adopt `X25519MLKEM-768` hybrid key exchange
+   at the TLS/edge layer (the same construction fintechs now ship for
+   browser sessions). Purely additive: protects transport metadata
+   against harvest-now-decrypt-later without touching ledger state or
+   consensus. Non-blocking for release — the money path is already pure
+   PQ (§1.3a).
 
 ---
 
