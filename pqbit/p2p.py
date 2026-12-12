@@ -225,6 +225,11 @@ def p2p_txproof(txid):
     })
 
 
+_VERIFY_CACHE = {"ts": 0.0, "result": None}
+_VERIFY_TTL = 60.0   # seconds — a full-chain audit is expensive; the chain
+                     # only grows, so a 60s-stale "ok" is still meaningful
+
+
 @bp.get("/verify")
 def p2p_verify():
     """Public chain audit — anyone can check any node is honest.
@@ -232,8 +237,17 @@ def p2p_verify():
     Recomputes every block hash, verifies prev-hash linkage genesis→tip,
     and checks supply conservation. Returns ok:false with the exact
     failing check if the node's state is corrupt or tampered.
+
+    Cached: this endpoint is unauthenticated and a cold audit walks the
+    entire chain — without the TTL an attacker could pin a core recomputing
+    15k+ block hashes continuously (CPU DoS).
     """
-    return jsonify(_chain().verify_integrity())
+    now = time.time()
+    if _VERIFY_CACHE["result"] is None \
+            or now - _VERIFY_CACHE["ts"] > _VERIFY_TTL:
+        _VERIFY_CACHE["result"] = _chain().verify_integrity()
+        _VERIFY_CACHE["ts"] = now
+    return jsonify(_VERIFY_CACHE["result"])
 
 
 @bp.get("/peers")

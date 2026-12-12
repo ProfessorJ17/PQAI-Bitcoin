@@ -193,18 +193,21 @@ def market_price(db, asset: str = "PQB", oracle_usd: float = 0.005) -> dict:
 
 # ── Official-listing detection ───────────────────────────────────────
 _OFFICIAL_CACHE: dict = {}
+_OFFICIAL_TTL = 300.0   # seconds — admin claims can change; don't cache
+                        # a stale verdict for the process lifetime
 
 
 def _is_official(seller_uid: str) -> bool:
     """Admin/official seller = Firebase admin claim (cached per process)."""
-    if seller_uid in _OFFICIAL_CACHE:
-        return _OFFICIAL_CACHE[seller_uid]
+    ent = _OFFICIAL_CACHE.get(seller_uid)
+    if ent is not None and time.time() - ent[1] < _OFFICIAL_TTL:
+        return ent[0]
     try:
         from . import auth as _auth
         ok = bool(_auth.is_admin(seller_uid))
     except Exception:
         ok = False
-    _OFFICIAL_CACHE[seller_uid] = ok
+    _OFFICIAL_CACHE[seller_uid] = (ok, time.time())
     return ok
 
 # ── Internal helpers ─────────────────────────────────────────────────

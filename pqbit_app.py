@@ -238,7 +238,7 @@ def create_app(db_path=None):
     SPA_DIR = os.path.join(BASE_DIR, "newbitcoin")
     SPA_FILES = {
         "", "index.html", "app.js", "wallet.js", "mining.js",
-        "miningWorker.js", "pqcrypto.js", "crypto.js", "marketplace.js",
+        "miningWorker.js", "pqcrypto.js", "marketplace.js",
         "styles.css",
     }
 
