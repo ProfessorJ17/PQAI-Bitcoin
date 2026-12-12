@@ -94,12 +94,15 @@ def main():
     else:
         print("[backup] WARNING: no chain DB at", db_path)
 
-    # 2) secrets bundle (encrypted) — .env, vault keys, node id
+    # 2) secrets bundle (encrypted) — .env, vault keys, node id.
+    # backup.key is deliberately EXCLUDED: when no PQBIT_BACKUP_KEY env
+    # is set, the bundle key derives from backup.key itself — shipping it
+    # inside the ciphertext would make the AES-GCM protection worthless
+    # (key travels with the locked box). Store backup.key separately.
     items = []
     for p in (os.path.join(BASE, "pqbit", ".env"),
               config.VAULT_PATH,
-              os.path.join(DATA, "node_id"),
-              os.path.join(DATA, "backup.key")):
+              os.path.join(DATA, "node_id")):
         if os.path.exists(p):
             items.append(p)
     if items:
