@@ -22,13 +22,8 @@ class QCoinApp {
         const globalStripePk = (window.__QCOIN_CONFIG__ && window.__QCOIN_CONFIG__.stripePublishableKey) || null;
         this.stripePk = storedStripePk || globalStripePk || 'pk_test_your_stripe_key';
 
-        // DEV AUTH FLAG
-        this.devAuthEmail = 'REMOVED-EMAIL';
-        this.devAuthPassword = 'REMOVED-CREDENTIAL';
-        this.devUserStorageKey = 'qcoin_dev_user_active';
-
-        // Demo mode preference
-        this.demoModePref = localStorage.getItem('qcoin_demo_mode') || 'auto';
+        // Demo mode preference (display-only fallback; no auth bypass)
+        this.demoModePref = localStorage.getItem('qcoin_demo_mode') || 'off';
 
         // QuantaChain pagination state
         this.qcLastBlockDoc = null;
@@ -155,20 +150,12 @@ class QCoinApp {
 
             window.auth.onAuthStateChanged((user) => {
                 if (user) {
-                    // Clear any dev session if real user logs in
-                    localStorage.removeItem(this.devUserStorageKey);
                     this.currentUser = user;
                     this.showMainApp();
                     this.loadUserData();
                 } else {
-                    // If dev session exists, restore it
-                    const devActive = localStorage.getItem(this.devUserStorageKey);
-                    if (devActive === '1') {
-                        this.activateDevUser();
-                    } else {
-                        this.currentUser = null;
-                        this.showAuthScreen();
-                    }
+                    this.currentUser = null;
+                    this.showAuthScreen();
                 }
             });
         } else {
@@ -195,44 +182,21 @@ class QCoinApp {
     }
 
     checkAuthState() {
-        // Prefer Firebase state if available; otherwise, check dev session
+        // Firebase auth state only — no client-side bypass exists
         if (window.auth && window.auth.currentUser) {
             this.currentUser = window.auth.currentUser;
             this.showMainApp();
             this.loadUserData();
             return;
         }
-
-        // Restore dev session if set
-        const devActive = localStorage.getItem(this.devUserStorageKey);
-        if (devActive === '1') {
-            this.activateDevUser();
-        } else {
-            this.currentUser = null;
-            this.showAuthScreen();
-        }
+        this.currentUser = null;
+        this.showAuthScreen();
     }
 
-    activateDevUser() {
-        // Create a mock user compatible with app expectations
-        const devUser = {
-            uid: 'dev-user',
-            email: this.devAuthEmail,
-            getIdToken: async () => 'dev-test-token'
-        };
-        this.currentUser = devUser;
-        localStorage.setItem(this.devUserStorageKey, '1');
-        this.showMainApp();
-        // Load minimal demo data without hitting secured endpoints (best-effort)
-        this.loadUserData().catch(() => {});
-    }
-
-    // Helper to check if we should use demo mode fallbacks
+    // Demo fallbacks are display-only and require the explicit 'on'
+    // preference — there is no implicit/dev-login path anymore.
     useDemoFallback() {
-        if (this.demoModePref === 'on') return true;
-        if (this.demoModePref === 'off') return false;
-        // 'auto' mode: only for dev login
-        return localStorage.getItem(this.devUserStorageKey) === '1';
+        return this.demoModePref === 'on';
     }
 
     switchTab(tabName) {
@@ -321,18 +285,8 @@ class QCoinApp {
 
         this.showLoading(true);
 
-        // DEV FALLBACK: Allow specific credentials for now
-        const isDevCredentials = (email === this.devAuthEmail && password === this.devAuthPassword);
-
         try {
-            if (isDevCredentials) {
-                this.activateDevUser();
-                this.showNotification('Logged in with development credentials', 'success');
-                this.showLoading(false);
-                return;
-            }
-
-            // Use Firebase (compat) if available
+            // Firebase (compat) is the only auth path
             if (window.auth) {
                 if (isRegister) {
                     await window.auth.createUserWithEmailAndPassword(email, password);
@@ -376,9 +330,6 @@ class QCoinApp {
 
     async logout() {
         try {
-            // Clear dev session if active
-            localStorage.removeItem(this.devUserStorageKey);
-
             if (window.auth && typeof window.auth.signOut === 'function') {
                 await window.auth.signOut();
             }
