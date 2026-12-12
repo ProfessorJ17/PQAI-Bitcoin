@@ -74,9 +74,13 @@ def _follower_forward(path: str, payload: dict, epoch=None,
 
     def _fwd():
         import requests
+        headers = {}
+        if config.NODE_TOKEN:
+            headers["X-Node-Token"] = config.NODE_TOKEN
         for p in targets:
             try:
-                r = requests.post(p + path, json=payload, timeout=5)
+                r = requests.post(p + path, json=payload, timeout=5,
+                                  headers=headers or None)
                 if r.ok:
                     return
             except Exception:
@@ -577,11 +581,19 @@ def mining_share():
     relay_claim = bool(body.get("_relay"))
     is_relay = False
     if relay_claim:
-        if not config.MESH:
-            is_relay = True          # legacy follower/dev trust
-        elif config.MESH_SECRET:
-            is_relay = _relay_mac_ok(miner, nonce,
-                                     body.get("_relay_mac"))
+        if config.MESH:
+            if config.MESH_SECRET:
+                is_relay = _relay_mac_ok(miner, nonce,
+                                         body.get("_relay_mac"))
+        else:
+            # legacy follower relay: the _relay flag alone is
+            # client-forgeable, so it only counts when the caller also
+            # presents the shared node token (sent by _follower_forward;
+            # never exposed to API clients). Without it the share is a
+            # direct submission — the per-IP miner cap applies.
+            tok = config.NODE_TOKEN
+            is_relay = bool(tok) and hmac.compare_digest(
+                str(request.headers.get("X-Node-Token", "")), str(tok))
     for e in [k for k in _SHARE_IP_MINERS if k < epoch - 2]:
         _SHARE_IP_MINERS.pop(e, None)
     seen = _SHARE_IP_MINERS.setdefault(epoch, {}).setdefault(ip, set())
@@ -1188,7 +1200,7 @@ def auth_sign_challenge():
         msg = bytes.fromhex(msg_hex)
     except Exception:
         return jsonify({"ok": False, "error": "bad message_hex"}), 400
-    if cls is None or not sk or not msg:
+    if cls is None or not sk or not msg or len(msg) > 1_000_000:
         return jsonify({"ok": False, "error": "bad request"}), 400
     try:
         sig = crypto.sign(cls, sk, msg)
