@@ -360,18 +360,3 @@ def _mint_pqb(chain, db, to_addr, amount: int, ref: str):
     from . import admin_send
     return admin_send.send(db, chain, "Treasury", to_addr, amount,
                            config.ASSET_PQB)
-
-
-def _credit_asset(chain, db, to_addr, amount, asset, ref):
-    """DEPRECATED silent-mint path — kept only for BTC deposits which
-    credit against real BTC received (not inflation)."""
-    txid = "MINT-" + __import__("hashlib").sha3_256(
-        f"{ref}:{to_addr}:{amount}:{asset}".encode()).hexdigest()[:32]
-    vout = 0
-    while db.query_one("SELECT 1 x FROM utxos WHERE txid=? AND vout=?",
-                       (txid, vout)):
-        vout += 1
-    h = int(db.get_meta("tip_height"))
-    db.execute(
-        "INSERT INTO utxos(txid,vout,owner,amount,asset,height)"
-        " VALUES(?,?,?,?,?,?)", (txid, vout, to_addr, amount, asset, h))

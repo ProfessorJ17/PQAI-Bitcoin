@@ -895,6 +895,8 @@ def market_list():
             price_usd: <float> }
     """
     body   = request.get_json(force=True, silent=True) or {}
+    if not _rate_limit(f"mktlist:{g.uid}", 30, 3600):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     asset  = str(body.get("asset", "PQB")).upper()
     try:
         import math as _math
@@ -927,6 +929,8 @@ def market_list():
 @auth.verify_token
 def market_cancel(lid):
     """Cancel your own listing (funding = free, open = auto-refund)."""
+    if not _rate_limit(f"mktcancel:{g.uid}", 60, 3600):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     res = _mkt.cancel_listing(_db(), _chain(), g.uid, lid)
     return jsonify(res), (200 if res.get("ok") else 400)
 
