@@ -105,6 +105,11 @@ def main():
               os.path.join(DATA, "node_id")):
         if os.path.exists(p):
             items.append(p)
+    # Firebase admin SDK service-account keys live at repo root (gitignored);
+    # losing them locks the legacy SPA out of Auth/Firestore admin ops.
+    import glob
+    for p in glob.glob(os.path.join(BASE, "*-firebase-adminsdk-*.json")):
+        items.append(p)
     if items:
         buf = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
         buf.close()
