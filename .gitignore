@@ -32,3 +32,4 @@ geminikey.txt
 *.asc
 pqbit_node.env
 firebase-adminsdk.json
+pqbit_tunnel_token.txt
