@@ -23,6 +23,10 @@ EDITABLE_PARAMS = {
     "tail_emission_per_epoch": (0, 100 * config.COIN, int),
     "payout_threshold": (0, 100 * config.COIN, int),
     "prune_keep_blocks": (0, 10_000_000, int),
+    # official-seller reserve, in WHOLE coins — the amount an admin-claim
+    # marketplace seller must keep in their own wallet (0 disables the rule)
+    "official_reserve_pqb": (0, 100_000_000, int),
+    "official_reserve_rhd": (0, 10_000_000, int),
     # which signature scheme NEW wallets/txs default to. Verification of
     # every historically-used scheme stays enabled forever — this only
     # steers new key generation, never invalidates old signatures.

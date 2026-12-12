@@ -225,6 +225,19 @@ def _now() -> int:
     return int(time.time())
 
 
+def _official_reserve_units(db, asset: str) -> int:
+    """Base units an official (admin-claim) seller must ALWAYS keep in
+    their own wallet. They can only list the surplus above this; regular
+    sellers have no reserve (returns 0 for them via caller check)."""
+    key = "official_reserve_pqb" if asset == config.ASSET_PQB \
+        else "official_reserve_rhd"
+    try:
+        coins = int(admin.get_param(db, key, 0) or 0)
+    except (TypeError, ValueError):
+        coins = 0
+    return max(0, coins) * config.COIN
+
+
 # ── Public API ───────────────────────────────────────────────────────
 
 def create_listing(db, chain, seller_uid: str, seller_addr: str,
@@ -267,6 +280,40 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
             "error": (f"insufficient balance: listing requires {coin_amt} {asset}, "
                       f"wallet holds {coin_bal} {asset}")
         }
+
+    # Official (admin) sellers keep a permanent reserve — they may only
+    # list the surplus above it, so their wallet can never be sold down
+    # to/below the reserve. Enforced again at settlement for legacy
+    # non-escrow listings.
+    if _is_official(seller_uid):
+        reserve = _official_reserve_units(db, asset)
+        if reserve:
+            # coins already committed to this seller's other listings must
+            # count against the reserve too — 'funding' rows haven't moved
+            # coins yet (still in wallet), legacy non-escrow open/reserved
+            # rows settle from the wallet later. Escrow-backed open rows
+            # already left the wallet so they're excluded (no double-count).
+            committed = db.query_one(
+                "SELECT COALESCE(SUM(amount),0) s FROM market_listings"
+                " WHERE seller_uid=? AND asset=? AND ("
+                "   status='funding'"
+                "   OR (status IN ('open','reserved')"
+                "       AND escrow_txid IS NULL))",
+                (seller_uid, asset))["s"]
+            avail = bal - int(committed)
+            if avail <= reserve:
+                return {"ok": False,
+                        "error": (f"official reserve: uncommitted balance "
+                                  f"is {_coin(max(0, avail))} {asset} — "
+                                  f"must keep {_coin(reserve)} {asset} "
+                                  f"in reserve, nothing is sellable")}
+            max_list = avail - reserve
+            if amount_units > max_list:
+                return {"ok": False,
+                        "error": (f"official reserve: listing would drop "
+                                  f"wallet below the {_coin(reserve)} "
+                                  f"{asset} reserve — max listable is "
+                                  f"{_coin(max_list)} {asset}")}
 
     # per-seller cap on live listings — without it one account can flood
     # market_listings with 'funding' rows (DB bloat + public-listing spam)
@@ -553,14 +600,29 @@ def settle_sale(db, chain, listing_id: str,
                 (_now(), listing_id))
             return {"ok": False,
                     "error": "escrow vault underfunded — listing voided"}
-    elif chain.balance(row["seller_addr"], row["asset"]) < row["amount"]:
-        db.execute(
-            "UPDATE market_listings SET status='settle_failed',"
-            " updated_ts=? WHERE id=? AND status IN ('open','reserved')",
-            (_now(), listing_id))
-        return {"ok": False,
-                "error": "seller no longer holds the listed coins — "
-                         "listing voided"}
+    else:
+        # legacy non-escrow listing: coins leave the seller wallet at
+        # settlement, so official sellers must still hold amount+reserve
+        # AFTER accounting for their other committed listings.
+        need = row["amount"]
+        if _is_official(row["seller_uid"]):
+            need += _official_reserve_units(db, row["asset"])
+            other = db.query_one(
+                "SELECT COALESCE(SUM(amount),0) s FROM market_listings"
+                " WHERE seller_uid=? AND asset=? AND id!=? AND ("
+                "   status='funding'"
+                "   OR (status IN ('open','reserved')"
+                "       AND escrow_txid IS NULL))",
+                (row["seller_uid"], row["asset"], listing_id))["s"]
+            need += int(other)
+        if chain.balance(row["seller_addr"], row["asset"]) < need:
+            db.execute(
+                "UPDATE market_listings SET status='settle_failed',"
+                " updated_ts=? WHERE id=? AND status IN ('open','reserved')",
+                (_now(), listing_id))
+            return {"ok": False,
+                    "error": "seller no longer holds the listed coins — "
+                             "listing voided"}
 
     buyer_addr  = row["buyer_addr"]
     asset       = row["asset"]

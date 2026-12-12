@@ -85,6 +85,14 @@ RHD_PRICE_USD = 5.00                        # Rhodium token price (Stripe)
 RHD_ONCHAIN_REDEEM = False
 RHD_RESERVE_MULTIPLE = 2.0      # Treasury PQB value >= RHD liability x this
 
+# --- Official (admin) seller reserve ---
+# Admin-claim marketplace sellers must ALWAYS keep this much of each asset
+# in their own wallet — they can only list/sell the surplus above it, and
+# settlement re-checks so a sale can never push them to/below the reserve.
+# Regular sellers are unaffected. Units are whole coins (not base units).
+OFFICIAL_RESERVE_PQB = 100_000
+OFFICIAL_RESERVE_RHD = 1_000
+
 # --- Node role / P2P resilience ---
 # ROLE=primary  -> full node: settles epochs, produces blocks, serves API
 # ROLE=follower -> replica node: never settles/produces; syncs blocks+state
