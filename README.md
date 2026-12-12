@@ -27,12 +27,18 @@ No elliptic curves. No RSA. No classical fallback. If secp256k1 or P-256 breaks 
 
 ## Consensus — Proof-of-Participation (PoP)
 
-- Every **3 seconds** = one epoch
-- Miners submit SHA3 PoW shares: `SHA3-256(chain_id ‖ epoch ‖ miner ‖ nonce) < target`
-- At epoch close the pot (1 PQB emission + fees + carry) splits **equally** among all miners who submitted ≥1 valid share
-- Unused pots roll forward — never burn
-- ~10.5 M PQB/year flat emission, 1B hard cap (~95 years)
-- **Browser mining built-in** — the portal mines automatically after sign-in via `requestIdleCallback`, no install needed
+- Every **3 seconds** = one epoch (`config.EPOCH_SECONDS` — fixed at consensus level; changing it requires a coordinated upgrade, not a settings write)
+- Miners submit SHA3 PoW shares: `SHA3-256(canonical({"c":chain_id,"e":epoch,"m":miner,"n":nonce})) < 2^(256 - target_bits)`
+- `share_target_bits` is an admin param (default 20 ≈ 1 share per ~1M hashes)
+- At epoch close the pot (emission + accrued fees + carry) splits **equally** among all miners who submitted ≥1 valid share
+- Unused pots roll forward via `carry` — never burn; post-cap a configurable `tail_emission_per_epoch` keeps incentives alive
+- Caps: `MAX_EPOCH_MINERS` per epoch, `MAX_MINERS_PER_IP_PER_EPOCH` per IP, mempool `MAX_MEMPOOL_TX`, `MEMPOOL_TX_PER_BLOCK` per block
+- Empty share-less epochs are **fast-forwarded in bulk** (no per-epoch commits) — a node offline for months catches up in seconds
+- Checkpoint epochs (`CHECKPOINT_EVERY_EPOCHS`) always produce a block so replicas stay in sync even when idle
+- Payouts batch in `pending_payouts` → UTXOs at `PAYOUT_THRESHOLD` or every `PAYOUT_BATCH_EPOCHS` (~72 min) — anti-dust
+- ~10.5 M PQB/year flat emission with halvings, 1B hard cap (~95 years)
+- **Browser mining built-in** — the portal mines automatically while the Mining tab is open
+- **Standalone miner** — `PQBMiner.exe` (PyInstaller build of `pqbit/miner.py`, multithreaded)
 
 ---
 
@@ -42,10 +48,23 @@ No elliptic curves. No RSA. No classical fallback. If secp256k1 or P-256 breaks 
 |---|---|
 | Max supply | **1,000,000,000 PQB** |
 | Decimals | 12 (1 PQB = 10¹² base units) |
-| Emission | 1 PQB / 3s epoch flat |
-| Premine | 3,664,110 PQB (0.37%) |
+| Emission | 1 PQB / 3s epoch, halving schedule |
+| Premine | 3,664,110 PQB (0.37%) — Qatoshi / Creator / Treasury / Pool |
 | Launch price | **$0.005 / PQB** |
 | RHD | $5 Rhodium voucher, redeemable for $5 of PQB |
+| Platform tax | **3.301%** on P2P marketplace sales |
+
+---
+
+## Wallets
+
+- **ML-DSA keys** generated via `/wallet/new`; addresses are `PQB` + Base58Check(SHA3-256(pubkey)[:20])
+- **Two key modes:**
+  - *Seed wallets* (24-word BIP39 mnemonic, `pqbit/hd.py`) — seed stays on device; signing happens **client-side in WASM** (`mldsa.mjs`, FIPS 204 ML-DSA)
+  - *Legacy wallets* — expanded secret key stored AES-256-GCM encrypted (PBKDF2, 250k iterations) in `localStorage`; signing is server-assisted via `/wallet/sign` over TLS (chain still verifies everything — a hostile signer can only produce invalid txs)
+- **ML-KEM-768** wraps wallet secrets for backup/encryption (`/wallet/kem_key`)
+- **Multisig vaults** — M-of-N (2–15 pubkeys, threshold ≤ N) registered on-chain via `/multisig/register`; spends need `threshold` valid member sigs delivered as `cosigners[]` on each input. Fully client-side in the portal.
+- Address→UID binding requires a **proof-of-ownership signature** (`pqbit-register:<address>`) — no squatting
 
 ---
 
@@ -53,11 +72,22 @@ No elliptic curves. No RSA. No classical fallback. If secp256k1 or P-256 breaks 
 
 Users can sell PQB or RHD to each other directly in the portal:
 
-- **Seller** posts a listing at any price (bonding-curve suggested price shown as reference)
-- **Buyer** pays via Stripe checkout
-- **Platform tax: 3.301%** goes to Treasury
-- **Seller receives: 96.699%** net
-- Bonding-curve pricing: `oracle × (1 + 0.0002×vol_30d)^0.45 × 0.5^(hours/168)` — rises with volume, decays when stale, never below oracle floor
+- **Seller** posts a listing at any price (bonding-curve suggested price shown as reference); asset is escrowed on-chain when funded
+- **Buyer** pays via Stripe checkout; listing is atomically reserved (`UPDATE ... WHERE status='open'`) so no double-sale
+- **Platform tax: 3.301%** → Treasury; **seller net: 96.699%**
+- v1 settlement: Treasury fronts the asset to the buyer on webhook confirmation; seller payout obligation recorded in events (full ML-DSA escrow = v2)
+- Bonding curve: `oracle × (1 + 0.0002×vol_30d)^0.45 × 0.5^(hours/168)` — advisory only, never below oracle floor
+- RHD voucher credit auto-applies at checkout (CAS spend, restored if Stripe session fails)
+
+---
+
+## Payment Rails
+
+- **Stripe** — RHD vouchers ($5), PQB top-ups, marketplace purchases. Webhook is HMAC-SHA256 verified and deduplicated by session ID before any credit.
+- **BTC deposits** — send BTC to the treasury address:
+  - *Memo mode:* `OP_RETURN pqbc:<your-PQB-address>`
+  - *Intent mode (memo-less):* `POST /btc/intent {satoshis}` registers an exact-amount match for your wallet; deposits get a random +1..997 sat dust offset so amounts can't be sniped
+  - Credited after `BTC_CONFIRMATIONS_REQUIRED` (2) confirmations at the CoinGecko/mempool.space oracle rate
 
 ---
 
@@ -66,13 +96,13 @@ Users can sell PQB or RHD to each other directly in the portal:
 | Tab | What it does |
 |---|---|
 | 📊 Dashboard | Node health, chain stats, recent blocks & txs, crypto suite |
-| 👛 Wallet | PQB+RHD balances, UTXOs, ML-DSA send, 24-word mnemonic wizard |
-| ⛏️ Mining | Live epoch console, browser auto-miner, PQBMiner.exe download |
-| 🏪 Marketplace | Buy from Treasury (Stripe), P2P listings board, sell your coins |
-| 💸 Transactions | Personal ledger, chain txs, TX inspector drawer |
-| 🔎 Explorer | Universal search, blocks table, P2P conservation verify |
+| 👛 Wallet | PQB+RHD balances, UTXOs, send (PQB/RHD), 24-word mnemonic wizard, multisig vaults, RHD burn→redeem |
+| ⛏️ Mining | Live epoch console (30s silent refresh), browser miner, PQBMiner.exe download |
+| 🏪 Marketplace | Buy from Treasury, P2P listings board, create/cancel listings, sales stats |
+| 💸 Transactions | Personal ledger, chain txs, TX inspector |
+| 🔎 Explorer | Universal search (tx/address), blocks table, P2P conservation verify |
 
-**Login:** Click "Sign in with Google" — the portal never auto-logs you in on cold load. Firebase Local persistence means returning users are restored on page load only after a prior explicit sign-in.
+**Login:** Click "Sign in with Google" — the portal never auto-logs you in on cold load. Firebase Local persistence restores the session only after a prior explicit sign-in.
 
 ---
 
@@ -80,25 +110,37 @@ Users can sell PQB or RHD to each other directly in the portal:
 
 ```
 pqbit/
-├── chain.py          # UTXO ledger, mempool, PoP epoch settlement
-├── crypto.py         # ML-DSA/ML-KEM/SHA3 + SIGSETS registry
+├── chain.py          # UTXO ledger, mempool, PoP settlement, block import/reorg, audit
+├── crypto.py         # ML-DSA/ML-KEM/SHA3 + SIGSETS/KEMSETS agility registries
+├── db.py             # SQLite layer (WAL, per-DB singleton lock)
+├── config.py         # All consensus knobs + env config
 ├── api.py            # REST: wallets, txs, mining, Stripe, BTC, marketplace, admin
-├── marketplace.py    # P2P listings engine, bonding-curve pricing, 3.301% tax
+├── auth.py           # Firebase ID-token verify + admin claim/role
+├── marketplace.py    # P2P listings, escrow CAS, bonding curve, 3.301% tax
 ├── compat.py         # legacy-shape endpoints backed by real chain data
-├── redeem.py         # RHD burn → $5 credit / on-chain payout
+├── redeem.py         # RHD burn → credit / on-chain payout (CAS + burn verify)
 ├── stripe_pay.py     # Stripe checkout + webhook (rhd / pqb / marketplace_buy)
-├── btc_rails.py      # BTC deposits → PQB via mempool.space
-├── admin.py          # params, freeze, audit log
-├── admin_send.py     # genesis-vault signed sends (Treasury payouts)
-├── p2p.py            # mesh replication: blocks/state/mempool/snapshot
-└── mesh.py           # writer-lease failover, peer gossip
+├── btc_rails.py      # BTC deposits → PQB (memo + intent matching, reorg-safe)
+├── admin.py          # params whitelist, freeze set, metrics, audit log
+├── admin_send.py     # genesis-vault signed sends (Treasury payouts, writers)
+├── hd.py             # BIP39 → PBKDF2 → ML-DSA HD derivation (DRBG-serialized)
+├── mesh.py           # peer gossip, writer lease, SSRF-guarded sync
+├── p2p.py            # block/state/mempool replication + snapshot bootstrap
+├── miner.py          # standalone multithreaded PoP miner (PQBMiner.exe)
+├── envload.py        # dependency-free .env loader
+└── make_admin.py     # CLI: grant/revoke admin via Firebase custom claims
 
 portal.html           # single-file portal SPA (GitHub Pages index)
+newbitcoin/           # legacy SPA (app/wallet/marketplace/mining + pqcrypto.js, mldsa.mjs)
 explorer/             # block explorer (GitHub Pages /explorer/)
 pqbit_app.py          # Flask factory — API + SPA + CORS + schedulers
-pqbit_watchdog.py     # process supervisor with auto-restart
-deploy/               # nginx config, systemd unit, GCP setup script
-deploy/windows/       # start_pqb.bat / stop_pqb.bat
+pqbit_node.py         # node CLI (--follower/--peer/--verify/--watch)
+pqbit_watchdog.py     # process supervisor: crash-loop guard, PID files
+pqbit_backup.py       # SQLite online backup + AES-256-GCM secrets archive
+pqbit_miner.py        # PyInstaller entry point for PQBMiner.exe
+deploy/               # nginx conf, systemd unit, GCP setup script
+deploy/windows/       # start_pqb.bat / stop_pqb.bat (watchdog + miner)
+install-pqb-tunnel.bat# Cloudflare Tunnel service installer (Windows)
 ```
 
 ---
@@ -109,35 +151,70 @@ deploy/windows/       # start_pqb.bat / stop_pqb.bat
 | Method | Path | Description |
 |---|---|---|
 | GET | `/health` | Deep health: height, epoch, settlement lag |
-| GET | `/chain/stats` | Height, epoch, supply, mempool |
+| GET | `/chain/stats` | Height, epoch, supply, mempool, issued |
 | GET | `/chain/tip` | Latest sealed block |
 | GET | `/chain/blocks` | Recent blocks (`?limit=N`) |
-| GET | `/epochs/current` | Active epoch, miners, shares, seconds_left |
-| GET | `/market/rate` | PQB/USD oracle price |
-| GET | `/market/listings` | Open P2P listings (`?asset=PQB\|RHD`) |
+| GET | `/tx/<txid>` | Transaction detail |
+| GET | `/mempool` | Pending txids |
+| GET | `/epochs/current` | Current epoch, active + recent miners, share totals, target bits |
+| GET | `/crypto/capabilities` | Sigset/KEM registry, chain ID, fee params — the agility contract |
+| GET | `/market/rate` · `/btc/rate` | Oracle prices (PQB/BTC) |
+| GET | `/market/listings` | Open/sold P2P listings (`?asset=&sort=&status=`) |
 | GET | `/market/listing/<id>` | Single listing detail |
 | GET | `/market/stats` | Platform volume, tax revenue, open count |
-| GET | `/market/price` | Bonding-curve suggested price |
+| GET | `/market/price` | Bonding-curve + VWAP market price |
+| GET | `/btc/deposit` | Treasury address + memo format |
 | GET | `/p2p/state` | Node ID, peers, writer lease |
 | GET | `/p2p/verify` | Conservation audit across mesh |
 
 ### Authenticated (Bearer Firebase ID token)
 | Method | Path | Description |
 |---|---|---|
-| POST | `/wallet/new` | Generate ML-DSA wallet |
-| POST | `/wallet/register` | Bind wallet to Firebase UID |
-| GET | `/wallet/me` | Balances, UTXOs |
-| POST | `/wallet/sign` | Server-assisted ML-DSA signing (v1) |
+| POST | `/wallet/new` | Generate ML-DSA wallet (`sigset`, optional `seed_hex`) |
+| POST | `/wallet/kem_key` | ML-KEM-768 encapsulation keypair |
+| POST | `/wallet/sign` | Server-assisted ML-DSA signing (legacy wallets) |
+| POST | `/wallet/register` | Bind address→UID with ownership proof |
+| GET | `/wallet/me` | Balances + UTXOs (`?asset=`) |
+| GET | `/wallet/<addr>/balance` | Public balance/UTXO lookup |
 | POST | `/tx/send` | Broadcast signed transaction |
+| POST | `/multisig/register` | Register M-of-N vault script |
+| GET | `/multisig/<addr>` | Vault info (threshold, signers) |
+| POST | `/mining/share` | Submit PoP share `{miner, nonce}` |
+| GET | `/mining/stats` | Epoch miners, recent settlements, pool pending |
 | POST | `/rhodium/checkout` | Stripe checkout for RHD voucher |
-| POST | `/pqb/checkout` | Stripe checkout for PQB |
-| POST | `/rhd/redeem` | Redeem RHD burn tx for PQB credit |
+| POST | `/pqb/checkout` | Stripe checkout for PQB (credit auto-applied) |
+| GET | `/rhd/info` | Burn address, redeem mode, caller credit |
+| POST | `/rhd/redeem` | Redeem RHD burn tx for PQB |
+| POST | `/btc/quote` | BTC→PQB quote at oracle rate |
+| POST | `/btc/intent` | Register memo-less deposit intent |
+| GET | `/btc/intents` | Caller's intents + match status |
+| POST | `/btc/scan` | Trigger deposit scan (rate-limited) |
 | POST | `/market/list` | Create a P2P listing |
-| POST | `/market/buy/<id>` | Initiate purchase (→ Stripe checkout) |
+| POST | `/market/buy/<id>` | Reserve + Stripe checkout |
 | DELETE | `/market/listing/<id>` | Cancel your listing |
-| GET | `/market/my/listings` | Your listings (all statuses) |
-| GET | `/market/my/purchases` | Your completed purchases |
-| POST | `/mining/share` | Submit PoP mining share |
+| GET | `/market/my/listings` · `/market/my/purchases` | Your activity |
+
+### Webhook
+| Method | Path | Description |
+|---|---|---|
+| POST | `/stripe/webhook` | Stripe events — HMAC-SHA256 verified, session-ID deduped |
+
+### Admin (`require_admin`: Firebase `admin` claim/role or Firestore `role`)
+| Method | Path | Description |
+|---|---|---|
+| GET/POST | `/admin/params` | View/set whitelisted consensus params (`EDITABLE_PARAMS`) |
+| GET | `/admin/metrics` | Chain + node metrics |
+| GET | `/admin/audit` | Admin action log |
+| POST | `/admin/freeze` | Freeze/unfreeze an address |
+| POST | `/admin/btc_treasury` | Set BTC deposit treasury address |
+| POST | `/admin/send` | Signed send from a genesis wallet |
+| POST | `/admin/payout` | Legacy alias of `/admin/send` |
+| GET | `/admin/writers` | Writer-key status vs authorized set |
+| POST | `/admin/writers/generate` | Generate + store a writer keypair |
+
+Grant admin: `python -m pqbit.make_admin --email you@example.com`
+
+Editable params (`EDITABLE_PARAMS`): `share_target_bits`, `min_tx_fee`, `fee_per_output`, `pqb_usd_price`, `rhd_price_usd`, `btc_confirmations`, `tail_emission_per_epoch`, `payout_threshold`, `prune_keep_blocks`, `official_reserve_pqb`, `official_reserve_rhd`, `preferred_sigset`.
 
 ---
 
@@ -146,35 +223,55 @@ deploy/windows/       # start_pqb.bat / stop_pqb.bat
 ```bash
 python -m venv qcoin_venv
 qcoin_venv/Scripts/pip install -r requirements.txt
-# Edit pqbit/.env — add STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, PQB_APP_URL
+# Edit pqbit/.env — STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, PQB_APP_URL, FIREBASE_*
 python pqbit_app.py          # API + portal on :5000
 # Open http://localhost:5000 — portal auto-detects same-origin API
 ```
 
+**Node roles / mesh:**
+```bash
+python pqbit_node.py --verify                 # audit local chain, exit
+python pqbit_node.py --watch --miner PQB...   # run under watchdog
+# follower:  PQBIT_ROLE=follower PQBIT_PEERS=https://pqb.caimeo-ai.online
+# mesh:      PQBIT_MESH=1 PQBIT_PEERS=... PQBIT_NODE_ID=PQB-<unique>
+```
+See `pqbit_node.env.example` for all knobs.
+
 **Standalone miner:**
 ```
-PQBMiner.exe --miner <your-PQB-address> --pool https://pqb.caimeo-ai.online
+PQBMiner.exe --api https://pqb.caimeo-ai.online --miner <your-PQB-address> --threads 4
 ```
 
-Or use the browser miner built into the portal — just sign in and it starts automatically.
+Or use the browser miner built into the portal — open the Mining tab and it runs automatically (one per browser via Web Locks).
+
+**Ops:**
+```bash
+python pqbit_backup.py            # SQLite backup + encrypted secrets zip (KEEP=48)
+```
+
+---
+
+## Production deployment (current)
+
+The live network runs on a Windows node behind a **Cloudflare Tunnel** (no open ports):
+
+- `cloudflared-pqb` Windows service (auto-start) runs `~/.cloudflared/pqb-config.yml` → `pqb.caimeo-ai.online` → `localhost:5000`
+- `install-pqb-tunnel.bat` installs the service; token lives in gitignored `pqbit_tunnel_token.txt`
+- `deploy/windows/start_pqb.bat` launches `pqbit_watchdog.py` (node + miner) at login; `stop_pqb.bat` stops via PID files
+- Portal + explorer deploy to **GitHub Pages** via `.github/workflows/pages.yml`; CI runs `compileall` + `node --check`
+
+GCP/Linux alternative: `bash deploy/setup_vm.sh` → systemd `pqbit.service` + `deploy/nginx-pqb.conf`. See `deploy/README.md`.
 
 ---
 
 ## Security notes
 
-- **Server-assisted signing (v1):** `/wallet/sign` produces ML-DSA signatures server-side over TLS. The chain verifies everything — a compromised signer can produce invalid txs only. WASM client-side signing is v2.
+- **Client-side signing for seed wallets** — mnemonic-derived keys sign in-browser via WASM ML-DSA; the seed never leaves the device. Legacy wallets use server-assisted `/wallet/sign` over TLS (documented v1 tradeoff; the chain verifies every signature regardless).
 - **No classical crypto in the money path** — Firebase/Stripe/TLS are identity and payment plumbing only; they cannot forge ledger transactions.
-- **Secrets** live in `pqbit/.env` and `data/genesis_vault.json` — both gitignored. Back up offline.
-- **CORS:** `professorj17.github.io` and `pqb.caimeo-ai.online` are both allowlisted with preflight OPTIONS support.
-
----
-
-## Deploy (GCP / any Linux VM)
-
-```bash
-bash deploy/setup_vm.sh          # installs deps, creates systemd unit
-sudo systemctl enable --now pqbit
-# nginx: deploy/nginx-pqb.conf → certbot for TLS
-```
-
-See `deploy/README.md` for the full runbook.
+- **Writer authentication** — blocks above `WRITER_SIG_FROM` require ML-DSA signature(s) from the authorized writer set (`PQBIT_WRITER_PUBKEYS`, `WRITER_THRESHOLD` M-of-N). Genesis hash is pinned (`PQBIT_GENESIS_HASH`) so a malicious first peer can't mint a fake premine.
+- **Mesh SSRF guard** — `peer_url_allowed` blocks loopback/link-local/metadata endpoints on outbound peer fetches.
+- **Proxy trust** — `CF-Connecting-IP`/`X-Forwarded-For` honored only from loopback or `PQBIT_TRUSTED_PROXIES` entries; never blanket-trusts private IPs (LAN clients can't forge headers to evade rate limits).
+- **Rate limits** — in-memory per-IP/per-UID sliding windows on shares, txs, sign, register, checkouts, redeems, BTC scans.
+- **Freeze set** — admin can freeze addresses; frozen owners can't spend or receive (`is_frozen` checked on inputs AND outputs).
+- **Secrets** live in `pqbit/.env`, `data/genesis_vault.json`, Firebase admin SDK JSON — all gitignored. Back up offline (`pqbit_backup.py` produces an AES-256-GCM archive).
+- **CORS:** `professorj17.github.io` and `pqb.caimeo-ai.online` allowlisted with preflight OPTIONS.

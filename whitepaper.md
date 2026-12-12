@@ -1,6 +1,6 @@
 # ℚ PQB PostQuantumBitcoin — Whitepaper
 
-**Version 1.1 · December 2026**
+**Version 1.2**
 
 ---
 
@@ -49,7 +49,7 @@ Beyond quantum, PQB is designed against AI-assisted cryptanalysis:
 
 ### 2.1 ML-DSA (Module-Lattice Digital Signature Algorithm) — FIPS 204
 
-PQB uses **ML-DSA-65** as the default signing scheme (128-bit quantum security, 128-bit classical security). ML-DSA-44 and ML-DSA-87 are registered in the `SIGSETS` registry for crypto-agility.
+PQB uses **ML-DSA-65** as the default signing scheme (NIST Category 3 — ≈192-bit post-quantum security). ML-DSA-44 (Category 2) and ML-DSA-87 (Category 5) are registered in the `SIGSETS` registry for crypto-agility; vault/genesis keys use ML-DSA-87.
 
 Key sizes (ML-DSA-65):
 - Public key: 1952 bytes
@@ -92,7 +92,11 @@ When a new primitive ships and passes self-tests, the admin rotates `preferred_s
 2. During the window, miners submit **shares**: `SHA3-256(chain_id ‖ epoch_index ‖ miner_address ‖ nonce) < 2^(256 - target_bits)`
 3. The node validates and records `(epoch_index, miner_address, share_count)` in `epoch_shares`
 4. At epoch close, the **pot** = `genesis_reward + accrued_fees + carry` is split **equally** among all unique miners with ≥1 valid share in that epoch
-5. If no miner submitted a share (empty epoch), the pot **carries forward** to the next epoch — never burns
+5. If no miner submitted a share (empty epoch), the pot **carries forward** to the next epoch — never burns; after the supply cap, a configurable `tail_emission_per_epoch` preserves mining incentives
+
+**Sybil & spam bounds.** Each epoch admits at most `MAX_EPOCH_MINERS` distinct miners and each client IP at most `MAX_MINERS_PER_IP_PER_EPOCH` addresses per epoch (in-memory sliding window, ~3-epoch TTL). Since the split is equal-per-miner, these caps bound UTXO/liability bloat without touching legitimate participation. Shares are rate-limited per IP (sustained ~4/s) because share validation is a single SHA3-256 — cheap, but not free at scale.
+
+**Catch-up.** Runs of consecutive share-less epochs are fast-forwarded in a single commit (pure carry arithmetic — emission is constant within a halving epoch), so a node offline for months reconciles in seconds rather than hours. Checkpoint epochs always emit a block even when empty so replicas receive settlement state.
 
 ### 3.3 Block production
 
@@ -113,18 +117,32 @@ This prevents millions of dust UTXOs when many miners share each epoch.
 
 ### 3.5 Browser mining
 
-The portal includes a built-in browser miner using `requestIdleCallback`. After sign-in and wallet creation, the miner starts automatically:
+The portal includes a built-in browser miner. While the Mining tab is open and the user is signed in, it grinds shares in the main thread using pure-JS SHA3-256 over the exact canonical preimage the chain verifies:
 
 ```
-loop:
-  preimage = chain_id + "|" + epoch + "|" + address + "|" + nonce
-  hash = SHA3-256(preimage)
-  if leading_zero_bits(hash) >= target_bits:
-    POST /mining/share {miner, epoch, nonce, hash}
-  nonce++
+preimage = canonical_json({"c": chain_id, "e": epoch_index,
+                           "m": miner_address, "n": nonce})
+hash     = SHA3-256(preimage)
+if hash < 2^(256 - target_bits):  POST /mining/share {miner, nonce}
 ```
 
-A silent `AudioContext` tick every 20 seconds prevents the browser from throttling the tab.
+Details:
+
+- Epoch state is polled from `/epochs/current` and refreshed on each ~3s boundary; shares for a stale epoch are simply rejected
+- One browser miner per profile is enforced with the **Web Locks API** (`ifAvailable`) — a second tab gets "already running" instead of double-dipping
+- The epoch console re-renders silently every 30s — values update in place, no skeleton flash
+- `/epochs/current` reports miners active over a trailing ~30s window (10 epochs) plus per-miner share totals, matching the UI cadence
+
+### 3.6 Standalone miner — PQBMiner
+
+`PQBMiner.exe` (PyInstaller build of `pqbit/miner.py`, source public) is a multithreaded CPU miner for users who want shares without a browser tab:
+
+```
+PQBMiner.exe --api https://pqb.caimeo-ai.online \
+             --miner <your-PQB-address> --threads 4
+```
+
+It precomputes the canonical preimage prefix once per epoch (≈570k hashes/s per thread on commodity hardware) and submits valid shares to `/mining/share`. A machine-wide lock (`C:\ProgramData\pqbit_miner.lock`) prevents accidental double-mining. Download served from the node at `/PQBMiner.exe`.
 
 ---
 
@@ -169,7 +187,19 @@ RHD transactions are fee-exempt (they must balance exactly, so no PQB is needed 
 
 txid = SHA3-256(canonical JSON without signatures). Signatures are excluded from the txid to prevent malleability.
 
-### 4.5 Canonical serialization
+### 4.5 Multisig vaults (M-of-N)
+
+Any user can register an M-of-N script on-chain via `POST /multisig/register {threshold, pubkeys[]}` (2–15 pubkeys, `1 ≤ threshold ≤ N`, deduplicated, size-bounded). The script derives a deterministic address; funds sent there are ordinary UTXOs.
+
+Spending requires `threshold` **distinct** valid signatures from the registered signer set, delivered as the primary `signature` plus `cosigners[]` on each input. The chain counts unique signer addresses — one key's signature can never count twice. Cosigner fields on non-multisig inputs are rejected outright, so the feature cannot be abused to bypass single-sig ownership.
+
+The portal implements vault creation and cooperative signing fully client-side: each member is an independent ML-DSA keypair from a random 32-byte seed held in the same encrypted local store as regular wallets. Member seeds can be exported for offline/air-gapped signing.
+
+### 4.6 HD wallets (BIP39)
+
+`pqbit/hd.py` implements hierarchical deterministic wallets: BIP39 mnemonic → PBKDF2-HMAC-SHA512 (2048 rounds) → seed → SHA3-256 DRBG → ML-DSA keypairs. The DRBG is serialized under a lock and reseeded from `os.urandom(48)` on every derivation batch, so a compromised or forked process cannot desynchronize the stream. The 24-word wizard in the portal derives addresses entirely client-side; only public keys leave the device.
+
+### 4.7 Canonical serialization
 
 Canonical JSON (identical Python↔JS):
 - Keys sorted lexicographically
@@ -281,7 +311,12 @@ RHD vouchers ($5) and PQB top-ups are sold via Stripe Checkout. Webhook events a
 
 ### 8.2 BTC rails
 
-Send BTC to the Treasury address with `OP_RETURN: pqbc:<your-PQB-address>`. Credited after 2 confirmations at the `pqb_usd_price / btc_usd` oracle rate. BTC price from CoinGecko (cached 30s).
+Two deposit modes credit PQB at the `pqb_usd_price / btc_usd` oracle rate after `BTC_CONFIRMATIONS_REQUIRED` (2) confirmations:
+
+- **Memo mode** — send BTC to the Treasury address with `OP_RETURN: pqbc:<your-PQB-address>`
+- **Intent mode (memo-less)** — `POST /btc/intent {satoshis}` registers an exact-satoshis match bound to the caller's registered wallet. To prevent amount-sniping (an observer front-running a same-amount deposit), the matcher nudges each incoming output by a random +1..997-satoshi dust offset; only the registered exact amount matches. Intents expire after 1 hour.
+
+Prices: BTC/USD from CoinGecko (cached 30s), PQB/USD admin-set oracle. Deposit scanning is reorg-aware — credits roll back if the funding transaction is reorganized out.
 
 ---
 
@@ -291,13 +326,19 @@ Send BTC to the Treasury address with `OP_RETURN: pqbc:<your-PQB-address>`. Cred
 |---|---|
 | Quantum-resistant signatures | ML-DSA-65 (FIPS 204) |
 | Quantum-resistant KEM | ML-KEM-768 (FIPS 203) |
-| No transaction malleability | txid excludes signatures |
+| No transaction malleability | txid excludes signatures; canonical amount strings reject alternate serializations |
 | No cross-chain replay | chain_id in every signature preimage |
 | No nonce reuse | ML-DSA is deterministic |
-| No double-spend | UTXO model, spent-marking before broadcast |
-| Supply conservation | Enforced at every block + auditable by anyone |
+| No double-spend | UTXO model; validation + optimistic spend-marking + mempool insert in one locked transaction; re-validated at block production |
+| Supply conservation | Enforced at every block + publicly auditable (`/p2p/verify`, `Chain.verify_integrity`) |
 | No single point of auth failure | Firebase for identity only; ledger verifies everything |
 | Idempotent payments | Stripe session-ID deduplication in `webhook_processed` |
+| Forged-chain resistance | Writer-set ML-DSA signatures on blocks above `WRITER_SIG_FROM` (M-of-N threshold); settlement economics bounded and hash-committed |
+| Genesis pinning | `PQBIT_GENESIS_HASH` / local genesis hash prevents a malicious first peer from injecting a fake premine |
+| Peer-fetch SSRF guard | `peer_url_allowed` rejects loopback, link-local, and cloud-metadata endpoints |
+| Header-spoof resistance | Forwarding headers trusted only from loopback or `PQBIT_TRUSTED_PROXIES` — LAN clients cannot forge client IPs to evade rate limits |
+| Freeze capability | Admin freeze set blocks spends and receipts for sanctioned addresses |
+| DoS bounds | Per-IP/UID rate limits, tx input/output/byte caps, mempool cap, epoch miner caps, payout batching |
 
 ---
 
@@ -307,10 +348,30 @@ Send BTC to the Treasury address with `OP_RETURN: pqbc:<your-PQB-address>`. Cred
 |---|---|
 | ✅ v1.0 | Chain, PoP consensus, ML-DSA wallets, Stripe, portal |
 | ✅ v1.1 | Mesh nodes, 24-word mnemonic wallets, BTC rails, P2P marketplace |
-| 🔄 v1.2 | WASM client-side ML-DSA signing (eliminate server-assisted signing) |
-| 📋 v1.3 | On-chain ML-DSA escrow for marketplace (seller signs escrow TX in browser) |
-| 📋 v1.4 | SPV light clients (merkle proof headers) |
+| ✅ v1.2 | WASM client-side ML-DSA signing for seed wallets (`mldsa.mjs`); legacy expanded-key wallets remain server-assisted |
+| 🔄 v1.3 | On-chain ML-DSA escrow for marketplace (seller signs escrow TX in browser) |
+| 📋 v1.4 | SPV light clients (merkle proof headers — `tx_root` already committed per block) |
 | 📋 v2.0 | Competing concurrent writers (move beyond single writer lease) |
+
+---
+
+## 11. Operations
+
+### 11.1 Node supervision
+
+`pqbit_watchdog.py` supervises the Flask node and miner processes: singleton lock, PID files in `data/`, crash-loop guard (3 fast failures stops respawn), cached miner command. `pqbit_node.py --watch` wraps it; `deploy/windows/start_pqb.bat` launches it at login on Windows.
+
+### 11.2 Backup & recovery
+
+`pqbit_backup.py` produces: (1) a consistent SQLite online backup of the chain DB, (2) an AES-256-GCM-encrypted zip of secrets (`.env`, `genesis_vault.json`, admin SDK JSON — the backup key itself is excluded), optionally uploaded to S3/R2. Rotation keeps the last 48 (`PQBIT_BACKUP_KEEP`).
+
+### 11.3 Admin surface
+
+All admin routes require a Firebase `admin` custom claim or `role` (Firestore fallback). `make_admin.py` grants/revokes via unforgeable custom claims. Admin capabilities: whitelisted consensus params (`EDITABLE_PARAMS` — `share_target_bits`, fees, emission, pruning, preferred sigset), address freeze, BTC treasury, signed vault sends, writer-key management, metrics and audit log.
+
+### 11.4 Deployment
+
+Production runs on a Windows node exposed via **Cloudflare Tunnel** (`cloudflared` service, locally-managed config `~/.cloudflared/pqb-config.yml`) — no inbound ports. The portal/explorer ship to GitHub Pages; CI byte-compiles all Python and syntax-checks all JS on every push. A hardened Linux path exists (`deploy/pqbit.service` systemd unit + `deploy/nginx-pqb.conf` + `deploy/setup_vm.sh`).
 
 ---
 
