@@ -11,7 +11,9 @@ import argparse
 import hashlib
 import itertools
 import json
+import os
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -68,6 +70,25 @@ def worker(api, miner, tid, stats, stop):
             time.sleep(2)
 
 
+def _acquire_pc_lock():
+    """One miner per machine: hold an OS byte-range lock for the process
+    lifetime. Lives in the temp dir so it covers both the source miner
+    (python -m pqbit.miner) and the frozen PQBMiner.exe."""
+    path = os.path.join(tempfile.gettempdir(), "pqbit_miner.lock")
+    fh = open(path, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh  # caller MUST keep this referenced — GC closes it, freeing lock
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--api", "--pool", dest="api",
@@ -77,6 +98,9 @@ def main():
     a = ap.parse_args()
     if not crypto.is_address(a.miner):
         sys.exit("invalid PQB address")
+    lock_fh = _acquire_pc_lock()
+    if lock_fh is None:
+        sys.exit("another PQB miner is already running on this machine")
     stats = {"submitted": 0, "valid": 0}
     stop = threading.Event()
     threads = [threading.Thread(target=worker,

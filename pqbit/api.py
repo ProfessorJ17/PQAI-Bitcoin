@@ -451,7 +451,7 @@ def mining_stats():
         "SELECT epoch_index,COUNT(DISTINCT miner) miners,"
         "SUM(share_count) shares FROM epoch_shares "
         "WHERE epoch_index>=? GROUP BY epoch_index ORDER BY epoch_index DESC "
-        "LIMIT 20", (max(0, e - 20),))
+        "LIMIT 20", (max(0, e - 500),))
     # Attach the epoch pot (PQB coins) from the settlement block's coinbase
     for r in recent:
         blk = _db().query_one(
