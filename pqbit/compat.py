@@ -226,7 +226,10 @@ def chain_stats():
 
 @bp.get("/chain/blocks")
 def chain_blocks():
-    limit = min(int(request.args.get("limit", 10)), 100)
+    try:
+        limit = min(int(request.args.get("limit", 10)), 100)
+    except (TypeError, ValueError):
+        limit = 10
     rows = _db().query(
         "SELECT height,hash,data_json,timestamp FROM blocks "
         "ORDER BY height DESC LIMIT ?", (limit,))
@@ -252,7 +255,10 @@ def chain_blocks():
 
 @bp.get("/chain/transactions")
 def chain_transactions():
-    limit = min(int(request.args.get("limit", 10)), 100)
+    try:
+        limit = min(int(request.args.get("limit", 10)), 100)
+    except (TypeError, ValueError):
+        limit = 10
     rows = _db().query(
         "SELECT txid,data_json,height,timestamp FROM txs "
         "ORDER BY height DESC LIMIT ?", (limit,))

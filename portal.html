@@ -520,14 +520,19 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
       </div>
       <div>
         <div class="card">
-          <div class="card-head"><h3 class="g">Send PQB</h3></div>
-          <div class="card-sub">Client-side ML-DSA signing — keys are generated and used entirely in your browser (WASM). They never leave this device. The chain verifies every signature.</div>
+          <div class="card-head"><h3 class="g">Send</h3></div>
+          <div class="card-sub">Client-side ML-DSA signing — keys are generated and used entirely in your browser (WASM). They never leave this device. The chain verifies every signature. RHD transfers are fee-exempt (send the exact amount back or include change).</div>
           <form id="sendForm">
             <div class="field"><label>Recipient address</label><input class="mono" id="sendTo" placeholder="PQB…" required></div>
             <div class="form-row">
-              <div class="field"><label>Amount (PQB)</label><input id="sendAmount" type="text" inputmode="decimal" placeholder="0.00" required></div>
-              <div class="field"><label>&nbsp;</label><div class="hint" style="padding-top:11px" id="sendAvail">available: —</div></div>
+              <div class="field"><label>Asset</label>
+                <select id="sendAsset" onchange="sendAssetChanged()" style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid var(--border);background:var(--panel-2,var(--panel));color:var(--text);font-size:13.5px">
+                  <option value="PQB">PQB</option>
+                  <option value="RHD">RHD</option>
+                </select></div>
+              <div class="field"><label>Amount</label><input id="sendAmount" type="text" inputmode="decimal" placeholder="0.00" required></div>
             </div>
+            <div class="field"><label>&nbsp;</label><div class="hint" id="sendAvail">available: —</div></div>
             <button class="btn btn-green" type="submit" id="sendBtn" style="width:100%">Sign &amp; broadcast</button>
           </form>
           <div class="rbox" id="sendResult"></div>
@@ -1566,7 +1571,7 @@ function renderWalletImpl(){
     <div class="kv"><span class="k">Local key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'stored on this device':'not on this device'}</span></div>`;
   $('minerAddr').textContent=w.address;
   $('minerCmd').textContent=`PQBMiner.exe --miner ${w.address} --api ${API_ORIGIN}`;
-  $('sendAvail').textContent='available: '+pqb+' PQB';
+  sendAssetChanged();
 }
 
 function renderUtxos(){
@@ -1614,10 +1619,19 @@ async function loadStats(){
   }catch(e){}
 }
 
-// ── Send PQB ─────────────────────────────────────────────────────────
+// ── Send (PQB / RHD) ────────────────────────────────────────────────
+function sendAssetChanged(){
+  const w=state.wallet;
+  if(w&&w.address){
+    const a=$('sendAsset').value;
+    $('sendAvail').textContent='available: '+fmtBal(bal(w,a))+' '+a;
+    $('sendAmount').placeholder='0.00';
+  }
+}
 async function sendPQB(ev){
   ev.preventDefault();
   const to=$('sendTo').value.trim(),amt=$('sendAmount').value.trim();
+  const asset=($('sendAsset')&&$('sendAsset').value)||'PQB';
   const box=$('sendResult');box.className='rbox';
   if(!state.wallet||!state.wallet.address){toast('Create a wallet first','error');return;}
   const meta=state.walletMeta||skGet(state.wallet.address);
@@ -1625,21 +1639,41 @@ async function sendPQB(ev){
   if(!/^\d+(\.\d{1,12})?$/.test(amt)){toast('Invalid amount','error');return;}
   const amountUnits=coinToUnits(amt);
   if(BigInt(amountUnits)<=0n){toast('Amount must be positive','error');return;}
-  const minFee=BigInt((state.caps&&state.caps.min_tx_fee)||1000);
-  const feePerOut=BigInt((state.caps&&state.caps.fee_per_output)||100);
-  const utxos=(state.wallet.utxos||[]).map(u=>({...u,amt:BigInt(u.amount)}));
-  const target=BigInt(amountUnits)+minFee;
+  const isRhd=asset==='RHD';
+  // RHD is an exact-balance asset: outputs must equal inputs, no fee.
+  // PQB pays min_fee + fee_per_output per output.
+  const minFee=isRhd?0n:BigInt((state.caps&&state.caps.min_tx_fee)||1000);
+  const feePerOut=isRhd?0n:BigInt((state.caps&&state.caps.fee_per_output)||100);
+  // RHD utxos aren't in state.wallet (PQB only) — fetch them on demand
+  let utxos;
+  if(isRhd){
+    try{
+      const r=await api('/wallet/me?asset=RHD');
+      utxos=(r.utxos||[]).map(u=>({...u,amt:BigInt(u.amount)}));
+    }catch(e){toast('Could not load RHD outputs: '+e.message,'error',6000);return;}
+  }else{
+    utxos=(state.wallet.utxos||[]).map(u=>({...u,amt:BigInt(u.amount)}));
+  }
+  // target covers outputs + fee; for RHD there is no fee and the change
+  // output must also be covered, so we just need sum >= amount (+fee)
+  const target=BigInt(amountUnits)+minFee+(isRhd?0n:feePerOut*2n);
   utxos.sort((a,b)=>a.amt<b.amt?-1:1);
   const sel=[];let sum=0n;
   for(const u of utxos){if(sum>=target)break;sel.push(u);sum+=u.amt;}
-  if(sum<target){toast(`Insufficient PQB: need ${unitsToCoin(target.toString())}, have ${fmtBal(bal(state.wallet,'PQB'))}`,'error',6000);return;}
+  // change output needs room too: PQB needs amount+fee+change<=sum (always
+  // true since change=sum-amount-fee>=0 when sum>=amount+fee); for RHD we
+  // need sum-amount as change — always >=0 when sum>=amount
+  const needRhd=isRhd?BigInt(amountUnits):target;
+  if(sum<needRhd){toast(`Insufficient ${asset}: need ${unitsToCoin(needRhd.toString())}, have ${fmtBal(bal(state.wallet,asset))}`,'error',6000);return;}
   const btn=$('sendBtn');btn.disabled=true;btn.innerHTML='<span class="spin g"></span> Signing…';
   try{
     const chainId=(state.caps&&state.caps.chain_id)||'PQBITCOIN-MAINNET-1';
     const ins=sel.map(u=>({txid:u.txid,vout:u.vout}));
-    const fee=minFee+feePerOut*2n;let change=sum-BigInt(amountUnits)-fee;
-    const outputs=[{owner:to,amount:amountUnits,asset:'PQB'}];
-    if(change>0n)outputs.push({owner:state.wallet.address,amount:change.toString(),asset:'PQB'});
+    const fee=isRhd?0n:minFee+feePerOut*2n;
+    let change=sum-BigInt(amountUnits)-fee;
+    const outputs=[{owner:to,amount:amountUnits,asset:asset}];
+    if(change>0n)outputs.push({owner:state.wallet.address,amount:change.toString(),asset:asset});
+    else if(isRhd&&change<0n){throw new Error('RHD inputs do not cover amount');}
     const txSans={chain:chainId,inputs:ins,outputs};
     const signatures=[];
     for(let i=0;i<ins.length;i++){
@@ -1663,7 +1697,7 @@ async function sendPQB(ev){
     const r=await api('/tx/send',{method:'POST',body:tx});
     if(!r.ok)throw new Error(r.error||'tx rejected');
     box.className='rbox show';
-    box.innerHTML=`<div class="rl">✓ Transaction accepted</div><div class="rv">${esc(r.txid)}</div><div style="margin-top:6px;color:var(--text-faint);font-size:11.5px">fee: ${esc(unitsToCoin(String(r.fee||0)))} PQB · ${outputs.length} output${outputs.length>1?'s':''}</div>`;
+    box.innerHTML=`<div class="rl">✓ Transaction accepted</div><div class="rv">${esc(r.txid)}</div><div style="margin-top:6px;color:var(--text-faint);font-size:11.5px">${isRhd?'':'fee: '+esc(unitsToCoin(String(r.fee||0)))+' PQB · '}${outputs.length} output${outputs.length>1?'s':''}</div>`;
     toast('Transaction broadcast','success');
     $('sendAmount').value='';$('sendTo').value='';
     setTimeout(loadWallet,2500);

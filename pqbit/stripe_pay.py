@@ -184,6 +184,18 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
                 admin.audit(db, "stripe", "credit_refund_expired",
                             {"uid": uid, "cents": cc,
                              "session": sess.get("id")})
+        # marketplace: release the listing reservation so it doesn't
+        # stay locked 'reserved' forever after an abandoned checkout
+        if md.get("kind") == "marketplace_buy":
+            lid = md.get("listing_id")
+            if lid:
+                from . import marketplace as _mkt_rel
+                rel = _mkt_rel.release_reservation(
+                    db, lid, sess.get("id"))
+                if rel.get("ok"):
+                    admin.audit(db, "stripe", "mkt_reservation_released",
+                                {"listing_id": lid,
+                                 "session": sess.get("id")})
         return {"ok": True, "ignored": "session expired"}, 200
 
     if event["type"] != "checkout.session.completed":

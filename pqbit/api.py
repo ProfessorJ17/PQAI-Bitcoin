@@ -76,20 +76,36 @@ _RATE = {}
 _RATE_LOCK = __import__("threading").Lock()
 
 
+def _direct_peer_trusted() -> bool:
+    """True when the TCP peer is a local reverse proxy (cloudflared) or
+    a private-network host — only then are CF-Connecting-IP / XFF
+    headers meaningful. A direct public client can forge them, which
+    would defeat every IP-keyed limit (rate limits, per-IP miner cap)."""
+    ra = request.remote_addr or ""
+    if ra in ("127.0.0.1", "::1"):
+        return True
+    try:
+        import ipaddress
+        return ipaddress.ip_address(ra).is_private
+    except ValueError:
+        return False
+
+
 def _client_ip() -> str:
     """Real client IP for rate limiting / audit.
 
-    CF-Connecting-IP is set authoritatively by Cloudflare — client-supplied
-    copies are overwritten at the edge.  X-Forwarded-For is only a fallback
-    and we take the RIGHTMOST entry: proxies append, clients can prepend
-    arbitrary spoofed values, so the leftmost/whole header is untrusted.
+    CF-Connecting-IP is set authoritatively by Cloudflare — but ONLY
+    trust it when the direct peer is a local proxy; a direct client can
+    forge it.  X-Forwarded-For fallback takes the RIGHTMOST entry:
+    proxies append, clients can prepend arbitrary spoofed values.
     """
-    cf = (request.headers.get("CF-Connecting-IP") or "").strip()
-    if cf:
-        return cf
-    xff = request.headers.get("X-Forwarded-For") or ""
-    if xff:
-        return xff.split(",")[-1].strip() or "?"
+    if _direct_peer_trusted():
+        cf = (request.headers.get("CF-Connecting-IP") or "").strip()
+        if cf:
+            return cf
+        xff = request.headers.get("X-Forwarded-For") or ""
+        if xff:
+            return xff.split(",")[-1].strip() or "?"
     return request.remote_addr or "?"
 
 
@@ -370,6 +386,9 @@ def wallet_me():
     if not addr:
         return jsonify({"ok": True, "address": None})
     c = _chain()
+    asset = request.args.get("asset", "PQB")
+    if asset not in ("PQB", "RHD"):
+        return jsonify({"ok": False, "error": "bad asset"}), 400
     # amounts as STRINGS: 12-decimal base units exceed JS safe-int;
     # clients parse with BigInt and send them back verbatim
     return jsonify({"ok": True, "address": addr,
@@ -377,19 +396,22 @@ def wallet_me():
                         "PQB": _coin(c.balance(addr, "PQB")),
                         "RHD": _coin(c.balance(addr, "RHD"))},
                     "utxos": [{**u, "amount": str(u["amount"])}
-                              for u in c.utxos_of(addr, "PQB")]})
+                              for u in c.utxos_of(addr, asset)]})
 
 
 @bp.get("/wallet/<address>/balance")
 def wallet_balance(address):
     if not crypto.is_address(address):
         return jsonify({"ok": False, "error": "bad address"}), 400
+    asset = request.args.get("asset", "PQB")
+    if asset not in ("PQB", "RHD"):
+        return jsonify({"ok": False, "error": "bad asset"}), 400
     c = _chain()
     return jsonify({"ok": True, "address": address,
                     "PQB": _coin(c.balance(address, "PQB")),
                     "RHD": _coin(c.balance(address, "RHD")),
                     "utxos": [{**u, "amount": str(u["amount"])}
-                              for u in c.utxos_of(address, "PQB")]})
+                              for u in c.utxos_of(address, asset)]})
 
 
 # ------------------------------------------------------------ txs

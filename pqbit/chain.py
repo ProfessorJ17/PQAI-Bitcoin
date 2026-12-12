@@ -58,7 +58,8 @@ class Chain:
     # ------------------------------------------------------------ meta/init
     def _init_meta(self):
         if self.db.get_meta("genesis_ts") is None:
-            self.db.set_meta("genesis_ts", str(int(time.time())))
+            self.db.set_meta("genesis_ts",
+                             str(config.GENESIS_TS or int(time.time())))
         for k, v in (("tip_height", "0"), ("epoch_cursor", "0"),
                      ("carry", "0"), ("fee_pool", "0"),
                      ("issued", "0"), ("premine_issued", "0")):
@@ -146,6 +147,93 @@ class Chain:
             except OSError:
                 pass
 
+    def _is_pristine_genesis(self) -> bool:
+        """True only when the local chain holds NOTHING but its own
+        self-created genesis: one block, zero txs, zero pending state.
+        Anything more means real history exists and adoption is unsafe."""
+        try:
+            if int(self.db.get_meta("tip_height")) != 0:
+                return False
+            if self.db.query_one("SELECT COUNT(*) c FROM blocks")["c"] != 1:
+                return False
+            if self.db.query_one("SELECT COUNT(*) c FROM txs")["c"] != 0:
+                return False
+            if self.db.query_one(
+                    "SELECT COUNT(*) c FROM mempool")["c"] != 0:
+                return False
+            if self.db.query_one(
+                    "SELECT COUNT(*) c FROM pending_payouts")["c"] != 0:
+                return False
+            if self.db.query_one(
+                    "SELECT COUNT(*) c FROM epoch_shares")["c"] != 0:
+                return False
+            return True
+        except Exception:
+            return False
+
+    def _adopt_genesis(self, block: dict) -> dict:
+        """Replace the pristine self-genesis with a peer's block-0 after
+        full structural validation (same checks import_block applies).
+        Genesis payouts are bounded by _validate_block_economics, so a
+        malicious peer can claim at most MAX_MONEY per output — and the
+        PQBIT_GENESIS_HASH pin, when set, rejects any other genesis."""
+        if not isinstance(block, dict) or block.get("height") != 0:
+            return {"ok": False, "error": "bad genesis"}
+        if block.get("prev_hash") != "0" * 64:
+            return {"ok": False, "error": "bad genesis prev"}
+        sans = {k: v for k, v in block.items()
+                if k not in ("hash", "producer")}
+        if crypto.block_hash_of(sans) != block.get("hash"):
+            return {"ok": False, "error": "bad block hash"}
+        pin = os.environ.get("PQBIT_GENESIS_HASH") \
+            or self.db.get_meta("genesis_pin_expected")
+        if pin and block.get("hash") != pin:
+            return {"ok": False, "error": "genesis hash mismatch"}
+        err = self._validate_block_economics(block, 0)
+        if err:
+            return {"ok": False, "error": err}
+        coinbase = block.get("coinbase") or {}
+        payouts = coinbase.get("payouts") or []
+        try:
+            ts = int(block.get("timestamp") or time.time())
+        except (TypeError, ValueError):
+            ts = int(time.time())
+        eidx = block.get("epoch_index", -1)
+        if isinstance(eidx, bool) or not isinstance(eidx, int):
+            eidx = -1
+        pqb_total = sum(p["amount"] for p in payouts
+                        if p.get("asset", ASSET_PQB) == ASSET_PQB)
+        with self._lock:
+            conn = self.db.conn
+            for t in ("blocks", "utxos", "txs", "mempool",
+                      "pending_payouts", "epoch_shares"):
+                conn.execute(f"DELETE FROM {t}")
+            conn.execute(
+                "INSERT INTO blocks(height,hash,prev_hash,epoch_index,"
+                "coinbase_json,data_json,timestamp) "
+                "VALUES(0,?,?,?,?,?,?)",
+                (block["hash"], block["prev_hash"], eidx,
+                 json.dumps(coinbase), json.dumps(block), ts))
+            for i, p in enumerate(payouts):
+                conn.execute(
+                    "INSERT INTO utxos(txid,vout,owner,amount,asset,"
+                    "height) VALUES(?,?,?,?,?,0)",
+                    ("GENESIS", i, p["owner"], p["amount"],
+                     p.get("asset", ASSET_PQB)))
+            for k, v in (("genesis_hash", block["hash"]),
+                         ("genesis_ts", str(ts)),
+                         ("genesis_done", "1"),
+                         ("premine_issued", str(pqb_total)),
+                         ("issued", str(pqb_total)),
+                         ("tip_height", "0"), ("epoch_cursor", "0"),
+                         ("carry", "0"), ("fee_pool", "0")):
+                conn.execute(
+                    "INSERT INTO meta(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (k, v))
+            conn.commit()
+        return {"ok": True, "height": 0, "adopted": True}
+
     # ------------------------------------------------------------ epochs
     def _genesis_ts(self):
         return int(self.db.get_meta("genesis_ts"))
@@ -196,6 +284,19 @@ class Chain:
         valid = h < self._share_target()
         if valid:
             with self.db._lock:
+                # cap distinct miners per epoch — otherwise a botnet could
+                # split every pot into hundreds of thousands of dust
+                # pending_payouts -> UTXO-set bloat at flush time
+                already = self.db.query_one(
+                    "SELECT 1 x FROM epoch_shares "
+                    "WHERE epoch_index=? AND miner=?", (epoch, miner))
+                if not already:
+                    cnt = self.db.query_one(
+                        "SELECT COUNT(*) c FROM epoch_shares "
+                        "WHERE epoch_index=?", (epoch,))["c"]
+                    if cnt >= config.MAX_EPOCH_MINERS:
+                        return {"ok": False,
+                                "error": "epoch miner cap reached"}
                 self.db.conn.execute(
                     "INSERT INTO epoch_shares(epoch_index,miner,share_count,"
                     "first_nonce,first_hash) VALUES(?,?,1,?,?) "
@@ -295,6 +396,13 @@ class Chain:
                 return None, "tx exceeds input/output bounds"
             if len(sigs) != len(ins):
                 return None, "signature count mismatch"
+            # payload-size caps: without these a "valid" tx could carry
+            # megabytes of junk keys into txid/mempool/DB rows
+            try:
+                if len(json.dumps(tx)) > config.MAX_TX_BYTES:
+                    return None, "tx too large"
+            except Exception:
+                return None, "tx not serializable"
             # optional chain binding: new clients embed "chain" inside the
             # signed payload, so a tx crafted for a sibling chain (testnet,
             # fork) can't replay here. Absent = legacy tx (still valid —
@@ -304,6 +412,11 @@ class Chain:
                     and tx.get("chain") != config.CHAIN_ID:
                 return None, "chain_id mismatch"
             sans = self._tx_sans_sigs(tx)
+            try:
+                if len(crypto.canonical(sans)) > config.MAX_TX_SANS_BYTES:
+                    return None, "tx payload too large"
+            except Exception:
+                return None, "tx not canonicalizable"
             txid = crypto.txid_of(sans)
             if tx.get("txid") and tx["txid"] != txid:
                 return None, "txid mismatch"
@@ -654,6 +767,12 @@ class Chain:
                             pending_rows=pending_rows)
         if checkpoint:
             self.prune_blocks()
+        # epoch_shares rows are only needed for recent stats/history —
+        # prune anything older than ~4h so the table can't grow forever
+        if e % 100 == 0:
+            self.db.execute(
+                "DELETE FROM epoch_shares WHERE epoch_index<?",
+                (max(0, e - 5000),))
         self.db.set_meta("epoch_cursor", str(e))
 
     def prune_blocks(self, keep=None):
@@ -739,6 +858,12 @@ class Chain:
             "version": 2,
         }
         block["hash"] = crypto.block_hash_of(block)
+        producer = self._sign_block(block)
+        if producer:
+            # producer sig is EXCLUDED from the block hash (same pattern
+            # as tx signatures) — it authenticates the payload, it does
+            # not commit to itself
+            block["producer"] = producer
 
         with self.db._lock:
             self.db.conn.execute(
@@ -781,6 +906,48 @@ class Chain:
             # flushed UTXOs are already counted liabilities, not new issuance
             self.db.conn.commit()
         return block
+
+    def _sign_block(self, block: dict):
+        """Producer authentication: ML-DSA signature over the block hash
+        using the 'Node' genesis-vault key. Returns the producer field
+        or None when no node wallet exists (dev/single-node)."""
+        try:
+            from . import admin_send
+            w = admin_send.vault_wallet("Node")
+            if not w or not w.get("secret_key"):
+                return None
+            cls = crypto.sigset_cls(w.get("sigset", "ML-DSA-87"))
+            if cls is None:
+                return None
+            msg = bytes.fromhex(block["hash"])
+            return {"sigset": w.get("sigset", "ML-DSA-87"),
+                    "pubkey": w["public_key"],
+                    "sig": crypto.sign(cls, w["secret_key"], msg)}
+        except Exception:
+            return None
+
+    def _verify_block_producer(self, block: dict):
+        """Check a block's producer signature against the configured
+        writer pubkey. Only enforced at heights >= WRITER_SIG_FROM when
+        WRITER_PUBKEY_HEX is set — earlier blocks predate the feature."""
+        prod = block.get("producer")
+        if not isinstance(prod, dict):
+            return "missing producer signature"
+        if str(prod.get("pubkey", "")).lower() != config.WRITER_PUBKEY_HEX:
+            return "producer key mismatch"
+        if prod.get("sigset") != config.WRITER_SIGSET:
+            return "producer sigset mismatch"
+        cls = crypto.sigset_cls(prod.get("sigset"))
+        if cls is None:
+            return "bad producer sigset"
+        try:
+            msg = bytes.fromhex(block["hash"])
+        except Exception:
+            return "bad block hash"
+        if not crypto.verify(cls, prod.get("pubkey"), msg,
+                             prod.get("sig") or ""):
+            return "bad producer signature"
+        return None
 
     # ------------------------------------------------------------ P2P sync
     @staticmethod
@@ -949,6 +1116,18 @@ class Chain:
                     if row and row["hash"] == block.get("hash"):
                         return {"ok": True, "height": h,
                                 "duplicate": True}
+                    # pristine self-genesis adoption: a fresh node that
+                    # booted without a snapshot holds only its OWN
+                    # (different) genesis — vault mnemonics are random
+                    # per install, so hashes always differ. If the local
+                    # chain is still pristine, swap in the peer's
+                    # validated genesis so block-sync can proceed.
+                    # Trust level == snapshot bootstrap, but only the
+                    # genesis block itself is taken on faith; every
+                    # later block is fully verified.
+                    if h == 0 and tip_h == 0 \
+                            and self._is_pristine_genesis():
+                        return self._adopt_genesis(block)
                     return {"ok": False, "error": "fork_conflict",
                             "height": h}
                 if h != tip_h + 1:
@@ -963,9 +1142,19 @@ class Chain:
                         "SELECT hash FROM blocks WHERE height=?", (tip_h,))
                     if not tip or block.get("prev_hash") != tip["hash"]:
                         return {"ok": False, "error": "prev_hash mismatch"}
-                sans = {k: v for k, v in block.items() if k != "hash"}
+                sans = {k: v for k, v in block.items()
+                        if k not in ("hash", "producer")}
                 if crypto.block_hash_of(sans) != block.get("hash"):
                     return {"ok": False, "error": "bad block hash"}
+                # writer auth: above the activation height a block must
+                # be signed by the configured node key — PoP shares are
+                # not PoW, so this is what stops a peer feeding a forged
+                # (but structurally valid) chain to followers
+                if config.WRITER_PUBKEY_HEX \
+                        and h >= config.WRITER_SIG_FROM:
+                    perr = self._verify_block_producer(block)
+                    if perr:
+                        return {"ok": False, "error": perr}
                 # genesis pin: once known (local genesis, snapshot meta,
                 # or PQBIT_GENESIS_HASH env), a peer can never feed a
                 # different genesis — premine amounts are unbounded by
@@ -1160,8 +1349,10 @@ class Chain:
                         return {"ok": False,
                                 "error": "fork block lacks settlement "
                                          "meta — cannot reorg safely"}
+                    clean_params = self._clean_meta_params(
+                        meta.get("params"))
                     for k in admin.EDITABLE_PARAMS:
-                        pv = (meta.get("params") or {}).get(k)
+                        pv = clean_params.get(k)
                         conn.execute(
                             "DELETE FROM settings WHERE key=?",
                             (f"param:{k}",))
@@ -1246,7 +1437,8 @@ class Chain:
             except Exception:
                 return {"ok": False, "error": f"block {r['height']} "
                         "unparseable"}
-            sans = {k: v for k, v in d.items() if k != "hash"}
+            sans = {k: v for k, v in d.items()
+                    if k not in ("hash", "producer")}
             if crypto.block_hash_of(sans) != r["hash"]:
                 return {"ok": False,
                         "error": f"block {r['height']} hash mismatch"}

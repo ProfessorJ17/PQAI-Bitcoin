@@ -20,6 +20,31 @@ def vault_wallet(name: str):
         return None
 
 
+def ensure_node_wallet() -> dict:
+    """The 'Node' vault wallet signs every produced block (writer auth).
+    Created once on first run; its pubkey goes into PQBIT_WRITER_PUBKEY
+    so followers can reject forged-chain blocks."""
+    w = vault_wallet("Node")
+    if w:
+        return w
+    from . import hd
+    mn = hd.generate_mnemonic(24)
+    w = hd.wallet_from_mnemonic(mn, account=0, sig=crypto.VAULT_SIG)
+    w["role"] = "Node"
+    try:
+        vault = {}
+        if os.path.exists(config.VAULT_PATH):
+            vault = json.load(open(config.VAULT_PATH))
+        vault["Node"] = w
+        tmp = config.VAULT_PATH + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(vault, f, indent=2)
+        os.replace(tmp, config.VAULT_PATH)
+    except Exception:
+        return w
+    return w
+
+
 def send(db, chain, from_name: str, to: str, amount: int,
          asset: str = "PQB") -> dict:
     """Spend `amount` (base units) of `asset` from a genesis vault wallet
@@ -33,8 +58,11 @@ def send(db, chain, from_name: str, to: str, amount: int,
         return {"ok": False, "error": "amount must be > 0"}
     if admin.is_frozen(db, to) or admin.is_frozen(db, w["address"]):
         return {"ok": False, "error": "frozen address"}
-    # Fees are PQB-only (consensus: other assets must balance exactly)
-    fee = (config.MIN_TX_FEE + config.FEE_PER_OUTPUT * 2) \
+    # Fees are PQB-only (consensus: other assets must balance exactly).
+    # Read the RUNTIME params — admins can tune min_tx_fee/fee_per_output,
+    # and a vault send with a stale fee would be rejected by consensus.
+    fee = (admin.get_int_param(db, "min_tx_fee")
+           + admin.get_int_param(db, "fee_per_output") * 2) \
         if asset == config.ASSET_PQB else 0
     # Multi-input selection: escrow vaults hold many exact-amount deposit
     # UTXOs, so a single-UTXO spend can never cover amount+fee.  Greedy

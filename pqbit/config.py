@@ -95,6 +95,10 @@ PEERS = [p.strip().rstrip("/") for p in
 # shared secret for node-to-node ops (snapshot download). Empty =
 # snapshot endpoint only answers localhost.
 NODE_TOKEN = os.environ.get("PQBIT_NODE_TOKEN", "")
+# Genesis timestamp override — pin it so independently-booted nodes can
+# share epoch numbering. (Genesis *keys* still come from the vault file;
+# the vault IS the chain identity — share it or use snapshot/adoption.)
+GENESIS_TS = int(os.environ.get("PQBIT_GENESIS_TS", "0") or 0)
 DB_PATH = os.environ.get("PQBIT_DB_PATH",
     os.path.join(DATA_DIR, "pqbit_chain.db"))
 SYNC_INTERVAL_SECONDS = float(os.environ.get("PQBIT_SYNC_INTERVAL", "2"))
@@ -112,18 +116,38 @@ NODE_ID = os.environ.get("PQBIT_NODE_ID", "")   # empty = generated, see mesh.py
 MESH_ALIVE_SECONDS = float(os.environ.get("PQBIT_MESH_ALIVE", "15"))
 MESH_MAX_PEERS = int(os.environ.get("PQBIT_MESH_MAX_PEERS", "64"))
 
+# --- Writer authentication ---
+# PoP shares are NOT proof-of-work: any peer can compute a structurally
+# valid block, so without producer signatures a malicious mesh peer could
+# feed followers a self-consistent forged chain (inflated payouts/meta).
+# When WRITER_PUBKEY_HEX is set, every block at height >= WRITER_SIG_FROM
+# must carry a valid ML-DSA signature over the block hash from the node
+# wallet named "Node" in the genesis vault. Empty pubkey = enforcement
+# off (single-node / dev mode — never enable mesh without this set).
+WRITER_PUBKEY_HEX = os.environ.get(
+    "PQBIT_WRITER_PUBKEY", "").strip().lower()
+WRITER_SIGSET = os.environ.get("PQBIT_WRITER_SIGSET", "ML-DSA-87")
+WRITER_SIG_FROM = int(os.environ.get("PQBIT_WRITER_SIG_FROM", "0") or 0)
+
 # --- Assets ---
 ASSET_PQB = "PQB"
 ASSET_RHD = "RHD"
 VALID_ASSETS = (ASSET_PQB, ASSET_RHD)
 
 # strict input bounds — caps mempool/CPU/DB growth from hostile txs
-MAX_TX_INPUTS = 64
+MAX_TX_INPUTS = 128             # raised from 64: vaults (Treasury/Escrow)
+                               # accumulate many small UTXOs; 128 inputs
+                               # still bounded by rate limits + sig-verify cost
 MAX_TX_OUTPUTS = 64
+MAX_TX_BYTES = 3_000_000        # whole serialized tx (Flask body cap is 4MB)
+MAX_TX_SANS_BYTES = 524_288     # canonical payload excl. signatures —
+                               # stops junk-key bloat of txid/mempool rows
 MAX_SIG_HEX = 20_000        # ML-DSA-87 sig ~9.2k hex chars; headroom for growth
 MAX_PUBKEY_HEX = 6_000      # ML-DSA-87 pk ~5.2k hex chars
 MAX_COSIGNERS_PER_INPUT = 16   # multisig: extra signer slots per input
 MAX_MINERS_PER_IP_PER_EPOCH = 3  # PoP share spam guard (per 3s epoch)
+MAX_EPOCH_MINERS = 10_000      # distinct miners per epoch — beyond this a
+                               # botnet could dilute pots into UTXO-bloat
 MAX_MEMPOOL_TX = 10_000        # hard cap — txs confirm every settlement,
                                # so this only bounds hostile spam
 MAX_BLOCK_PAYOUTS = 10_000     # sanity bound on coinbase payout entries

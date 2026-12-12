@@ -82,6 +82,14 @@ def scan_deposits(db, chain):
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
+    # a crash between claim and payout would strand a deposit in
+    # 'processing' forever — recycle anything stale (>10 min) back to
+    # 'payout_failed' so the claim below retries it next pass
+    db.execute(
+        "UPDATE btc_deposits SET status='payout_failed' "
+        "WHERE status='processing' AND ts<?",
+        (int(time.time()) - 600,))
+
     credited = 0
     for tx in txs:
         txid = tx.get("txid")
@@ -129,8 +137,26 @@ def scan_deposits(db, chain):
                     "ON CONFLICT(txid,vout) DO UPDATE SET status='ignored'",
                     (txid, vout["n"], sat, int(time.time())))
                 continue
+            # claim the deposit atomically BEFORE paying out — two
+            # concurrent scans must not both credit the same txo
+            claimed = db.execute(
+                "UPDATE btc_deposits SET status='processing' "
+                "WHERE txid=? AND vout=? AND status IN "
+                "('seen','ignored','payout_failed')",
+                (txid, vout["n"]))
+            if claimed.rowcount == 0:
+                claimed = db.execute(
+                    "INSERT OR IGNORE INTO btc_deposits"
+                    "(txid,vout,amount_sat,status,ts) "
+                    "VALUES(?,?,?,'processing',?)",
+                    (txid, vout["n"], sat, int(time.time())))
+            if claimed.rowcount == 0:
+                continue                      # already claimed/credited
             q = quote_btc_to_pqb(db, sat)
             if not q.get("ok"):
+                db.execute(
+                    "UPDATE btc_deposits SET status='payout_failed' "
+                    "WHERE txid=? AND vout=?", (txid, vout["n"]))
                 continue
             # Real payout: signed on-chain tx from the payout vault —
             # never mints unbacked UTXOs.  Vault is admin-tunable via the
@@ -146,11 +172,9 @@ def scan_deposits(db, chain):
                     (txid, vout["n"], sat, int(time.time())))
                 continue
             db.execute(
-                "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
-                "credit_addr,pqb_amount,ts) VALUES(?,?,?,'credited',?,?,?) "
-                "ON CONFLICT(txid,vout) DO UPDATE SET status='credited'",
-                (txid, vout["n"], sat, credit_addr, q["pqb_units"],
-                 int(time.time())))
+                "UPDATE btc_deposits SET status='credited',"
+                " credit_addr=?, pqb_amount=? WHERE txid=? AND vout=?",
+                (credit_addr, q["pqb_units"], txid, vout["n"]))
             db.execute(
                 "INSERT INTO events(kind,ref,amount,ts) VALUES('btc_deposit',"
                 "?,?,?)",

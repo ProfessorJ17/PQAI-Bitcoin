@@ -57,7 +57,16 @@ def set_credit_cents(db, uid: str, cents: int):
 
 
 def add_credit_cents(db, uid: str, cents: int):
-    set_credit_cents(db, uid, credit_cents(db, uid) + int(cents))
+    """Atomic credit increment — plain read-modify-write could lose a
+    concurrent redeem's cents (under-credit). CAST keeps it numeric even
+    if a legacy row stored a non-int."""
+    if cents <= 0:
+        return
+    db.execute(
+        "INSERT INTO settings(key,value) VALUES(?,?) "
+        "ON CONFLICT(key) DO UPDATE SET "
+        "value=CAST(settings.value AS INTEGER)+excluded.value",
+        (CREDIT_KEY.format(uid=uid), str(int(cents))))
 
 
 def try_spend_credit(db, uid: str, cents: int) -> bool:
@@ -187,8 +196,7 @@ def handle_redeem(db, chain, uid: str, txid: str) -> dict:
         payout = {"txid": res.get("txid"), "pqb": pqb_units}
     else:
         # --- Option A (default): USD credit toward next PQB purchase ---
-        key = CREDIT_KEY.format(uid=uid)
-        db.set_setting(key, str(credit_cents(db, uid) + cents))
+        add_credit_cents(db, uid, cents)
         mode = "credit"
         payout = {"credit_cents": cents}
 

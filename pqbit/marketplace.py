@@ -525,23 +525,23 @@ def settle_sale(db, chain, listing_id: str,
         return {"ok": False, "error": "stripe session mismatch"}
 
     # Re-verify the coins are still backing this sale. v2 escrow: the
-    # seller's deposit sits in the Escrow vault — check THAT UTXO is
-    # still unspent (the seller's own balance legitimately no longer
-    # covers the amount; checking it here voided every funded sale).
-    # Legacy listings (no escrow_txid) fall back to the balance check.
+    # seller's deposit sits in the pooled Escrow vault — settlement
+    # spends from the POOL (fungible), so the invariant is vault balance
+    # >= listing amount, NOT that this listing's specific UTXO is
+    # unspent (another listing's settle may legitimately consume it).
+    # The seller's own balance legitimately no longer covers the amount
+    # after funding, so it is never checked here. Legacy listings (no
+    # escrow_txid) fall back to the seller balance check.
     if row.get("escrow_txid"):
-        ut = db.query_one(
-            "SELECT amount,asset,spent FROM utxos WHERE txid=? AND vout=?",
-            (row["escrow_txid"], row.get("escrow_vout") or 0))
-        if not ut or ut["spent"] or ut["amount"] != row["amount"] \
-                or ut["asset"] != row["asset"]:
+        esc_addr = escrow_address(db)
+        if not esc_addr or chain.balance(esc_addr, row["asset"]) \
+                < row["amount"]:
             db.execute(
                 "UPDATE market_listings SET status='settle_failed',"
                 " updated_ts=? WHERE id=? AND status IN ('open','reserved')",
                 (_now(), listing_id))
             return {"ok": False,
-                    "error": "escrow deposit missing or already spent — "
-                             "listing voided"}
+                    "error": "escrow vault underfunded — listing voided"}
     elif chain.balance(row["seller_addr"], row["asset"]) < row["amount"]:
         db.execute(
             "UPDATE market_listings SET status='settle_failed',"
@@ -617,6 +617,18 @@ def settle_sale(db, chain, listing_id: str,
         "seller_net_usd": float(net_usd),
         "tax_rate_pct":  float(PLATFORM_TAX_RATE * 100),
     }
+
+
+def release_reservation(db, listing_id: str, session_id: str) -> dict:
+    """Return a 'reserved' listing to 'open' when its Stripe checkout
+    expired unpaid — otherwise the listing would be locked forever
+    (sellers can't cancel 'reserved', buyers never pay)."""
+    cur = db.execute(
+        "UPDATE market_listings SET status='open', buyer_uid=NULL,"
+        " buyer_addr=NULL, stripe_session=NULL, updated_ts=?"
+        " WHERE id=? AND status='reserved' AND stripe_session=?",
+        (_now(), listing_id, session_id))
+    return {"ok": cur.rowcount == 1}
 
 
 def get_my_listings(db, uid: str) -> list:

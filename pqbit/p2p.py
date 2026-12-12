@@ -46,22 +46,41 @@ def _tip_block_info():
 
 
 def _client_ip() -> str:
-    cf = (request.headers.get("CF-Connecting-IP") or "").strip()
-    if cf:
-        return cf
-    xff = request.headers.get("X-Forwarded-For") or ""
-    if xff:
-        return xff.split(",")[-1].strip() or "?"
-    return request.remote_addr or "?"
+    # same trust rule as api._client_ip: forwarding headers only count
+    # when the direct peer is a local/private proxy (e.g. cloudflared)
+    ra = request.remote_addr or ""
+    trusted = ra in ("127.0.0.1", "::1")
+    if not trusted:
+        try:
+            import ipaddress
+            trusted = ipaddress.ip_address(ra).is_private
+        except ValueError:
+            trusted = False
+    if trusted:
+        cf = (request.headers.get("CF-Connecting-IP") or "").strip()
+        if cf:
+            return cf
+        xff = request.headers.get("X-Forwarded-For") or ""
+        if xff:
+            return xff.split(",")[-1].strip() or "?"
+    return ra or "?"
 
 
 def _node_ok():
-    """Snapshot gate: shared node token, or localhost when unset."""
+    """Snapshot gate: shared node token, or localhost when unset.
+
+    The localhost fallback must reject tunnel traffic: cloudflared runs
+    on this host, so EVERY public request arrives with
+    remote_addr == 127.0.0.1. CF-Connecting-IP / CF-Ray headers are the
+    tell — direct local hits don't carry them."""
     tok = config.NODE_TOKEN
     if tok:
         import hmac
         return hmac.compare_digest(
             request.headers.get("X-Node-Token", ""), tok)
+    if request.headers.get("CF-Connecting-IP") \
+            or request.headers.get("CF-Ray"):
+        return False
     return request.remote_addr in ("127.0.0.1", "::1")
 
 

@@ -11,7 +11,14 @@ import time
 
 from flask import Flask, jsonify, request
 
-from pqbit import btc_rails, compat, config, envload, p2p, stripe_pay
+# .env MUST load before any pqbit.* import: pqbit.config snapshots
+# os.environ at module import time, so loading it later (inside
+# create_app) silently ignores ROLE/PEERS/NODE_TOKEN/WRITER_* settings.
+from pqbit import envload as _envload  # noqa: E402  (no pqbit deps)
+_envload.load_env(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "pqbit", ".env"))
+
+from pqbit import btc_rails, compat, config, p2p, stripe_pay  # noqa: E402
 from pqbit.api import bp as pqbit_bp
 from pqbit.compat import bp as pqbit_compat_bp
 from pqbit.chain import Chain
@@ -74,9 +81,9 @@ class _LazyFirestore:
 
 def create_app(db_path=None):
     app = Flask(__name__)
-    envload.load_env(PQBIT_ENV)          # secrets stay in pqbit/.env (gitignored)
+    _envload.load_env(PQBIT_ENV)      # secrets stay in pqbit/.env (gitignored)
     # cap request bodies — biggest legit payload is a max-size tx
-    # (64 in/64 out, ~10KB hex sigs each); 4MB is generous headroom
+    # (128 in/64 out with multisig cosigners, ~3MB); 4MB is headroom
     app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
 
     # ---- Firebase Admin (auth + admin lookups only) ----
@@ -124,6 +131,14 @@ def create_app(db_path=None):
     app.config["pqb_db"] = db
     app.config["pqb_chain"] = chain
     stripe_pay.bind(db)
+    # writer-auth key: 'Node' vault wallet signs every produced block so
+    # followers can reject forged-chain blocks (see config.WRITER_PUBKEY)
+    try:
+        from pqbit import admin_send as _as
+        _node = _as.ensure_node_wallet()
+        app.logger.info("Node signer: %s", _node["address"])
+    except Exception as e:
+        app.logger.warning("Node signer unavailable: %s", e)
     if mesh_mode:
         from pqbit.mesh import mesh
         mesh.set_self_url(os.environ.get(
