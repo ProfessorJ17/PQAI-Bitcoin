@@ -174,7 +174,9 @@ def main():
 
     # ---- local node ----
     if local_ok:
-        if s["local_fails"] or s["local_down"]:
+        # alert recovery only on a real down->up transition — a single
+        # failed check followed by success shouldn't page anyone
+        if s["local_down"]:
             _alert("PQB node RECOVERED (local /health ok)")
         s["local_fails"] = 0
         s["local_down"] = False
@@ -191,7 +193,7 @@ def main():
 
     # ---- public tunnel ----
     if local_ok and public_ok:
-        if s["public_fails"] or s["public_down"]:
+        if s["public_down"]:
             _alert("PQB tunnel RECOVERED (public /health ok)")
         s["public_fails"] = 0
         s["public_down"] = False
