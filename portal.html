@@ -1848,7 +1848,7 @@ async function loadMining(){
         <td style="color:var(--purple-soft)">#${esc(e.epoch_index)}</td>
         <td>${esc(e.miners||0)}</td>
         <td>${esc(Number(e.shares||0).toLocaleString())}</td>
-        <td style="color:var(--green)">${esc(e.reward||'—')}</td></tr>`).join('');
+        <td style="color:var(--green)">${e.reward!=null?Number(e.reward).toLocaleString(undefined,{maximumFractionDigits:4}):'—'}</td></tr>`).join('');
     }else{
       $('epochHistory').innerHTML='<tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">No settled epochs yet</td></tr>';
     }

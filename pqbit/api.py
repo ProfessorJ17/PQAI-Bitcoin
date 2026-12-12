@@ -452,6 +452,19 @@ def mining_stats():
         "SUM(share_count) shares FROM epoch_shares "
         "WHERE epoch_index>=? GROUP BY epoch_index ORDER BY epoch_index DESC "
         "LIMIT 20", (max(0, e - 20),))
+    # Attach the epoch pot (PQB coins) from the settlement block's coinbase
+    for r in recent:
+        blk = _db().query_one(
+            "SELECT coinbase_json FROM blocks WHERE epoch_index=?",
+            (r["epoch_index"],))
+        pot = None
+        if blk:
+            try:
+                pot = json.loads(blk["coinbase_json"]).get("epoch_pot")
+            except Exception:
+                pot = None
+        r["reward"] = (pot / config.COIN
+                       if isinstance(pot, int) else None)
     pool_pending = _db().query_one(
         "SELECT COALESCE(SUM(amount),0) s FROM pending_payouts"
         " WHERE asset=?", (config.ASSET_PQB,))["s"]
