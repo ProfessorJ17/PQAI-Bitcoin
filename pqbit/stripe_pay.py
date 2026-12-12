@@ -31,6 +31,24 @@ def pqb_usd_price() -> float:
         if _DB is not None else 1.0
 
 
+def pqb_sale_price() -> float:
+    """Price charged when SELLING PQB for USD (Stripe checkout + credit
+    paths): marketplace VWAP when real trades exist, else the oracle
+    floor — the same source the portal displays, so buyers can't arb
+    treasury sales against marketplace sellers."""
+    oracle = pqb_usd_price()
+    try:
+        from . import marketplace
+        if _DB is not None:
+            mp = marketplace.market_price(_DB, config.ASSET_PQB, oracle)
+            px = float(mp.get("market_usd") or 0)
+            if px > 0:
+                return px
+    except Exception:
+        pass
+    return oracle
+
+
 _DB = None
 
 
@@ -87,7 +105,7 @@ def create_pqb_checkout(uid: str, email: str, usd_amount: float,
     charge_usd = usd_amount - credit_cents / 100.0
     if charge_usd < 0.5:
         return {"ok": False, "error": "credit covers purchase — use claim"}
-    pqb = usd_amount / pqb_usd_price()
+    pqb = usd_amount / pqb_sale_price()
     try:
         sess = stripe.checkout.Session.create(
             mode="payment", customer_email=email,

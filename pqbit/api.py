@@ -225,6 +225,8 @@ def wallet_new():
     /crypto/capabilities at wallet creation and store the chosen sigset
     with the key — the tag travels with every signature, so old wallets
     keep working across scheme rotations."""
+    if not _rate_limit(f"walletnew:{g.uid}", 30, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(force=True, silent=True) or {}
     wanted = body.get("sigset") or admin.get_param(
         _db(), "preferred_sigset") or "ML-DSA-65"
@@ -346,6 +348,8 @@ def wallet_register():
     signature over 'pqbit-register:<address>' so nobody can front-run
     and squat someone else's address (which would block their Stripe
     credits and wallet binding)."""
+    if not _rate_limit(f"wreg:{g.uid}", 30, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(force=True)
     addr, pk = body.get("address"), body.get("public_key")
     if not addr or not pk:
@@ -533,6 +537,8 @@ def multisig_register():
     Returns the deterministic script address — send PQB to it like any
     address; spends need `threshold` valid ML-DSA sigs (see tx cosigners).
     """
+    if not _rate_limit(f"msigreg:{g.uid}", 20, 3600):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(silent=True) or {}
     try:
         threshold = int(body.get("threshold"))
@@ -582,6 +588,8 @@ def multisig_info(address):
 @bp.post("/rhodium/checkout")
 @auth.verify_token
 def rhd_checkout():
+    if not _rate_limit(f"rhdco:{g.uid}", 10, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(silent=True) or {}
     try:
         qty = int(body.get("quantity", 1))
@@ -594,6 +602,8 @@ def rhd_checkout():
 @bp.post("/pqb/checkout")
 @auth.verify_token
 def pqb_checkout():
+    if not _rate_limit(f"pqbco:{g.uid}", 10, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(silent=True) or {}
     try:
         usd = float(body.get("usd", 0))
@@ -613,7 +623,7 @@ def pqb_checkout():
     usd_cents = int(round(usd * 100))
     if credit >= 100 and credit >= usd_cents:
         # fully covered — pay PQB directly from Treasury, no Stripe needed
-        pqb_units = int((usd / stripe_pay.pqb_usd_price()) * config.COIN)
+        pqb_units = int((usd / stripe_pay.pqb_sale_price()) * config.COIN)
         addr = db.get_setting(f"user_addr:{g.uid}")
         if not addr:
             return jsonify({"ok": False,
@@ -674,6 +684,8 @@ def rhd_info():
 @auth.verify_token
 def rhd_redeem():
     """Redeem a confirmed RHD burn tx for $5/RHD of PQB value."""
+    if not _rate_limit(f"redeem:{g.uid}", 20, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(force=True)
     return jsonify(redeem.handle_redeem(
         _db(), _chain(), g.uid, body.get("txid", "")))
@@ -788,6 +800,8 @@ def market_buy(lid):
     platform-side on webhook confirmation).
     body: { buyer_addr: "PQB..." }  — address to receive the coins
     """
+    if not _rate_limit(f"mktbuy:{g.uid}", 10, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body       = request.get_json(force=True, silent=True) or {}
     buyer_addr = body.get("buyer_addr", "").strip()
 
@@ -923,7 +937,11 @@ def btc_quote():
 @bp.post("/btc/scan")
 @auth.verify_token
 def btc_scan():
-    """Trigger a deposit scan (also runs on interval in app factory)."""
+    """Trigger a deposit scan (also runs on interval in app factory).
+    Each call hits the external mempool API — cap per-user so one
+    account can't amplify requests into an upstream IP ban."""
+    if not _rate_limit(f"btcscan:{g.uid}", 6, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     return jsonify(btc_rails.scan_deposits(_db(), _chain()))
 
 
@@ -933,6 +951,8 @@ def btc_intent():
     """Register a memo-less BTC deposit intent.
     body: {satoshis: <int>} — credits the caller's registered wallet
     when a treasury deposit of exactly that many sats confirms."""
+    if not _rate_limit(f"btcintent:{g.uid}", 10, 3600):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(force=True, silent=True) or {}
     try:
         sat = int(body.get("satoshis", 0))

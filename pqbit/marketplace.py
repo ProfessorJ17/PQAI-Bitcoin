@@ -268,6 +268,17 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
                       f"wallet holds {coin_bal} {asset}")
         }
 
+    # per-seller cap on live listings — without it one account can flood
+    # market_listings with 'funding' rows (DB bloat + public-listing spam)
+    live = db.query_one(
+        "SELECT COUNT(*) c FROM market_listings"
+        " WHERE seller_uid=? AND status IN ('funding','open','reserved')",
+        (seller_uid,))["c"]
+    if live >= 50:
+        return {"ok": False,
+                "error": "too many active listings (max 50) — "
+                         "cancel or complete some first"}
+
     lid = _listing_id()
     now = _now()
     esc_addr = escrow_address(db)
