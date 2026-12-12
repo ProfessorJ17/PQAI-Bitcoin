@@ -2213,8 +2213,23 @@ const miner = {
   _ric: null,
 };
 
-function startBrowserMining(){
+async function startBrowserMining(){
   if(miner.running)return;
+  // One browser miner per browser profile: Web Locks auto-release on tab
+  // close/crash, and ifAvailable refuses a second concurrent tab.
+  if(navigator.locks&&navigator.locks.request){
+    const got=await new Promise(res=>{
+      navigator.locks.request('pqbit-browser-miner',{ifAvailable:true},lock=>{
+        res(!!lock);
+        return new Promise(()=>{});   // hold until this document unloads
+      });
+    });
+    if(!got){
+      toast('⛏️ A miner is already running in another tab — close it first','info',4000);
+      if($('browserMineStatus')){$('browserMineStatus').textContent='paused — other tab';$('browserMineStatus').className='badge o';}
+      return;
+    }
+  }
   miner.running=true;
   miner.nonce=Math.floor(Math.random()*0xFFFFFFFF);
   toast('⛏️ Browser mining started — tab stays active','info',3000);

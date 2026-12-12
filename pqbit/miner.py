@@ -72,10 +72,21 @@ def worker(api, miner, tid, stats, stop):
 
 def _acquire_pc_lock():
     """One miner per machine: hold an OS byte-range lock for the process
-    lifetime. Lives in the temp dir so it covers both the source miner
-    (python -m pqbit.miner) and the frozen PQBMiner.exe."""
-    path = os.path.join(tempfile.gettempdir(), "pqbit_miner.lock")
-    fh = open(path, "a+b")
+    lifetime. Machine-wide path (ProgramData) so it covers every user
+    account AND both the source miner and frozen PQBMiner.exe."""
+    candidates = [
+        r"C:\ProgramData\pqbit_miner.lock",
+        os.path.join(tempfile.gettempdir(), "pqbit_miner.lock"),
+    ]
+    fh = None
+    for path in candidates:
+        try:
+            fh = open(path, "a+b")
+            break
+        except OSError:
+            fh = None
+    if fh is None:
+        return None
     try:
         if os.name == "nt":
             import msvcrt
