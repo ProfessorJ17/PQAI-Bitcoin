@@ -6,6 +6,7 @@ balance exactly, fees follow consensus rules. No silent minting anywhere.
 """
 import json
 import os
+import threading
 import time
 
 from . import admin, config, crypto
@@ -176,6 +177,15 @@ def send(db, chain, from_name: str, to: str, amount: int,
 
 
 # ------------------------------------------------------------ escrow vault
+_escrow_lock = threading.Lock()
+
+
+def _escrow_members_valid(mem) -> bool:
+    return isinstance(mem, dict) and len(mem) >= 2 and all(
+        isinstance(v, dict) and v.get("secret_key")
+        and v.get("public_key") for v in mem.values())
+
+
 def ensure_escrow_members() -> dict:
     """Marketplace escrow member keys — generated once, persisted in the
     vault under 'escrow_members'. Two independent ML-DSA-87 keys; BOTH
@@ -183,19 +193,24 @@ def ensure_escrow_members() -> dict:
     code path can never move escrowed listing funds alone."""
     vault = load_vault()
     mem = vault.get("escrow_members")
-    if isinstance(mem, dict) and len(mem) >= 2 and all(
-            isinstance(v, dict) and v.get("secret_key")
-            and v.get("public_key") for v in mem.values()):
+    if _escrow_members_valid(mem):
         return mem
-    mem = {}
-    for name in ("EscrowA", "EscrowB"):
-        addr, pk, sk = crypto.keygen(crypto.VAULT_SIG)
-        mem[name] = {"address": addr, "public_key": pk,
-                     "secret_key": sk, "sigset": "ML-DSA-87",
-                     "role": "Escrow"}
-    vault["escrow_members"] = mem
-    save_vault(vault)
-    return mem
+    with _escrow_lock:
+        # re-check under the lock — a concurrent caller may have just
+        # generated and saved the canonical set
+        vault = load_vault()
+        mem = vault.get("escrow_members")
+        if _escrow_members_valid(mem):
+            return mem
+        mem = {}
+        for name in ("EscrowA", "EscrowB"):
+            addr, pk, sk = crypto.keygen(crypto.VAULT_SIG)
+            mem[name] = {"address": addr, "public_key": pk,
+                         "secret_key": sk, "sigset": "ML-DSA-87",
+                         "role": "Escrow"}
+        vault["escrow_members"] = mem
+        save_vault(vault)
+        return mem
 
 
 def escrow_script(db=None) -> dict:

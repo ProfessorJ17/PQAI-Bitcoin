@@ -71,6 +71,13 @@ def _escrow_send(db, chain, from_addr: str, to: str,
     multi = admin_send.escrow_script(db)["address"]
     if from_addr == multi:
         return admin_send.send_multisig(db, chain, to, amount, asset)
+    # legacy single-key vault — verify the configured wallet actually
+    # owns from_addr before spending, so a repointed
+    # market_escrow_vault param can't redirect another vault's funds
+    w = admin_send.vault_wallet(_escrow_vault(db))
+    if not w or w["address"] != from_addr:
+        return {"ok": False,
+                "error": "escrow vault mismatch — cannot locate keys"}
     return admin_send.send(db, chain, _escrow_vault(db), to, amount, asset)
 
 # ── Bonding-curve pricing ─────────────────────────────────────────────
@@ -592,15 +599,15 @@ def settle_sale(db, chain, listing_id: str,
          In v1 we do the honest thing: Treasury fronts the asset, seller's
          balance will reconcile on next withdrawal or we book a pending debt.
 
-    SIMPLER v1 implementation (honest, documented):
-      - Treasury sends asset to buyer (coins come from Treasury stock).
-      - Seller's coins remain in their wallet (they "sold" them off-chain).
+    CURRENT (v1.3+): real on-chain escrow.
+      - Funded listings lock coins in the escrow vault (2-of-2 ML-DSA
+        multisig for new deposits; legacy single-key vault for older ones).
+      - Settlement spends those exact escrowed coins vault → buyer.
       - Tax: 3.301% of price_usd is recorded as Treasury revenue.
       - Seller net: 96.699% — recorded as a pending USD payout obligation
         (admin can settle via Stripe payout or on-chain PQB equivalent).
-      - This avoids needing the seller's ML-DSA private key server-side.
-      - Full on-chain escrow (seller signs escrow TX in browser → chain)
-        is tracked as v2 improvement.
+      - No Treasury float: the asset never leaves the escrow vault except
+        to the buyer (sale) or back to the seller (cancel/refund).
     """
     row = db.query_one(
         "SELECT * FROM market_listings WHERE id=?", (listing_id,))
@@ -675,7 +682,7 @@ def settle_sale(db, chain, listing_id: str,
     if not send_res.get("ok"):
         return {
             "ok": False,
-            "error": f"Treasury→buyer transfer failed: {send_res.get('error')}",
+            "error": f"escrow→buyer transfer failed: {send_res.get('error')}",
         }
 
     buyer_txid = send_res.get("txid", "")
