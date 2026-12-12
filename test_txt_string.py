@@ -4,6 +4,12 @@ import time
 from pqbit.chain import Chain
 from pqbit import admin, admin_send, config, crypto, redeem
 
+import os
+if os.environ.get("PQBIT_ALLOW_LIVE_TESTS") != "1":
+    raise SystemExit(
+        "test_txt_string writes to the LIVE chain DB "
+        "(data/pqbit_chain.db) — set PQBIT_ALLOW_LIVE_TESTS=1 to run "
+        "it deliberately")
 c = Chain("data/pqbit_chain.db")
 db = c.db
 admin.set_param(db, "t", "share_target_bits", 8)

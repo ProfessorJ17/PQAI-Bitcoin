@@ -99,24 +99,46 @@ def main():
     # is set, the bundle key derives from backup.key itself — shipping it
     # inside the ciphertext would make the AES-GCM protection worthless
     # (key travels with the locked box). Store backup.key separately.
-    items = []
-    for p in (os.path.join(BASE, "pqbit", ".env"),
-              config.VAULT_PATH,
+    items = []          # (src_path, arcname)
+    _tmp_files = []
+    # .env is bundled FILTERED: PQBIT_ESCROW_*_SEED lines are stripped so
+    # a leaked backup can't yield escrow signing keys. The live node keeps
+    # them; restore requires the seeds recorded offline / as OS env vars.
+    env_path = os.path.join(BASE, "pqbit", ".env")
+    if os.path.exists(env_path):
+        try:
+            import re as _re
+            raw = open(env_path, encoding="utf-8").read().splitlines(True)
+            kept = [l for l in raw
+                    if not _re.match(r"\s*PQBIT_ESCROW_\w+_SEED\s*=", l)]
+            stripped = len(raw) - len(kept)
+            fd, tmp = tempfile.mkstemp(suffix=".env",
+                                       prefix="pqbit_env_")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("".join(kept))
+            _tmp_files.append(tmp)
+            items.append((tmp, ".env"))
+            if stripped:
+                print(f"[backup] stripped {stripped} escrow seed line(s) "
+                      "from .env copy — store seeds offline")
+        except Exception as e:
+            print(f"[backup] .env filter failed, skipping .env: {e}")
+    for p in (config.VAULT_PATH,
               os.path.join(DATA, "node_id")):
         if os.path.exists(p):
-            items.append(p)
+            items.append((p, os.path.basename(p)))
     # Firebase admin SDK service-account keys live at repo root (gitignored);
     # losing them locks the legacy SPA out of Auth/Firestore admin ops.
     import glob
     for p in glob.glob(os.path.join(BASE, "*-firebase-adminsdk-*.json")):
-        items.append(p)
+        items.append((p, os.path.basename(p)))
     if items:
         buf = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
         buf.close()
         try:
             with zipfile.ZipFile(buf.name, "w", zipfile.ZIP_DEFLATED) as z:
-                for p in items:
-                    z.write(p, os.path.basename(p))
+                for src, arc in items:
+                    z.write(src, arc)
             with open(buf.name, "rb") as f:
                 blob = f.read()
             enc = _encrypt(blob, _key())
@@ -130,6 +152,11 @@ def main():
                 os.unlink(buf.name)
             except OSError:
                 pass
+            for t in _tmp_files:
+                try:
+                    os.unlink(t)
+                except OSError:
+                    pass
 
     # 3) offsite upload (S3-compatible: R2 / B2 / Wasabi / MinIO)
     endpoint = os.environ.get("PQBIT_BACKUP_S3_ENDPOINT", "").strip()

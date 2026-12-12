@@ -254,6 +254,10 @@ async function doSearch() {
 // signatures) and tx inclusion proofs (tx_root merkle) entirely in the
 // browser — no trust in the API node beyond what signatures prove.
 const LC_KEY = 'pqb_lc_v1';
+// Pinned genesis hash — the TOFU anchor. The first synced header's
+// prev_hash MUST equal this or sync fails, so a node can't feed a
+// fabricated chain from block 0.
+const LC_GENESIS = '590cf7b6bd7c40b63bd87125ab2b8375dc4151d0bad05b680dfb43b4c1787b38';
 let _lcMldsa = null, _lcConsensus = null;
 const lcState = () => { try { return JSON.parse(localStorage.getItem(LC_KEY)) || { height: 0, last_hash: '' }; } catch (e) { return { height: 0, last_hash: '' }; } };
 const lcSave = s => localStorage.setItem(LC_KEY, JSON.stringify(s));
@@ -306,7 +310,13 @@ async function lcSync() {
       for (const h of hs) {
         if (h.height !== since + 1) throw new Error('header gap at ' + h.height);
         if (since > 0 && h.prev_hash !== lastHash) throw new Error('prev_hash mismatch at height ' + h.height);
-        if (since === 0 && !anchored) { anchored = true; } // TOFU: first sync trusts node's genesis anchor
+        if (since === 0 && !anchored) {
+          // TOFU anchor: verify against the pinned genesis hash, not
+          // whatever the node claims block 0 was
+          if (h.prev_hash !== LC_GENESIS)
+            throw new Error('genesis mismatch — not the PQB mainnet chain');
+          anchored = true;
+        }
         const pv = await lcVerifyProducer(h, M, _lcConsensus);
         if (pv === false) throw new Error('bad producer signature at height ' + h.height);
         lastHash = h.hash; since = h.height; done++;

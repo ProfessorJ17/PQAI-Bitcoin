@@ -5,6 +5,11 @@ import time
 from pqbit.chain import Chain
 from pqbit import admin_send, config, crypto, redeem
 
+import os
+if os.environ.get("PQBIT_ALLOW_LIVE_TESTS") != "1":
+    raise SystemExit(
+        "test_redeem writes to the LIVE chain DB (data/pqbit_chain.db) — "
+        "set PQBIT_ALLOW_LIVE_TESTS=1 to run it deliberately")
 c = Chain("data/pqbit_chain.db")
 db = c.db
 UID = "testuid-redeem"
