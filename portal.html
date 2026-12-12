@@ -543,6 +543,7 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
             <button class="btn btn-ghost btn-sm" id="exportBackupBtn">Export backup</button>
             <button class="btn btn-danger btn-sm" id="wipeBtn">Wipe local keys</button>
           </div>
+          <div id="vaultBox" style="margin-top:12px"></div>
         </div>
       </div>
     </div>
@@ -919,6 +920,24 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
   </div>
 </div>
 
+<!-- ══════════════════════ DEVICE VAULT PASSPHRASE ══════════════════════ -->
+<div class="wiz-overlay" id="vaultOverlay" style="display:none">
+  <div class="wiz" role="dialog" aria-modal="true" style="max-width:430px">
+    <div class="wiz-head">
+      <div>
+        <div class="wiz-title" id="vaultTitle">Unlock device keys</div>
+        <div class="wiz-sub" id="vaultSub">Your wallet seeds are encrypted on this device.</div>
+      </div>
+      <button class="icon-btn" id="vaultClose" title="Cancel" style="width:36px;height:36px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="field"><label>Vault passphrase</label><input id="vaultPass" type="password" autocomplete="off"></div>
+    <div class="field" id="vaultPass2Wrap" style="display:none"><label>Confirm passphrase</label><input id="vaultPass2" type="password" autocomplete="off"></div>
+    <div id="vaultErr" class="state-box err" style="display:none;padding:12px;font-size:12.5px;margin-bottom:12px"></div>
+    <button class="btn btn-green" id="vaultGo" style="width:100%">Unlock</button>
+    <div style="text-align:center;margin-top:10px;font-size:11px;color:var(--text-faint)">Forgot it? Your recovery phrases still restore everything — the vault passphrase only protects keys stored on this device.</div>
+  </div>
+</div>
+
 <!-- ══════════════════════ TX INSPECTOR DRAWER ══════════════════════ -->
 <div class="drawer-backdrop" id="drawerBg" onclick="closeDrawer()"></div>
 <div class="drawer" id="txDrawer">
@@ -1196,8 +1215,124 @@ const LS_TAB='pqb_portal_tab';
 const LS_PEND='pqb_portal_pending';
 const LS_BACKUP='pqb_mnemonic_backups';
 
-function skStore(){try{return JSON.parse(localStorage.getItem(LS_SK)||'{}');}catch(e){return{};}}
-function skSave(addr,rec){const s=skStore();s[addr]=rec;localStorage.setItem(LS_SK,JSON.stringify(s));}
+// ── Device key-vault (v2): AES-256-GCM whole-store envelope ─────────
+// Every signing seed (wallets + multisig members) lives in ONE encrypted
+// blob under LS_VAULT; the PBKDF2-derived AES key exists in memory ONLY
+// while unlocked — never written to storage. Pre-v2 plaintext stores
+// keep working until the user migrates (banner / first gated op).
+const LS_VAULT='pqb_portal_vault';
+const VAULT_ITER=200000;
+let _vaultOn=!!localStorage.getItem(LS_VAULT);
+let _vk=null;                 // AES-GCM CryptoKey — memory only
+let _SK=null,_MSIG=null;      // decrypted maps — memory only
+let _vaultSalt=null,_vaultIter=VAULT_ITER;
+
+function _lsJson(k){try{return JSON.parse(localStorage.getItem(k)||'{}');}catch(e){return{};}}
+
+function vaultState(){ // 'none' | 'legacy' | 'locked' | 'unlocked'
+  if(_vaultOn)return _vk?'unlocked':'locked';
+  return (localStorage.getItem(LS_SK)||localStorage.getItem(LS_MSIG))?'legacy':'none';
+}
+
+async function _deriveVaultKey(pass,salt,iter){
+  const pwd=strToBytes(String(pass||'').normalize('NFKD'));
+  const base=await crypto.subtle.importKey('raw',pwd,'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits(
+    {name:'PBKDF2',hash:'SHA-512',salt,iterations:iter||VAULT_ITER},base,256);
+  return crypto.subtle.importKey('raw',bits,'AES-GCM',false,['encrypt','decrypt']);
+}
+
+async function _persistVault(){
+  if(!_vk)throw new Error('device vault is locked');
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const pt=strToBytes(JSON.stringify({sk:_SK||{},msig:_MSIG||{}}));
+  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},_vk,pt);
+  localStorage.setItem(LS_VAULT,JSON.stringify({
+    v:2,kdf:'pbkdf2-sha512',iter:_vaultIter,
+    salt:bytesToHex(_vaultSalt),iv:bytesToHex(iv),
+    ct:bytesToHex(new Uint8Array(ct))}));
+}
+
+async function unlockVault(pass){
+  const env=_lsJson(LS_VAULT);
+  if(!env.ct)throw new Error('no encrypted vault on this device');
+  const key=await _deriveVaultKey(pass,hexToBytes(env.salt),env.iter);
+  const pt=await crypto.subtle.decrypt(
+    {name:'AES-GCM',iv:hexToBytes(env.iv)},key,hexToBytes(env.ct));
+  const d=JSON.parse(new TextDecoder().decode(pt));
+  _vk=key;_SK=d.sk||{};_MSIG=d.msig||{};
+  _vaultSalt=hexToBytes(env.salt);_vaultIter=env.iter||VAULT_ITER;
+}
+
+async function initVault(pass){ // fresh envelope; adopts legacy plaintext
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  _vk=await _deriveVaultKey(pass,salt,VAULT_ITER);
+  _vaultSalt=salt;_vaultIter=VAULT_ITER;
+  if(_SK===null)_SK=_lsJson(LS_SK);
+  if(_MSIG===null)_MSIG=_lsJson(LS_MSIG);
+  _vaultOn=true;
+  await _persistVault();
+  localStorage.removeItem(LS_SK);localStorage.removeItem(LS_MSIG);
+}
+
+function lockVault(){_vk=null;_SK=null;_MSIG=null;renderVaultBox();}
+
+// Passphrase prompt — resolves the passphrase, or null on cancel.
+// mode 'set' adds a confirmation field (used for migration/new vaults).
+function vaultPrompt(mode){
+  return new Promise(res=>{
+    const ov=$('vaultOverlay');if(!ov)return res(null);
+    $('vaultTitle').textContent=mode==='set'?'Encrypt device keys':'Unlock device keys';
+    $('vaultSub').textContent=mode==='set'
+      ?'Choose a passphrase to encrypt every wallet & vault key stored on this device. It is required to send or spend. Your recovery phrases still work independently.'
+      :'Your wallet seeds are encrypted on this device. Enter the vault passphrase to use them.';
+    $('vaultPass').value='';$('vaultPass2').value='';
+    $('vaultPass2Wrap').style.display=mode==='set'?'block':'none';
+    $('vaultGo').textContent=mode==='set'?'Encrypt keys':'Unlock';
+    const err=$('vaultErr');err.style.display='none';
+    ov.style.display='flex';$('vaultPass').focus();
+    const done=v=>{ov.style.display='none';$('vaultGo').onclick=null;$('vaultClose').onclick=null;res(v);};
+    $('vaultClose').onclick=()=>done(null);
+    $('vaultGo').onclick=async()=>{
+      const p=$('vaultPass').value;
+      if(mode==='set'){
+        if(p.length<8){err.textContent='Passphrase must be at least 8 characters';err.style.display='block';return;}
+        if(p!==$('vaultPass2').value){err.textContent='Passphrases do not match';err.style.display='block';return;}
+      }else if(!p){err.textContent='Passphrase required';err.style.display='block';return;}
+      done(p);
+    };
+  });
+}
+
+// Gate for any operation that reads/writes signing seeds.
+// Returns true when keys are usable (unlocked, legacy-plaintext, or
+// nothing stored yet); false when the user cancelled the prompt.
+async function ensureVault(){
+  const st=vaultState();
+  if(st==='unlocked')return true;
+  if(st==='locked'){
+    for(;;){
+      const p=await vaultPrompt('unlock');
+      if(p==null)return false;
+      try{await unlockVault(p);renderVaultBox();return true;}
+      catch(e){toast('Wrong passphrase','error');}
+    }
+  }
+  if(st==='legacy'){
+    const p=await vaultPrompt('set');
+    if(p==null)return false;
+    try{await initVault(p);renderVaultBox();
+      toast('Device keys are now encrypted at rest','success');return true;}
+    catch(e){toast('Encryption failed: '+e.message,'error');return false;}
+  }
+  return true; // 'none' — nothing stored yet
+}
+
+function skStore(){return _vaultOn?(_SK||{}):_lsJson(LS_SK);}
+async function skSave(addr,rec){
+  if(_vaultOn){if(!_SK)throw new Error('device vault is locked');_SK[addr]=rec;await _persistVault();return;}
+  const s=skStore();s[addr]=rec;localStorage.setItem(LS_SK,JSON.stringify(s));
+}
 function skGet(addr){return skStore()[addr]||null;}
 function backupStore(){try{return JSON.parse(localStorage.getItem(LS_BACKUP)||'{}');}catch(e){return{};}}
 
@@ -1334,6 +1469,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   $('exportBackupBtn').addEventListener('click',()=>{if(state.wallet)exportBackup(state.wallet.address);else toast('No wallet','error');});
   $('wipeBtn').addEventListener('click',wipeKeys);
   $('copyMiner').addEventListener('click',()=>{const v=$('minerAddr').textContent;if(v&&v!=='—')copyText(v,'Miner address');});
+  renderVaultBox();
 
   // marketplace
   $('rhdBuyBtn').addEventListener('click',buyRHD);
@@ -1551,10 +1687,10 @@ async function loadWallet(){
       $('utxoBody').innerHTML='<tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">No wallet</td></tr>';
       $('sendAvail').textContent='available: —';
       $('minerAddr').textContent='—';
-      renderKpis();renderSecInfo();renderMsig();return;
+      renderKpis();renderSecInfo();renderMsig();renderVaultBox();return;
     }
     state.walletMeta=skGet(w.address)||null;
-    renderWallet();renderKpis();renderUtxos();renderSecInfo();renderMsig();
+    renderWallet();renderKpis();renderUtxos();renderSecInfo();renderMsig();renderVaultBox();
   }catch(e){
     $('addrList').innerHTML=`<div class="state-box err"><div class="big">⚠</div>Couldn't load wallet: ${esc(e.message)}<br><button class="btn btn-ghost btn-sm" onclick="loadWallet()" style="margin-top:12px">Retry</button></div>`;
   }
@@ -1610,6 +1746,26 @@ function renderSecInfo(){
     :'<div style="color:var(--text-faint);font-size:12.5px">No wallet.</div>';
 }
 
+// Device-vault status + controls (encrypted-at-rest key store)
+function renderVaultBox(){
+  const box=$('vaultBox');if(!box)return;
+  const st=vaultState();
+  const lbl={none:'No keys stored on this device',
+    legacy:'UNENCRYPTED — keys readable by any script on this origin',
+    locked:'Encrypted — locked (keys in memory only while unlocked)',
+    unlocked:'Encrypted — unlocked this session'};
+  const col=st==='legacy'?'var(--orange)':st==='unlocked'?'var(--green)':'var(--text-faint)';
+  box.innerHTML=`<div class="kv"><span class="k">Key storage</span><span class="v" style="color:${col};font-size:11.5px">${lbl[st]}</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      ${st==='legacy'?'<button class="btn btn-green btn-sm" id="vaultEncBtn">Encrypt keys now</button>':''}
+      ${st==='locked'?'<button class="btn btn-ghost btn-sm" id="vaultUnlockBtn">Unlock</button>':''}
+      ${st==='unlocked'?'<button class="btn btn-ghost btn-sm" id="vaultLockBtn">Lock</button>':''}
+    </div>`;
+  const eb=$('vaultEncBtn');if(eb)eb.onclick=async()=>{await ensureVault();renderVaultBox();};
+  const ub=$('vaultUnlockBtn');if(ub)ub.onclick=async()=>{await ensureVault();renderVaultBox();};
+  const lb=$('vaultLockBtn');if(lb)lb.onclick=()=>{lockVault();toast('Device vault locked','info');};
+}
+
 // wallet stats for KPI (called after sign-in)
 async function loadStats(){
   renderKpis();
@@ -1642,7 +1798,8 @@ async function sendPQB(ev){
   const asset=($('sendAsset')&&$('sendAsset').value)||'PQB';
   const box=$('sendResult');box.className='rbox';
   if(!state.wallet||!state.wallet.address){toast('Create a wallet first','error');return;}
-  const meta=state.walletMeta||skGet(state.wallet.address);
+  if(!await ensureVault())return;
+  const meta=skGet(state.wallet.address)||state.walletMeta;
   if(!meta||(!meta.seed&&!meta.sk)){toast('No local key — create wallet in this portal to send','error',6000);return;}
   if(!/^\d+(\.\d{1,12})?$/.test(amt)){toast('Invalid amount','error');return;}
   const amountUnits=coinToUnits(amt);
@@ -1722,13 +1879,25 @@ async function sendPQB(ev){
 // Spending an input requires `threshold` member signatures — the primary
 // signature slot plus `cosigners[]`, exactly as chain._validate_tx expects.
 const LS_MSIG='pqb_msig_vaults';
-function msigStore(){try{return JSON.parse(localStorage.getItem(LS_MSIG)||'{}');}catch(e){return{};}}
-function msigSave(v){const s=msigStore();s[v.address]=v;localStorage.setItem(LS_MSIG,JSON.stringify(s));}
+function msigStore(){return _vaultOn?(_MSIG||{}):_lsJson(LS_MSIG);}
+async function msigSave(v){
+  if(_vaultOn){if(!_MSIG)throw new Error('device vault is locked');_MSIG[v.address]=v;await _persistVault();return;}
+  const s=msigStore();s[v.address]=v;localStorage.setItem(LS_MSIG,JSON.stringify(s));
+}
 function msigList(){return Object.values(msigStore());}
-function msigDelete(addr){const s=msigStore();delete s[addr];localStorage.setItem(LS_MSIG,JSON.stringify(s));}
+async function msigDelete(addr){
+  if(_vaultOn){if(!_MSIG)return;delete _MSIG[addr];await _persistVault();return;}
+  const s=msigStore();delete s[addr];localStorage.setItem(LS_MSIG,JSON.stringify(s));
+}
 
 async function renderMsig(){
   const box=$('msigList');if(!box)return;
+  const vst=vaultState();
+  if(vst==='locked'){
+    box.innerHTML='<div style="border:1px solid var(--border);border-radius:10px;padding:12px;font-size:12.5px;color:var(--text-faint)">🔒 Device vault is locked — vault list and member keys are unavailable until unlocked. <button class="btn btn-ghost btn-sm" style="margin-left:8px" id="msigUnlockBtn">Unlock</button></div>';
+    const ub=$('msigUnlockBtn');if(ub)ub.onclick=async()=>{await ensureVault();renderMsig();};
+    return;
+  }
   const vaults=msigList();
   $('msigCount').style.display=vaults.length?'inline-flex':'none';
   $('msigCount').textContent=vaults.length?vaults.length+' vault'+(vaults.length>1?'s':''):'';
@@ -1764,7 +1933,7 @@ async function renderMsig(){
   box.querySelectorAll('.msig-export').forEach(b=>b.addEventListener('click',()=>msigExport(b.dataset.v)));
   box.querySelectorAll('.msig-del').forEach(b=>b.addEventListener('click',()=>{
     if(confirm('Remove this vault from this device? Member keys remain in wallet key storage; on-chain funds are unaffected.')){
-      msigDelete(b.dataset.v);renderMsig();
+      msigDelete(b.dataset.v).then(renderMsig);
     }
   }));
   box.querySelectorAll('.msig-go').forEach(b=>b.addEventListener('click',()=>msigSendFrom(b)));
@@ -1774,6 +1943,7 @@ async function createMsig(){
   const btn=$('msigCreateBtn');
   const n=parseInt($('msigN').value,10),t=parseInt($('msigT').value,10);
   if(!(n>=2&&n<=5)||!(t>=1&&t<=n)){toast('Need 2-5 members and 1<=threshold<=members','error');return;}
+  if(!await ensureVault())return;
   btn.disabled=true;btn.innerHTML='<span class="spin g"></span> Generating keys…';
   try{
     const sigset=(state.caps&&state.caps.preferred_sigset)||'ML-DSA-65';
@@ -1782,21 +1952,22 @@ async function createMsig(){
       const seed=bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
       const pk=await pqLocalPubkey(seed,sigset);
       const addr=pqAddressFromPubkey(pk);
-      skSave(addr,{seed,sigset,pk});
+      await skSave(addr,{seed,sigset,pk});
       members.push({addr,pk});
     }
     btn.innerHTML='<span class="spin g"></span> Registering…';
     const res=await api('/multisig/register',{method:'POST',
       body:{threshold:t,pubkeys:members.map(m=>m.pk)}});
     if(!res.ok)throw new Error(res.error||'registration failed');
-    msigSave({address:res.address,threshold:t,sigset,members,created:Date.now()});
+    await msigSave({address:res.address,threshold:t,sigset,members,created:Date.now()});
     renderMsig();
     toast('Vault created: '+res.address,'success',9000);
   }catch(e){toast('Vault creation failed: '+e.message,'error',6000);}
   finally{btn.disabled=false;btn.textContent='Create vault & register';}
 }
 
-function msigExport(vaddr){
+async function msigExport(vaddr){
+  if(!await ensureVault())return;
   const v=msigStore()[vaddr];if(!v){toast('Vault not found','error');return;}
   const members=v.members.map(m=>{
     const rec=skGet(m.addr)||{};
@@ -1812,6 +1983,7 @@ function msigExport(vaddr){
 async function msigSendFrom(btn){
   const origLabel=btn.textContent;
   const vaddr=btn.dataset.v;
+  if(!await ensureVault()){btn.disabled=false;btn.textContent=origLabel;return;}
   const vault=msigStore()[vaddr];
   const form=document.querySelector('.msig-sendform[data-v="'+vaddr+'"]');
   const res=form?form.querySelector('.msig-res'):null;
@@ -1957,7 +2129,14 @@ async function provisionWalletFromSeed(seedHex,{mnemonic,passphrase}){
   // The seed NEVER transits to our API — not even for keygen.
   const pk=await pqLocalPubkey(seedHex,sigset);
   const address=pqAddressFromPubkey(pk);
-  skSave(address,{seed:seedHex,sigset,pk});
+  // Vault setup: a passphrase at creation doubles as the device-vault
+  // passphrase (auto-encrypts this AND any legacy plaintext keys);
+  // otherwise ensureVault() prompts migrate/unlock as needed.
+  try{
+    if(!_vaultOn&&passphrase)await initVault(passphrase);
+    else if(!await ensureVault())throw new Error('vault locked — cancelled');
+  }catch(e){throw new Error('vault setup failed: '+e.message);}
+  await skSave(address,{seed:seedHex,sigset,pk});
   let registered=false;
   try{
     const sig=await pqLocalSign(seedHex,sigset,strToBytes('pqbit-register:'+address));
@@ -1974,6 +2153,7 @@ async function provisionWalletFromSeed(seedHex,{mnemonic,passphrase}){
 async function finishRegistration(){
   const pend=JSON.parse(localStorage.getItem(LS_PEND)||'null');
   if(!pend||!pend.address){toast('Nothing pending','info');return;}
+  if(!await ensureVault())return;
   const meta=skGet(pend.address);
   if(!meta){toast('Local key missing','error');return;}
   const b=$('finishRegBtn');if(b){b.disabled=true;b.innerHTML='<span class="spin g"></span>';}
@@ -2004,11 +2184,19 @@ async function genKem(){
   }catch(e){toast('KEM keygen failed: '+e.message,'error');}
   finally{b.disabled=false;b.textContent='Generate ML-KEM keypair';}
 }
-function wipeKeys(){
+async function wipeKeys(){
   if(!confirm('Remove locally stored wallet secret key? On-chain funds are unaffected.'))return;
   const w=state.wallet;
-  if(w&&w.address){const s=skStore();delete s[w.address];localStorage.setItem(LS_SK,JSON.stringify(s));state.walletMeta=null;}
-  toast('Local keys wiped','info');renderSecInfo();renderWallet();
+  if(w&&w.address){
+    // abort entirely if the vault can't be opened — proceeding with an
+    // empty locked store would persist a wiped key map over real seeds
+    if(!await ensureVault())return;
+    const s=skStore();delete s[w.address];
+    if(_vaultOn){_SK=s;try{await _persistVault();}catch(e){}}
+    else localStorage.setItem(LS_SK,JSON.stringify(s));
+    state.walletMeta=null;
+  }
+  toast('Local keys wiped','info');renderSecInfo();renderWallet();renderVaultBox();
 }
 // expose create/restore buttons
 if($('createWalletBtn'))$('createWalletBtn').addEventListener('click',()=>openWizard('create'));
