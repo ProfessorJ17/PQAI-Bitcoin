@@ -427,8 +427,8 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 
   <!-- KPI strip -->
   <div class="kpi-row" id="kpiRow">
-    <div class="kpi g"><div class="kpi-label">PQB Balance</div><div class="kpi-val g skel skel-line" id="kpiPQB" style="height:24px;width:60%"></div><div class="kpi-foot">post-quantum coins</div></div>
-    <div class="kpi o"><div class="kpi-label">RHD Balance</div><div class="kpi-val o skel skel-line" id="kpiRHD" style="height:24px;width:60%"></div><div class="kpi-foot">rhodium voucher asset</div></div>
+    <div class="kpi g"><div class="kpi-label">PQB Balance</div><div class="kpi-val g skel skel-line" id="kpiPQB" style="height:24px;width:60%"></div></div>
+    <div class="kpi o"><div class="kpi-label">RHD Balance</div><div class="kpi-val o skel skel-line" id="kpiRHD" style="height:24px;width:60%"></div></div>
     <div class="kpi p"><div class="kpi-label">PQB Price</div><div class="kpi-val p skel skel-line" id="kpiPrice" style="height:24px;width:60%"></div><div class="kpi-foot" id="kpiPriceFoot">USD oracle</div></div>
     <div class="kpi b"><div class="kpi-label">Voucher Credit</div><div class="kpi-val skel skel-line" id="kpiCredit" style="height:24px;width:60%"></div><div class="kpi-foot">auto-applied at checkout</div></div>
   </div>
@@ -1814,35 +1814,35 @@ async function loadMining(){
   $('epochConsole').innerHTML='<div style="font-family:var(--font-d);font-weight:700;font-size:16px;color:var(--green);margin-bottom:12px">⛏️ Epoch Console</div><div class="skel skel-card"></div>';
   $('epochHistory').innerHTML='<tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">Loading…</td></tr>';
   try{
-    const[mstats,epoch]=await Promise.all([
-      api('/mining/stats'),api('/epochs/current'),
+    const[mstats,epoch,stats]=await Promise.all([
+      api('/mining/stats'),api('/epochs/current'),pubGet('/chain/stats'),
     ]);
-    const miners=(epoch&&epoch.active_miners)||[];
+    const miners=(epoch&&epoch.recent_miners)||((epoch&&epoch.active_miners)||[]).map(m=>m.miner);
+    const epochMiners=(epoch&&epoch.active_miners)||[];
     const totalMiners=miners.length;
-    const totalShares=miners.reduce((a,m)=>a+(m.share_count||0),0);
+    const totalShares=epochMiners.reduce((a,m)=>a+(m.share_count||0),0);
     const userAddr=state.wallet&&state.wallet.address;
-    const myMiner=userAddr&&miners.find(m=>m.miner===userAddr);
+    const myMiner=userAddr&&epochMiners.find(m=>m.miner===userAddr);
     const myShares=myMiner?myMiner.share_count:0;
-    const left=epoch?epoch.seconds_left||0:0;
+    const issued=stats?Number(stats.issued||0):0;
+    const cap=stats?Number(stats.supply_cap||0):0;
+    const leftCap=cap>issued?cap-issued:0;
     const len=epoch&&epoch.window?epoch.window[1]-epoch.window[0]:0;
-    const pct=len>0?Math.round(((len-left)/len)*100):0;
 
     $('epochConsole').innerHTML=`
       <div style="font-family:var(--font-d);font-weight:700;font-size:16px;color:var(--green);margin-bottom:12px">⛏️ Epoch Console</div>
       <div class="ec-row"><span class="ec-k">Epoch</span><span class="ec-v">#${esc(epoch?epoch.epoch:'—')}</span></div>
-      <div class="ec-row"><span class="ec-k">Active miners</span><span class="ec-v" style="color:var(--green)">${totalMiners}</span></div>
+      <div class="ec-row"><span class="ec-k">Active miners (15s)</span><span class="ec-v" style="color:var(--green)">${totalMiners}</span></div>
       <div class="ec-row"><span class="ec-k">Total shares</span><span class="ec-v">${totalShares.toLocaleString()}</span></div>
       <div class="ec-row"><span class="ec-k">Your shares</span><span class="ec-v" style="color:${myShares>0?'var(--orange)':'var(--text-faint)'}">${myShares>0?myShares.toLocaleString():'0 (not mining)'}</span></div>
-      <div class="ec-row"><span class="ec-k">Ends in</span><span class="ec-v" style="color:var(--purple-soft)">${left>=60?Math.floor(left/60)+'m '+left%60+'s':left+'s'}</span></div>
-      <div style="margin-top:12px"><div style="font-size:10px;color:var(--text-faint);margin-bottom:5px;font-family:var(--font-m)">EPOCH PROGRESS</div>
-      <div class="prog-wrap"><div class="prog-bar" style="width:${pct}%"></div></div>
-      <div style="font-size:10px;color:var(--text-faint);margin-top:4px;text-align:right">${pct}%</div></div>
+      <div class="ec-row"><span class="ec-k">Total mined</span><span class="ec-v" style="color:var(--green)">${esc(unitsToCoin(String(issued),2))} PQB</span></div>
+      <div class="ec-row"><span class="ec-k">Left to cap</span><span class="ec-v">${esc(unitsToCoin(String(leftCap),2))} PQB</span></div>
       ${totalMiners===0?'<div style="margin-top:12px;padding:10px 12px;border-radius:9px;border:1px solid rgba(247,147,26,.3);background:rgba(247,147,26,.06);font-size:12px;color:var(--orange-soft)">⚠ Empty epoch — no miners submitted shares. The pot carries to the next epoch.</div>':''}
     `;
 
     // fill in info cards
     if($('mineEpochLen'))$('mineEpochLen').textContent=len?len+'s':'—';
-    if($('mineTargetBits'))$('mineTargetBits').textContent=epoch?`2^${epoch.target_bits||mstats.targetBits||'—'}`:'—';
+    if($('mineTargetBits'))$('mineTargetBits').textContent=epoch?`2^${epoch.target_bits||mstats.target_bits||'—'}`:'—';
     if($('mineEmptyRule'))$('mineEmptyRule').textContent='Pot carries to next epoch';
     if($('minePoolBal'))$('minePoolBal').textContent=(mstats&&mstats.pool_balance!=null)?mstats.pool_balance+' PQB pending':'—';
 

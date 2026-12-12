@@ -174,8 +174,15 @@ def epoch_current():
     miners = _db().query(
         "SELECT miner,share_count FROM epoch_shares WHERE epoch_index=?",
         (e,))
+    # Miners seen within the last ~15s (5 epochs x 3s) — smoother "active"
+    # signal than the single current-epoch window.
+    recent = _db().query(
+        "SELECT DISTINCT miner FROM epoch_shares "
+        "WHERE epoch_index BETWEEN ? AND ?",
+        (max(0, e - 4), e))
     return jsonify({"ok": True, "epoch": e, "window": [s, en],
                     "active_miners": miners,
+                    "recent_miners": [r["miner"] for r in recent],
                     "target_bits": admin.get_int_param(_db(), "share_target_bits")
                     or config.SHARE_TARGET_BITS,
                     "seconds_left": max(0, en - int(time.time()))})
