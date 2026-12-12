@@ -328,6 +328,32 @@ class Chain:
         except Exception:
             return None, "signature error"
 
+    def _evicted_tx_fee(self, txid: str, t) -> int:
+        """PQB fee of a mempool tx being evicted, measured the way the
+        conservation ledger sees it: PQB inputs minus PQB outputs that
+        were counted in mempool_outputs (zero when unparseable — the
+        ledger never counted its outputs either)."""
+        tin = 0
+        if isinstance(t, dict):
+            for inp in t.get("inputs", []):
+                r = self.db.query_one(
+                    "SELECT amount FROM utxos WHERE txid=? AND vout=? "
+                    "AND asset=?",
+                    (inp.get("txid"), inp.get("vout"), ASSET_PQB))
+                if r:
+                    tin += int(r["amount"])
+        else:
+            for r in self.db.query(
+                    "SELECT amount FROM utxos WHERE spent_by=? "
+                    "AND asset=? AND spent=1", (txid, ASSET_PQB)):
+                tin += int(r["amount"])
+        tout = 0
+        if isinstance(t, dict):
+            tout = sum(int(o.get("amount", 0))
+                       for o in t.get("outputs", [])
+                       if o.get("asset", ASSET_PQB) == ASSET_PQB)
+        return max(0, tin - tout)
+
     # ------------------------------------------------------------ txs
     def _tx_sans_sigs(self, tx: dict) -> dict:
         return {k: v for k, v in tx.items()
@@ -696,11 +722,13 @@ class Chain:
         mempool = []
         consumed = set()
         drop_ids = []
+        evict_fee = 0
         for row in mempool_rows:
             try:
                 t = json.loads(row["data_json"])
             except Exception:
                 drop_ids.append(row["txid"])
+                evict_fee += self._evicted_tx_fee(row["txid"], None)
                 continue
             txid, _res = self._validate_tx(t, import_mode=True)
             dup = txid is not None and any(
@@ -708,6 +736,7 @@ class Chain:
                 for i in t.get("inputs", []))
             if txid is None or dup:
                 drop_ids.append(row["txid"])
+                evict_fee += self._evicted_tx_fee(row["txid"], t)
                 continue
             mempool.append(t)
             for i in t.get("inputs", []):
@@ -722,6 +751,12 @@ class Chain:
                 self.db.conn.execute(
                     "DELETE FROM mempool WHERE txid=?", (did,))
             self.db.conn.commit()
+        if evict_fee:
+            # the evicted tx's fee was already folded into `pot` — back it
+            # out or miners get paid a fee for a tx that never confirmed
+            # and conservation drifts by the fee amount per eviction
+            pot -= evict_fee
+            fees = max(0, fees - evict_fee)
         checkpoint = (e % config.CHECKPOINT_EVERY_EPOCHS == 0)
 
         if not active:
@@ -1087,6 +1122,17 @@ class Chain:
                 return "payout amount out of range"
             if p.get("asset", ASSET_PQB) not in config.VALID_ASSETS:
                 return "payout asset invalid"
+        # aggregate bound — per-entry caps alone allow MAX_BLOCK_PAYOUTS
+        # × MAX_MONEY of minted value; genesis has no producer signature
+        # so this sum is the only supply cap it faces
+        pay_totals = {}
+        for p in payouts:
+            a = p.get("asset", ASSET_PQB)
+            pay_totals[a] = pay_totals.get(a, 0) + p["amount"]
+        pay_cap = config.MAX_MONEY if h == 0 else config.MAX_MONEY * 4
+        for a, tot in pay_totals.items():
+            if tot > pay_cap:
+                return "payout total exceeds supply cap"
         meta = coinbase.get("meta")
         if h > 0:
             if not isinstance(meta, dict):
@@ -1110,6 +1156,13 @@ class Chain:
                     return "pending payout amount invalid"
                 if r.get("asset", ASSET_PQB) not in config.VALID_ASSETS:
                     return "pending payout asset invalid"
+            pp_totals = {}
+            for r in pp:
+                a = r.get("asset", ASSET_PQB)
+                pp_totals[a] = pp_totals.get(a, 0) + r["amount"]
+            for a, tot in pp_totals.items():
+                if tot > config.MAX_MONEY * 4:
+                    return "pending payout total exceeds supply cap"
             em = meta.get("epoch_miners") or []
             if not isinstance(em, list) \
                     or len(em) > config.MAX_BLOCK_PAYOUTS:

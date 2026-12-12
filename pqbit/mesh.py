@@ -73,6 +73,11 @@ class Mesh:
         """Merge gossiped peer URLs (bounded)."""
         for u in urls or []:
             u = str(u).strip().rstrip("/")
+            # scheme allowlist — gossiped URLs are attacker-controlled;
+            # without this a peer could point the sync loop at
+            # file://, gopher://, or internal-network addresses (SSRF)
+            if not u.startswith(("http://", "https://")):
+                continue
             if not u or u == self.self_url or len(self.peers) >= \
                     config.MESH_MAX_PEERS:
                 continue
