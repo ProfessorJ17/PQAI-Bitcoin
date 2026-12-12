@@ -203,7 +203,7 @@ class Chain:
             eidx = -1
         pqb_total = sum(p["amount"] for p in payouts
                         if p.get("asset", ASSET_PQB) == ASSET_PQB)
-        with self._lock:
+        with self._lock, self.db._lock:
             conn = self.db.conn
             for t in ("blocks", "utxos", "txs", "mempool",
                       "pending_payouts", "epoch_shares"):
@@ -371,7 +371,11 @@ class Chain:
         if txid is None:
             return {"ok": False, "error": res}
         fee = res
-        with self._lock:
+        # db._lock MUST be held too: db.execute()/set_meta() on other
+        # threads share this same sqlite connection and commit()
+        # unconditionally — without it they can commit our spend-marks
+        # mid-transaction (frozen UTXOs) or split the atomic admit.
+        with self._lock, self.db._lock:
             cnt = self.db.query_one(
                 "SELECT COUNT(*) c FROM mempool")["c"]
             if cnt >= config.MAX_MEMPOOL_TX:
@@ -747,14 +751,17 @@ class Chain:
                 consumed.add((i.get("txid"), i.get("vout")))
         if drop_ids:
             # release this tx's optimistic spend marks so its inputs
-            # aren't frozen forever, then evict it from the pool
-            for did in drop_ids:
-                self.db.conn.execute(
-                    "UPDATE utxos SET spent=0, spent_by=NULL "
-                    "WHERE spent_by=?", (did,))
-                self.db.conn.execute(
-                    "DELETE FROM mempool WHERE txid=?", (did,))
-            self.db.conn.commit()
+            # aren't frozen forever, then evict it from the pool.
+            # db._lock: the unspend + mempool-delete must commit
+            # atomically vs concurrent db.execute() writers.
+            with self.db._lock:
+                for did in drop_ids:
+                    self.db.conn.execute(
+                        "UPDATE utxos SET spent=0, spent_by=NULL "
+                        "WHERE spent_by=?", (did,))
+                    self.db.conn.execute(
+                        "DELETE FROM mempool WHERE txid=?", (did,))
+                self.db.conn.commit()
         if evict_fee:
             # the evicted tx's fee was already folded into `pot` — back it
             # out or miners get paid a fee for a tx that never confirmed
@@ -1252,7 +1259,10 @@ class Chain:
         if not isinstance(block, dict):
             return {"ok": False, "error": "bad block"}
         try:
-            with self._lock:
+            # db._lock for the whole import: the all-or-nothing block
+            # transaction below shares the connection with db.execute()
+            # callers — an outside commit() mid-import would split it.
+            with self._lock, self.db._lock:
                 h = block.get("height")
                 if not isinstance(h, int) or h < 0:
                     return {"ok": False, "error": "bad height"}
@@ -1453,7 +1463,9 @@ class Chain:
         to the mempool so they can confirm on the winning fork.
         """
         try:
-            with self._lock:
+            # db._lock: rollback + state restore is one transaction on
+            # the shared connection — same split-commit hazard as import.
+            with self._lock, self.db._lock:
                 tip_h = int(self.db.get_meta("tip_height"))
                 if not isinstance(fork_height, int) or fork_height < 0:
                     return {"ok": False, "error": "bad fork height"}
