@@ -106,6 +106,16 @@ def create_pqb_checkout(uid: str, email: str, usd_amount: float,
     if charge_usd < 0.5:
         return {"ok": False, "error": "credit covers purchase — use claim"}
     pqb = usd_amount / pqb_sale_price()
+    # Minted amount lands in a SQLite INTEGER UTXO column — a purchase
+    # large enough to exceed DB_SAFE_MAX would pay Stripe successfully
+    # then fail crediting forever (webhook retry loop, user paid, no
+    # coins). Reject up front with the real ceiling instead.
+    pqb_units = int(pqb * config.COIN)
+    if pqb_units > config.DB_SAFE_MAX:
+        max_coins = config.DB_SAFE_MAX // config.COIN
+        return {"ok": False,
+                "error": f"amount too large — max {max_coins:,} PQB "
+                         f"per purchase at current price"}
     try:
         sess = stripe.checkout.Session.create(
             mode="payment", customer_email=email,
@@ -117,7 +127,7 @@ def create_pqb_checkout(uid: str, email: str, usd_amount: float,
                                     if credit_cents else "")}},
                 "quantity": 1}],
             metadata={"kind": "pqb", "uid": uid,
-                      "pqb_amount": f"{int(pqb * config.COIN)}",
+                      "pqb_amount": f"{pqb_units}",
                       "credit_cents": str(int(credit_cents))},
             success_url=f"{_app_url()}/?paid=pqb",
             cancel_url=f"{_app_url()}/?cancel=1")

@@ -142,9 +142,20 @@ def send(db, chain, from_name: str, to: str, amount: int,
         return {"ok": False, "error": "insufficient spendable balance"}
     change = total - amount - fee
     outputs = [{"owner": to, "amount": amount, "asset": asset}]
-    if change > 0:
-        outputs.append({"owner": w["address"], "amount": change,
+    # Change must fit SQLite INTEGER columns (DB_SAFE_MAX) — as vaults
+    # accumulate UTXOs, unsplit change could exceed int64 and get the tx
+    # rejected by consensus. Chunk it across extra outputs (bounded by
+    # MAX_TX_OUTPUTS); leftover beyond that is an honest error, not a
+    # silently-dropped balance.
+    remaining = change
+    while remaining > 0:
+        if len(outputs) >= config.MAX_TX_OUTPUTS:
+            return {"ok": False,
+                    "error": "change too large for output bound"}
+        chunk = min(remaining, config.DB_SAFE_MAX)
+        outputs.append({"owner": w["address"], "amount": chunk,
                         "asset": asset})
+        remaining -= chunk
     tx = {"version": 1, "chain": config.CHAIN_ID,
           "inputs": [{"txid": u["txid"], "vout": u["vout"]}
                      for u in sel],

@@ -543,7 +543,11 @@ class Chain:
                     amt = raw_amt
                 else:
                     return None, "bad output amount"
-                if amt <= 0 or amt > config.MAX_MONEY:
+                # DB_SAFE_MAX (not MAX_MONEY): amounts land in SQLite
+                # INTEGER columns — an output above int64 range would
+                # pass validation then crash block production and stall
+                # settlement permanently
+                if amt <= 0 or amt > config.DB_SAFE_MAX:
                     return None, "amount out of range"
                 out_assets.add(o.get("asset", ASSET_PQB))
                 total_out[(o.get("asset", ASSET_PQB), o["owner"])] = \
@@ -777,7 +781,12 @@ class Chain:
         # This is the anti-dust fix — 1 PQB split 100k ways does NOT create
         # 100k UTXOs every 3 seconds.
         issued = int(self.db.get_meta("issued"))
-        pay_pool = min(pot, max(0, config.MAX_MONEY - issued))
+        # DB_SAFE_MAX cap: pay_pool becomes pending_payouts/UTXO amounts
+        # in INTEGER columns — a revived dead chain could otherwise carry
+        # a pot larger than int64 and crash every settlement attempt.
+        # The excess simply stays in carry for future epochs.
+        pay_pool = min(pot, max(0, config.MAX_MONEY - issued),
+                       config.DB_SAFE_MAX)
         leftover = pot - pay_pool
         if leftover > 0:
             self.db.set_meta("carry", str(leftover))
@@ -1118,7 +1127,7 @@ class Chain:
                 return "payout owner not an address"
             amt = p.get("amount")
             if isinstance(amt, bool) or not isinstance(amt, int) \
-                    or amt <= 0 or amt > config.MAX_MONEY:
+                    or amt <= 0 or amt > config.DB_SAFE_MAX:
                 return "payout amount out of range"
             if p.get("asset", ASSET_PQB) not in config.VALID_ASSETS:
                 return "payout asset invalid"
@@ -1152,7 +1161,7 @@ class Chain:
                     return "pending payout miner invalid"
                 amt = r.get("amount")
                 if isinstance(amt, bool) or not isinstance(amt, int) \
-                        or amt <= 0 or amt > config.MAX_MONEY:
+                        or amt <= 0 or amt > config.DB_SAFE_MAX:
                     return "pending payout amount invalid"
                 if r.get("asset", ASSET_PQB) not in config.VALID_ASSETS:
                     return "pending payout asset invalid"

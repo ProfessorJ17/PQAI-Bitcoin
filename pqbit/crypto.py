@@ -253,10 +253,25 @@ def kem_decaps(dk: bytes, ct: bytes) -> bytes:
     return KEM.decaps(dk, ct)
 
 
-def _secret_xor(key: bytes, data: bytes) -> bytes:
+def _secret_xor_legacy(key: bytes, data: bytes) -> bytes:
+    """Original 96-byte repeating stream — KEPT ONLY so blobs written
+    before the counter-mode fix still decrypt. Never used for new data:
+    a repeating keystream over >96-byte secrets (ML-DSA sk ~2-5KB)
+    leaks XOR relations between plaintext blocks."""
     stream = h3(key + b"\x00") + h3(key + b"\x01") + h3(key + b"\x02")
     return bytes(a ^ b for a, b in zip(
         data, (stream * (len(data) // 96 + 1))[:len(data)]))
+
+
+def _secret_xor(key: bytes, data: bytes) -> bytes:
+    """Counter-mode SHA3 stream — unique keystream block per 32 bytes,
+    no repetition regardless of secret length."""
+    out = bytearray()
+    ctr = 0
+    while len(out) < len(data):
+        out += h3(key + ctr.to_bytes(4, "big"))
+        ctr += 1
+    return bytes(a ^ b for a, b in zip(data, bytes(out[:len(data)])))
 
 
 def encrypt_secret(pubkey_ek_hex: str, secret_hex: str) -> dict:
@@ -264,22 +279,27 @@ def encrypt_secret(pubkey_ek_hex: str, secret_hex: str) -> dict:
     v2 adds an HMAC-style tag: the XOR stream alone is malleable — a
     tampered blob would decrypt to silent garbage (potentially a subtly
     wrong key). The tag is keyed by the ML-KEM shared secret, so only the
-    holder of the decapsulation key can produce a valid one."""
+    holder of the decapsulation key can produce a valid one.
+    v3 stream is counter-mode (v2's repeating 96-byte keystream is
+    retained read-only for old blobs via the kdf tag)."""
     ss, ct = kem_encaps(bytes.fromhex(pubkey_ek_hex))
     key = h3(ss + b"pqbit-wallet")            # 32B stream key
     data = bytes.fromhex(secret_hex)
     ct_data = _secret_xor(key, data)
     mac = h3(key + b"pqbit-mac-v2" + ct_data).hex()
     return {"kem_ct": ct.hex(), "blob": ct_data.hex(), "mac": mac,
-            "kdf": "sha3-256/xor-stream-v2"}
+            "kdf": "sha3-256/xor-stream-v3"}
 
 
 def decrypt_secret(dk_hex: str, blob: dict) -> str:
     ss = kem_decaps(bytes.fromhex(dk_hex), bytes.fromhex(blob["kem_ct"]))
     key = h3(ss + b"pqbit-wallet")
     data = bytes.fromhex(blob["blob"])
+    stream = _secret_xor if str(blob.get("kdf", "")).endswith("v3") \
+        else _secret_xor_legacy
+    plain = stream(key, data)
     if blob.get("mac"):
         expect = h3(key + b"pqbit-mac-v2" + data).hex()
         if not hmac.compare_digest(expect, str(blob["mac"])):
             raise ValueError("wallet blob failed integrity check")
-    return _secret_xor(key, data).hex()
+    return plain.hex()

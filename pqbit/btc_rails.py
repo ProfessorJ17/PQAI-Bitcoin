@@ -200,6 +200,19 @@ def scan_deposits(db, chain):
                     "UPDATE btc_deposits SET status='payout_failed' "
                     "WHERE txid=? AND vout=?", (txid, vout["n"]))
                 continue
+            # Oversize guard: the PQB credit lands in a SQLite INTEGER
+            # UTXO — above DB_SAFE_MAX the send can never succeed and
+            # 'payout_failed' would retry forever every scan. Park it in
+            # a terminal 'too_large' state for manual handling instead
+            # (the BTC is safely in the treasury; only the credit fails).
+            if q["pqb_units"] > config.DB_SAFE_MAX:
+                db.execute(
+                    "UPDATE btc_deposits SET status='too_large' "
+                    "WHERE txid=? AND vout=?", (txid, vout["n"]))
+                admin.audit(db, "system", "btc_deposit_too_large",
+                            {"txid": txid, "vout": vout["n"],
+                             "sat": sat, "pqb_units": q["pqb_units"]})
+                continue
             # Real payout: signed on-chain tx from the payout vault —
             # never mints unbacked UTXOs.  Vault is admin-tunable via the
             # 'btc_payout_vault' param (default Treasury; set to 'Creator'

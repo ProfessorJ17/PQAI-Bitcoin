@@ -12,6 +12,12 @@ LEGACY_PREFIX = "QBC"                     # accept QBC* addresses as aliases
 COIN = 1_000_000_000_000                  # 1 PQB = 1e12 base units (12 decimals —
                                         # 1 coin splits cleanly across 1e12 miners)
 MAX_MONEY = 1_000_000_000 * COIN          # 1e21 base units total supply
+# SQLite INTEGER is signed int64 (~9.22e18). Any single stored amount
+# (UTXO, pending payout) above this overflows the column — and in
+# _produce_block that exception would stall settlement forever. Keep a
+# margin below the true int64 max; consensus treats this as the real
+# per-output ceiling even though total supply is far larger.
+DB_SAFE_MAX = 9_000_000_000_000_000_000
 
 # --- PoP consensus (Proof of Participation) ---
 EPOCH_SECONDS = 3                         # one epoch = one potential block window

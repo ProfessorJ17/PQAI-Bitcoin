@@ -624,6 +624,14 @@ def pqb_checkout():
     if credit >= 100 and credit >= usd_cents:
         # fully covered — pay PQB directly from Treasury, no Stripe needed
         pqb_units = int((usd / stripe_pay.pqb_sale_price()) * config.COIN)
+        # same ceiling as create_pqb_checkout: the minted amount must fit
+        # a SQLite INTEGER UTXO — beyond it the send fails honestly but
+        # with a confusing error; reject with the real limit instead
+        if pqb_units > config.DB_SAFE_MAX:
+            return jsonify({"ok": False,
+                            "error": f"amount too large — max "
+                                     f"{config.DB_SAFE_MAX // config.COIN:,} "
+                                     f"PQB per purchase"}), 400
         addr = db.get_setting(f"user_addr:{g.uid}")
         if not addr:
             return jsonify({"ok": False,
