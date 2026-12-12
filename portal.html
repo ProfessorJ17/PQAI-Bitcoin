@@ -569,14 +569,14 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
             Download PQBMiner.exe
           </a>
           <div style="font-size:11.5px;color:var(--text-faint);margin-bottom:12px">Windows binary · buildable from the public repo</div>
-          <div class="codeblock"><button class="icon-btn cc" onclick="copyEl('minerCmd')" title="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button><span id="minerCmd">PQBMiner.exe --miner &lt;your-address&gt; --pool https://pqb.caimeo-ai.online</span></div>
+          <div class="codeblock"><button class="icon-btn cc" onclick="copyEl('minerCmd')" title="Copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button><span id="minerCmd">PQBMiner.exe --miner &lt;your-address&gt; --api https://pqb.caimeo-ai.online</span></div>
         </div>
         <div class="card">
           <div class="card-head"><h3 class="b">How Mining Works</h3></div>
           <div class="kv"><span class="k">Consensus</span><span class="v">Proof-of-Participation (PoP)</span></div>
           <div class="kv"><span class="k">Epoch length</span><span class="v" id="mineEpochLen">—</span></div>
           <div class="kv"><span class="k">Share target</span><span class="v" id="mineTargetBits">—</span></div>
-          <div class="kv"><span class="k">Payout rule</span><span class="v">Pro-rata shares in epoch</span></div>
+          <div class="kv"><span class="k">Payout rule</span><span class="v">Equal split per miner</span></div>
           <div class="kv"><span class="k">Empty epoch</span><span class="v" id="mineEmptyRule">—</span></div>
           <div class="kv"><span class="k">Pool balance</span><span class="v" id="minePoolBal">—</span></div>
         </div>
@@ -1407,7 +1407,7 @@ async function refreshTicker(){
     state.stats=stats;
     countUp($('tkHeight'),stats.height||0);
     countUp($('tkEpoch'),stats.epoch||0);
-    countUp($('tkMiners'),stats.epoch_active_miners||0);
+    countUp($('tkMiners'),(epoch&&epoch.recent_miners?epoch.recent_miners.length:undefined)??stats.epoch_active_miners??0);
     $('nodeId').textContent='block #'+(stats.height||0);
   }
   if(rate&&rate.ok!==false){
@@ -1553,7 +1553,7 @@ function renderWalletImpl(){
     <div class="kv"><span class="k">Sigset</span><span class="v">${esc((state.walletMeta&&state.walletMeta.sigset)||'—')}</span></div>
     <div class="kv"><span class="k">Local key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'stored on this device':'not on this device'}</span></div>`;
   $('minerAddr').textContent=w.address;
-  $('minerCmd').textContent=`PQBMiner.exe --miner ${w.address} --pool ${API_ORIGIN}`;
+  $('minerCmd').textContent=`PQBMiner.exe --miner ${w.address} --api ${API_ORIGIN}`;
   $('sendAvail').textContent='available: '+pqb+' PQB';
 }
 

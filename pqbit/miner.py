@@ -70,7 +70,8 @@ def worker(api, miner, tid, stats, stop):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--api", default="http://localhost:5000")
+    ap.add_argument("--api", "--pool", dest="api",
+                    default="http://localhost:5000")
     ap.add_argument("--miner", required=True, help="PQB miner address")
     ap.add_argument("--threads", type=int, default=2)
     a = ap.parse_args()

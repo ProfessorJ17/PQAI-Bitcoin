@@ -137,20 +137,33 @@ def transactions():
         owners_out = {o.get("owner") for o in outs}
         if not (owners_in & mine) and not (owners_out & mine):
             continue
-        pqb_out = sum(o.get("amount", 0) for o in outs
-                      if o.get("asset", "PQB") == "PQB")
-        pqb_in = 0
+        # amount = net PQB this tx moved FOR THE USER: outputs they own
+        # minus outputs they got back as change, or inputs they spent.
+        # (Previously summed ALL inputs/outputs chain-wide, so a receive
+        # showed ~0 because treasury inputs cancelled user outputs.)
+        my_out = sum(_amt(o) for o in outs
+                     if o.get("owner") in mine
+                     and o.get("asset", "PQB") == "PQB")
+        my_in = 0
         for itx, iv in ins:
             u = _db().query_one(
-                "SELECT amount,asset FROM utxos WHERE txid=? AND vout=?",
+                "SELECT amount,asset,owner FROM utxos WHERE txid=? AND vout=?",
                 (itx, iv))
-            if u and u["asset"] == "PQB":
-                pqb_in += u["amount"]
-        sent = bool(owners_in & mine) and not (owners_out - mine)
+            if u and u["asset"] == "PQB" and u["owner"] in mine:
+                my_in += u["amount"]
+        user_in = bool(owners_in & mine)
+        user_out = bool(owners_out & mine)
+        if user_in and not user_out:
+            tx_type = "send"
+        elif user_out and not user_in:
+            tx_type = "receive"
+        else:
+            tx_type = "tx"
+        net = abs(my_in - my_out)
+        amt = net if net else (my_out or my_in)
         out.append({
-            "type": "send" if sent else ("receive" if owners_out & mine
-                                         else "tx"),
-            "amount": _coin(abs(pqb_out - pqb_in) or pqb_out),
+            "type": tx_type,
+            "amount": _coin(amt),
             "hash": r["txid"],
             "timestamp": r["timestamp"] * 1000,
             "height": r["height"],
