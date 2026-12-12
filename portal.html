@@ -1581,8 +1581,9 @@ async function signInPQB(){
     const sigset=rec.sigset||'ML-DSA-65';
     const ch=await api('/auth/challenge',{method:'POST',body:{address:addr},auth:false});
     const sig=await pqLocalSign(rec.seed,sigset,strToBytes(ch.message));
+    const pk=rec.pk||(await pqLocalPubkey(rec.seed,sigset));
     const res=await api('/auth/login',{method:'POST',auth:false,
-      body:{address:addr,nonce:ch.nonce,pubkey:rec.pk,sigset,sig}});
+      body:{address:addr,nonce:ch.nonce,pubkey:pk,sigset,sig}});
     pqkSession={token:res.token,address:addr,exp:Date.now()+7*24*3600*1000};
     localStorage.setItem(LS_PQK,JSON.stringify(pqkSession));
     currentUser=pqkUserObj();

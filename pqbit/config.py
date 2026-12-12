@@ -120,13 +120,18 @@ SYNC_INTERVAL_SECONDS = float(os.environ.get("PQBIT_SYNC_INTERVAL", "2"))
 # --- Mesh mode (multi-writer failover) ---
 # MESH=1 turns the star into a real mesh: every node gossips its peer
 # list, syncs the best chain from ANY known peer, and exactly ONE node
-# writes each epoch — the lowest NODE_ID among nodes seen alive within
-# MESH_ALIVE_SECONDS. Primary death -> next-lowest alive node takes over
+# writes each epoch — argmin over writer-key-proven alive nodes of
+# SHA3(epoch|node_id), so the lease rotates every epoch and can't be
+# permanently ground. Primary death -> next eligible node takes over
 # automatically; a returning node demotes itself and re-syncs. Forks
 # (partitions) resolve deterministically: height, then epoch shares,
 # then block hash.
 MESH = os.environ.get("PQBIT_MESH", "") == "1"
 NODE_ID = os.environ.get("PQBIT_NODE_ID", "")   # empty = generated, see mesh.py
+# Shared mesh credential: authenticates peer-to-peer share/tx relay so
+# clients can't forge '_relay' and dodge per-IP miner caps. Set the same
+# value on every mesh node; empty = relays treated as direct submissions.
+MESH_SECRET = os.environ.get("PQBIT_MESH_SECRET", "").strip()
 MESH_ALIVE_SECONDS = float(os.environ.get("PQBIT_MESH_ALIVE", "15"))
 MESH_MAX_PEERS = int(os.environ.get("PQBIT_MESH_MAX_PEERS", "64"))
 

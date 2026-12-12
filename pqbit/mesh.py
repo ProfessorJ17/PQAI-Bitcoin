@@ -231,46 +231,89 @@ class Mesh:
             return set()
         return {str(p).lower() for p in pks} & self._authorized_pubs()
 
+    def _required_proofs(self):
+        """Distinct writer-key proofs a node must show to be lease-
+        eligible: it must be able to produce a VALID block, which under
+        WRITER_THRESHOLD>1 takes that many signatures. Capped at the
+        authorized set size — threshold>n_pubs is unmeetable anyway."""
+        auth = self._authorized_pubs()
+        if not auth:
+            return 0
+        try:
+            need = int(getattr(config, "WRITER_THRESHOLD", 1) or 1)
+        except Exception:
+            need = 1
+        return max(1, min(need, len(auth)))
+
     def _proof_ok(self, proof, nid):
-        """writer_proof = ML-DSA sig over canonical({'node','e'}) —
-        proves the advertiser actually holds an authorized writer key
+        """writer_proof(s) = ML-DSA sig over canonical({'node','e','pk'})
+        — proves the advertiser actually holds THAT writer key
         (advertising a pubkey alone proves nothing). Freshness: the
-        embedded epoch must be near our epoch hint."""
+        embedded epoch must be near our epoch hint. Accepts the legacy
+        singular `writer_proof` (message without 'pk') for rolling
+        upgrades. -> pubkey hex or None."""
         if not isinstance(proof, dict):
-            return False
+            return None
         try:
             e = int(proof.get("e"))
         except (TypeError, ValueError):
-            return False
+            return None
         hint = self._epoch_hint
         # epochs are ~3s — allow generous skew (30s) so NTP-drifted
         # peers aren't locked out; alive() already bounds state age
         if hint and abs(e - hint) > 10:
-            return False
+            return None
         pk = str(proof.get("pubkey", "")).lower()
         if pk not in self._authorized_pubs():
-            return False
+            return None
         cls = crypto.sigset_cls(proof.get("sigset"))
         if cls is None:
-            return False
-        msg = crypto.canonical({"node": nid, "e": e})
-        try:
-            return crypto.verify(cls, proof.get("pubkey"), msg,
-                                 proof.get("sig") or "")
-        except Exception:
-            return False
+            return None
+        # try the pk-bound message first, then the legacy
+        # {'node','e'} form so pre-upgrade peers still verify
+        msgs = [crypto.canonical({"node": nid, "e": e, "pk": pk}),
+                crypto.canonical({"node": nid, "e": e})]
+        for msg in msgs:
+            try:
+                if crypto.verify(cls, proof.get("pubkey"), msg,
+                                 proof.get("sig") or ""):
+                    return pk
+            except Exception:
+                continue
+        return None
+
+    def _valid_proof_pks(self, st):
+        """Set of authorized pubkeys this peer proved possession of."""
+        nid = st.get("node_id")
+        proofs = st.get("writer_proofs")
+        if proofs is None:
+            p = st.get("writer_proof")          # legacy singular
+            proofs = [p] if isinstance(p, dict) else []
+        elif not isinstance(proofs, list):
+            proofs = []
+        out = set()
+        for p in proofs[:8]:                    # bound verify cost
+            pk = self._proof_ok(p, nid)
+            if pk:
+                out.add(pk)
+        return out
 
     def _eligible_rec(self, rec):
         """Peer may produce blocks: advertises >=1 authorized writer pubkey
-        AND proves possession with a fresh signature. When no writer set
-        is configured (dev mode), producer auth is off — everyone eligible."""
-        if not self._authorized_pubs():
+        AND proves possession of >=_required_proofs() DISTINCT keys —
+        enough to satisfy WRITER_THRESHOLD, otherwise it could win the
+        lease yet emit blocks every node rejects (chain stall).
+        When no writer set is configured (dev mode), producer auth is
+        off — everyone eligible."""
+        auth = self._authorized_pubs()
+        if not auth:
             return True
         st = rec.get("state") or {}
-        if not self._peer_writer_keys(rec):
+        advertised = self._peer_writer_keys(rec)
+        if not advertised:
             return False
-        return self._proof_ok(st.get("writer_proof"),
-                              st.get("node_id"))
+        proven = self._valid_proof_pks(st) & advertised
+        return len(proven) >= self._required_proofs()
 
     def eligible_peer_urls(self):
         """Alive peers allowed to win the writer lease — share-relay
@@ -287,7 +330,12 @@ class Mesh:
         where it is in the chain. (A peer-tip seed would make the winner
         depend on local sync height — different nodes would disagree.)"""
         out = []
-        if self._self_writer_keys() or not self._authorized_pubs():
+        # self is a candidate only if it could actually produce a valid
+        # block: enough LOCAL writer secrets to meet WRITER_THRESHOLD
+        # (same bar peers must prove via writer_proofs)
+        if (not self._authorized_pubs()
+                or len(self._self_writer_keys())
+                >= self._required_proofs()):
             nid = NODE_ID
             out.append((crypto.h3(crypto.canonical(
                 {"e": epoch, "n": nid})), nid, self.self_url))

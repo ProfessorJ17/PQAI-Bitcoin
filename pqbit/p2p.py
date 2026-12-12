@@ -97,24 +97,29 @@ def p2p_state():
     # pubkeys this node holds + a fresh ML-DSA proof of possession.
     # Peers can't claim keys they don't hold — the lease only goes to
     # nodes that can actually produce valid blocks.
-    writer_keys, writer_proof = [], None
+    writer_keys, writer_proofs = [], []
     if config.MESH:
         try:
             local = c._local_writer_keys()
             writer_keys = sorted({str(w.get("public_key", "")).lower()
                                   for w in local if w.get("public_key")})
+            # one proof PER key, each binding its pubkey — peers count
+            # distinct valid proofs to know this node can actually meet
+            # WRITER_THRESHOLD (a node holding fewer secrets than the
+            # threshold could win the lease yet produce invalid blocks)
             for w in local:
                 cls = crypto.sigset_cls(w.get("sigset"))
                 if cls is None or not w.get("secret_key"):
                     continue
-                writer_proof = {
+                writer_proofs.append({
                     "e": epoch,
                     "sigset": w.get("sigset"),
                     "pubkey": w["public_key"],
                     "sig": crypto.sign(cls, w["secret_key"],
                                        crypto.canonical(
-                                           {"node": NODE_ID, "e": epoch}))}
-                break
+                                           {"node": NODE_ID, "e": epoch,
+                                            "pk": str(w["public_key"])
+                                                  .lower()}))})
         except Exception:
             pass
     return jsonify({
@@ -124,7 +129,7 @@ def p2p_state():
         "node_id": NODE_ID,
         "writer": mesh.writer_id(epoch) if config.MESH else NODE_ID,
         "writer_keys": writer_keys,
-        "writer_proof": writer_proof,
+        "writer_proofs": writer_proofs,
         "height": int(db.get_meta("tip_height")),
         "tip_hash": tip["hash"] if tip else None,
         "tip_shares": shares,

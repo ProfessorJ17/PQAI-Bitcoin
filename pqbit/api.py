@@ -3,6 +3,8 @@
 Auth: Firebase ID token on user routes; admin claim/role on /admin/*.
 Ledger: chain object from app.config['pqb_chain']; db from app.config['pqb_db'].
 """
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -524,6 +526,31 @@ def mempool():
 _SHARE_IP_MINERS = {}
 
 
+def _relay_mac(miner: str, nonce: int) -> str:
+    """HMAC proving a share arrived via a mesh peer (not a client
+    forging '_relay' to dodge the per-IP miner cap)."""
+    return hmac.new(config.MESH_SECRET.encode(),
+                    crypto.canonical({"relay": 1, "m": miner,
+                                      "n": int(nonce)}),
+                    hashlib.sha256).hexdigest()
+
+
+def _relay_mac_ok(miner: str, nonce: int, mac) -> bool:
+    if not isinstance(mac, str):
+        return False
+    return hmac.compare_digest(_relay_mac(miner, nonce), mac)
+
+
+def _sign_relay(miner: str, nonce: int):
+    """-> relay MAC for forwarding, or None when no mesh secret."""
+    if not config.MESH_SECRET:
+        return None
+    try:
+        return _relay_mac(miner, nonce)
+    except Exception:
+        return None
+
+
 @bp.post("/mining/share")
 def mining_share():
     """Submit a PoP share. No auth needed to mine (payouts go to the
@@ -540,8 +567,21 @@ def mining_share():
     except Exception:
         return jsonify({"ok": False, "error": "nonce must be int"}), 400
     miner = str(miner)
-    is_relay = bool(body.get("_relay"))
     epoch = _chain().current_epoch()
+    # '_relay' is client-controlled — a direct client could set it to
+    # dodge the per-IP miner cap and sybil unlimited miner addresses.
+    # In mesh mode a relay claim only counts with a valid HMAC under
+    # PQBIT_MESH_SECRET (the shared mesh credential every node holds);
+    # without it the share is treated as a direct submission — normal
+    # cap applies and it is re-forwarded WITH a valid MAC.
+    relay_claim = bool(body.get("_relay"))
+    is_relay = False
+    if relay_claim:
+        if not config.MESH:
+            is_relay = True          # legacy follower/dev trust
+        elif config.MESH_SECRET:
+            is_relay = _relay_mac_ok(miner, nonce,
+                                     body.get("_relay_mac"))
     for e in [k for k in _SHARE_IP_MINERS if k < epoch - 2]:
         _SHARE_IP_MINERS.pop(e, None)
     seen = _SHARE_IP_MINERS.setdefault(epoch, {}).setdefault(ip, set())
@@ -560,9 +600,12 @@ def mining_share():
     # the winner varies; shares must not be stranded on a non-winner).
     # '_relay' marks forwarded shares so peers don't re-gossip them.
     if not is_relay and (config.MESH or config.ROLE == "follower"):
-        payload = {"miner": str(miner), "nonce": nonce}
+        payload = {"miner": miner, "nonce": nonce}
         if config.MESH:
             payload["_relay"] = True
+            mac = _sign_relay(miner, nonce)
+            if mac:
+                payload["_relay_mac"] = mac
         _follower_forward("/api/pqbit/mining/share", payload,
                           epoch=epoch, all_eligible=config.MESH)
     return jsonify(res)
@@ -1120,7 +1163,10 @@ def auth_login():
         {"pqbit_auth": 1, "a": addr, "n": nonce})
     if not crypto.verify(cls, pk_hex, msg, sig_hex):
         return jsonify({"ok": False, "error": "bad signature"}), 401
-    token = auth.issue_session(addr)
+    try:
+        token = auth.issue_session(addr)
+    except RuntimeError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
     return jsonify({"ok": True, "token": token, "address": addr,
                     "kind": "pqbit"})
 

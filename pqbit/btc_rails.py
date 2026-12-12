@@ -23,29 +23,42 @@ _cache = {"ts": 0, "btc_usd": None, "sources": {}}
 # sources must roughly agree or the median wins. All endpoints are free,
 # keyless, and return BTC/USD.
 def _btc_sources() -> dict:
-    """{source_name: usd_price} from every reachable oracle."""
+    """{source_name: usd_price} from every reachable oracle.
+    Fetched in parallel — sequential 8s timeouts could stall a request
+    ~48s on a cold cache."""
+    import threading
     out = {}
-    def get(url, parse, timeout=8):
+    lock = threading.Lock()
+    def get(url, parse, timeout=6):
         try:
             r = requests.get(url, timeout=timeout)
             p = parse(r.json())
             if p and p > 0:
-                out[url.split("/")[2]] = float(p)
+                with lock:
+                    out[url.split("/")[2]] = float(p)
         except Exception:
             pass
-    get("https://api.coingecko.com/api/v3/simple/price"
-        "?ids=bitcoin&vs_currencies=usd",
-        lambda j: j["bitcoin"]["usd"])
-    get("https://mempool.space/api/v1/prices",
-        lambda j: j.get("USD"))
-    get("https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
-        lambda j: list(j["result"].values())[0]["c"][0])
-    get("https://api.coincap.io/v2/assets/bitcoin",
-        lambda j: j["data"]["priceUsd"])
-    get("https://blockchain.info/ticker",
-        lambda j: j["USD"]["last"])
-    get("https://api.coinpaprika.com/v1/tickers/btc-bitcoin",
-        lambda j: j["quotes"]["USD"]["price"])
+    jobs = [
+        ("https://api.coingecko.com/api/v3/simple/price"
+         "?ids=bitcoin&vs_currencies=usd",
+         lambda j: j["bitcoin"]["usd"]),
+        ("https://mempool.space/api/v1/prices",
+         lambda j: j.get("USD")),
+        ("https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
+         lambda j: list(j["result"].values())[0]["c"][0]),
+        ("https://api.coincap.io/v2/assets/bitcoin",
+         lambda j: j["data"]["priceUsd"]),
+        ("https://blockchain.info/ticker",
+         lambda j: j["USD"]["last"]),
+        ("https://api.coinpaprika.com/v1/tickers/btc-bitcoin",
+         lambda j: j["quotes"]["USD"]["price"]),
+    ]
+    threads = [threading.Thread(target=get, args=(u, p), daemon=True)
+               for u, p in jobs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=7)
     return out
 
 

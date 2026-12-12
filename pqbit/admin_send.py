@@ -366,16 +366,17 @@ def _resolve_member_sk(m: dict) -> str:
 # spend IN PLACE: multisig_scripts is keyed by the wallet's existing
 # address, so every UTXO it already owns now requires `threshold`
 # distinct signer signatures — no migration, no address change.
-# Member A is the wallet's own key; extra members live under
-# vault['multisig_members'] and resolve via _resolve_member_sk (stored
-# key or env seed — an env-seeded member's secret never touches disk,
-# so a vault-file leak alone can't move the funds).
+# Member A is the wallet's own key; member B lives under
+# vault['multisig_members'] as a seed_env reference resolved by
+# _resolve_member_sk — its secret is re-derived from an env var at spend
+# time and NEVER touches the vault file, so a vault-file leak alone
+# can't move the funds.
 
 def register_vault_multisig(db, wallet_name: str, threshold: int = 2) -> dict:
-    """Register `wallet_name`'s address as a threshold-M multisig.
-    Idempotent. Member B prefers env seed PQBIT_<WALLET>_B_SEED (secret
-    stays off disk); without it a vault-stored key is used — same-file
-    compromise risk, documented tradeoff."""
+    """Register `wallet_name`'s address as a threshold-2 multisig.
+    Idempotent. REQUIRES env seed PQBIT_<WALLET>_B_SEED — member B's
+    secret must stay off the vault file or a single file leak still
+    yields both signatures."""
     w = vault_wallet(wallet_name)
     if not w or not w.get("address") or not w.get("public_key"):
         return {"ok": False, "error": f"no vault wallet '{wallet_name}'"}
@@ -398,6 +399,16 @@ def register_vault_multisig(db, wallet_name: str, threshold: int = 2) -> dict:
     env = f"PQBIT_{wallet_name.upper()}_B_SEED"
     seed = os.environ.get(env, "").strip().lower()
     cur = members_vault.get(member_name)
+    # Member B's secret MUST stay off the vault file: storing it beside
+    # the wallet key would hand an attacker both signatures in one leak —
+    # the exact scenario multisig exists to survive. Env seed (or a
+    # previously registered seed_env member) is required.
+    if not (seed and len(seed) == 64) and not (
+            isinstance(cur, dict) and cur.get("seed_env")):
+        return {"ok": False,
+                "error": f"set {env} to a 64-hex seed first — member B "
+                         "must live off the vault file for multisig to "
+                         "mean anything"}
     if seed and len(seed) == 64:
         _a, pk, _sk = crypto.keygen_seeded(crypto.VAULT_SIG, seed)
         if isinstance(cur, dict) and cur.get("public_key") \
@@ -407,14 +418,9 @@ def register_vault_multisig(db, wallet_name: str, threshold: int = 2) -> dict:
                              "refusing to rotate a live multisig member"}
         m = {"public_key": pk, "sigset": "ML-DSA-87",
              "role": "Multisig", "name": member_name, "seed_env": env}
-    elif isinstance(cur, dict) and cur.get("public_key") \
-            and (cur.get("secret_key") or cur.get("seed_env")):
+    else:
         m = dict(cur)
         m["name"] = member_name
-    else:
-        addr, pk, sk = crypto.keygen(crypto.VAULT_SIG)
-        m = {"address": addr, "public_key": pk, "secret_key": sk,
-             "sigset": "ML-DSA-87", "role": "Multisig", "name": member_name}
     members_vault[member_name] = m
     save_vault(vault)
     member_addr = crypto.address_from_pubkey(

@@ -25,10 +25,15 @@ _SESSION_TTL = 7 * 24 * 3600
 _secret_cache = [None]
 
 
-def _session_secret() -> bytes:
-    if _secret_cache[0]:
-        return _secret_cache[0]
+def _session_secret():
+    """-> bytes or None. FAIL CLOSED: with no env secret and no vault
+    key there is no safe secret — a hardcoded fallback would let anyone
+    forge PQK1 tokens for arbitrary addresses on vault-less nodes
+    (followers, fresh dev boxes)."""
+    if _secret_cache[0] is not None:
+        return _secret_cache[0] or None
     env = os.environ.get("PQBIT_SESSION_SECRET", "").strip()
+    raw = ""
     if env:
         raw = env
     else:
@@ -37,28 +42,37 @@ def _session_secret() -> bytes:
         try:
             from . import admin_send
             node = admin_send.vault_wallet("Node") or {}
-            raw = node.get("secret_key") or "pqbit-session-dev"
+            raw = node.get("secret_key") or ""
         except Exception:
-            raw = "pqbit-session-dev"
+            raw = ""
+    if not raw:
+        return None
     _secret_cache[0] = hashlib.sha256(
         b"pqbit-session:" + raw.encode()).digest()
     return _secret_cache[0]
 
 
 def issue_session(address: str) -> str:
+    secret = _session_secret()
+    if secret is None:
+        raise RuntimeError("no session secret configured "
+                           "(set PQBIT_SESSION_SECRET or vault Node key)")
     payload = base64.urlsafe_b64encode(json.dumps(
         {"a": address, "e": int(time.time()) + _SESSION_TTL},
         separators=(",", ":")).encode()).decode().rstrip("=")
-    sig = hmac.new(_session_secret(), payload.encode(),
+    sig = hmac.new(secret, payload.encode(),
                    hashlib.sha256).hexdigest()
     return f"PQK1.{payload}.{sig}"
 
 
 def verify_session(token: str):
     """-> address or None."""
+    secret = _session_secret()
+    if secret is None:
+        return None
     try:
         _, payload, sig = token.split(".", 2)
-        want = hmac.new(_session_secret(), payload.encode(),
+        want = hmac.new(secret, payload.encode(),
                         hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, want):
             return None
@@ -186,12 +200,16 @@ def require_admin_mofn(fn):
             return jsonify({"ok": False,
                             "error": "admin_nonce required"}), 400
         db = current_app.config.get("pqb_db")
-        if db is not None:
-            nkey = "admin_nonce:" + crypto.h3(
-                crypto.canonical({"u": g.uid, "n": nonce})).hex()
-            if db.get_setting(nkey):
-                return jsonify({"ok": False,
-                                "error": "admin_nonce already used"}), 409
-            db.set_setting(nkey, "1")
+        if db is None:
+            # fail closed — without the nonce store a captured signature
+            # set could be replayed against this endpoint forever
+            return jsonify({"ok": False,
+                            "error": "nonce store unavailable"}), 503
+        nkey = "admin_nonce:" + crypto.h3(
+            crypto.canonical({"u": g.uid, "n": nonce})).hex()
+        if db.get_setting(nkey):
+            return jsonify({"ok": False,
+                            "error": "admin_nonce already used"}), 409
+        db.set_setting(nkey, "1")
         return fn(*a, **kw)
     return wrapper
