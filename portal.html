@@ -389,7 +389,6 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
     <div class="tick-item"><span class="tick-label">PQB Price</span><span class="tick-value o" id="tkPrice">—</span></div>
     <div class="tick-item"><span class="tick-label">Active Miners</span><span class="tick-value g" id="tkMiners">—</span></div>
     <div class="tick-item"><span class="tick-label">Mempool</span><span class="tick-value" id="tkMempool">—</span></div>
-    <div class="tick-item"><span class="tick-label">Epoch Ends In</span><span class="tick-value p" id="tkCountdown">—</span></div>
   </div>
 </div>
 
@@ -1425,10 +1424,6 @@ async function refreshTicker(){
     if($('pqbPriceBadge'))$('pqbPriceBadge').textContent='$'+Number(p||0).toFixed(5);
     if($('pqbPriceDisplay'))$('pqbPriceDisplay').innerHTML=`$${Number(p||0).toFixed(5)} <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ PQB · ${src}</span>`;
   }
-  if(epoch&&epoch.ok!==false){
-    const left=epoch.seconds_left||0;
-    $('tkCountdown').textContent=left>=60?`${Math.floor(left/60)}m ${left%60}s`:`${left}s`;
-  }
   if(mempool){const cnt=(mempool.txs||[]).length;$('tkMempool').textContent=cnt;}
 }
 
@@ -1509,6 +1504,7 @@ async function loadDashTxs(){
 
 // ── Wallet ───────────────────────────────────────────────────────────
 function bal(w,asset){return(w&&w.balances&&w.balances[asset]&&w.balances[asset].coin)||'0';}
+function fmtBal(x){const v=parseFloat(x);if(!isFinite(v))return String(x||'0');return v.toLocaleString(undefined,{maximumFractionDigits:4});}
 
 async function loadWallet(){
   $('addrList').innerHTML='<div class="skel skel-card"></div><div class="skel skel-card" style="margin-top:10px"></div>';
@@ -1541,7 +1537,7 @@ async function loadWallet(){
 
 function renderWalletImpl(){
   const w=state.wallet;if(!w||!w.address)return;
-  const pqb=bal(w,'PQB'),rhd=bal(w,'RHD');
+  const pqb=fmtBal(bal(w,'PQB')),rhd=fmtBal(bal(w,'RHD'));
   if($('walletSigBadge')){
     $('walletSigBadge').style.display='inline-flex';
     $('walletSigBadge').textContent=(state.walletMeta&&state.walletMeta.sigset)||'ML-DSA-65';
@@ -1574,15 +1570,15 @@ function renderUtxos(){
 
 function renderKpis(){
   const w=state.wallet;
-  if($('kpiPQB'))$('kpiPQB').innerHTML=w&&w.address?`<span class="g">${esc(bal(w,'PQB'))}</span><span style="font-size:12px;color:var(--text-faint)"> PQB</span>`:'<span style="color:var(--text-faint)">—</span>';
-  if($('kpiRHD'))$('kpiRHD').innerHTML=w&&w.address?`<span class="o">${esc(bal(w,'RHD'))}</span><span style="font-size:12px;color:var(--text-faint)"> RHD</span>`:'<span style="color:var(--text-faint)">—</span>';
+  if($('kpiPQB'))$('kpiPQB').innerHTML=w&&w.address?`<span class="g">${esc(fmtBal(bal(w,'PQB')))}</span><span style="font-size:12px;color:var(--text-faint)"> PQB</span>`:'<span style="color:var(--text-faint)">—</span>';
+  if($('kpiRHD'))$('kpiRHD').innerHTML=w&&w.address?`<span class="o">${esc(fmtBal(bal(w,'RHD')))}</span><span style="font-size:12px;color:var(--text-faint)"> RHD</span>`:'<span style="color:var(--text-faint)">—</span>';
 }
 
 function renderSecInfo(){
   const w=state.wallet;
   $('secInfo').innerHTML=w&&w.address?`
-    <div class="kv"><span class="k">PQB</span><span class="v" style="color:var(--green)">${esc(bal(w,'PQB'))}</span></div>
-    <div class="kv"><span class="k">RHD</span><span class="v" style="color:var(--orange-soft)">${esc(bal(w,'RHD'))}</span></div>
+    <div class="kv"><span class="k">PQB</span><span class="v" style="color:var(--green)">${esc(fmtBal(bal(w,'PQB')))}</span></div>
+    <div class="kv"><span class="k">RHD</span><span class="v" style="color:var(--orange-soft)">${esc(fmtBal(bal(w,'RHD')))}</span></div>
     <div class="kv"><span class="k">UTXOs</span><span class="v">${(w.utxos||[]).length}</span></div>
     <div class="kv"><span class="k">Secret key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'on this device':'not stored'}</span></div>
     <div class="kv"><span class="k">Mnemonic backup</span><span class="v">${backupStore()[w.address]?'encrypted (this device)':'none'}</span></div>`
@@ -1624,7 +1620,7 @@ async function sendPQB(ev){
   utxos.sort((a,b)=>a.amt<b.amt?-1:1);
   const sel=[];let sum=0n;
   for(const u of utxos){if(sum>=target)break;sel.push(u);sum+=u.amt;}
-  if(sum<target){toast(`Insufficient PQB: need ${unitsToCoin(target.toString())}, have ${bal(state.wallet,'PQB')}`,'error',6000);return;}
+  if(sum<target){toast(`Insufficient PQB: need ${unitsToCoin(target.toString())}, have ${fmtBal(bal(state.wallet,'PQB'))}`,'error',6000);return;}
   const btn=$('sendBtn');btn.disabled=true;btn.innerHTML='<span class="spin g"></span> Signing…';
   try{
     const chainId=(state.caps&&state.caps.chain_id)||'PQBITCOIN-MAINNET-1';
