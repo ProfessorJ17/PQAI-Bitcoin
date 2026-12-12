@@ -72,7 +72,9 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args()
 
-    _acquire_lock()
+    # keep the handle alive for the process lifetime — discarding it lets
+    # CPython GC close the file and silently release the lock
+    _lock_fh = _acquire_lock()
     os.makedirs(DATA, exist_ok=True)
 
     py = sys.executable

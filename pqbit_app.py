@@ -245,6 +245,16 @@ def create_app(db_path=None):
         return send_from_directory(os.path.join(BASE_DIR, "dist"),
                                    "PQBMiner.exe")
 
+    @app.route("/newbitcoin/assets/<path:fname>")
+    def brand_assets(fname):
+        """Brand assets (logo svg etc.) referenced by portal/explorer
+        favicons — GH Pages serves these statically, Flask must too."""
+        from flask import send_from_directory
+        if ".." in fname:
+            return jsonify({"error": "bad path"}), 400
+        return send_from_directory(
+            os.path.join(BASE_DIR, "newbitcoin", "assets"), fname)
+
     return app
 
 
