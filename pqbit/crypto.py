@@ -92,7 +92,10 @@ def b58check_encode(payload: bytes) -> str:
 
 
 def b58check_decode(s: str):
-    raw = _b58decode(s)
+    try:
+        raw = _b58decode(s)
+    except (ValueError, TypeError):
+        return None
     if len(raw) < 5:
         return None
     payload, check = raw[:-4], raw[-4:]
@@ -195,6 +198,8 @@ def address_from_pubkey(pk: bytes) -> str:
 
 
 def is_address(addr: str) -> bool:
+    if not isinstance(addr, str):
+        return False
     for p in (config.ADDRESS_PREFIX, config.LEGACY_PREFIX):
         if addr.startswith(p) and len(addr) > len(p) + 25 \
                 and b58check_decode(addr[len(p):]) is not None:

@@ -241,7 +241,10 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
     if amount_units <= 0:
         return {"ok": False, "error": "amount must be positive"}
 
-    price = Decimal(str(price_usd)).quantize(Decimal("0.01"))
+    price = Decimal(str(price_usd))
+    if not price.is_finite():
+        return {"ok": False, "error": "price must be a finite number"}
+    price = price.quantize(Decimal("0.01"))
     if price < MIN_LISTING_USD:
         return {"ok": False, "error": f"minimum listing price is ${MIN_LISTING_USD}"}
     if price > MAX_LISTING_USD:
@@ -485,7 +488,8 @@ def reserve_listing(db, listing_id: str, buyer_uid: str,
     return {"ok": True}
 
 
-def settle_sale(db, chain, listing_id: str) -> dict:
+def settle_sale(db, chain, listing_id: str,
+                session_id: str = None) -> dict:
     """Complete a sale after Stripe payment confirmed.
 
     Flow:
@@ -514,12 +518,31 @@ def settle_sale(db, chain, listing_id: str) -> dict:
     if row["status"] not in ("reserved", "open"):
         return {"ok": False,
                 "error": f"listing status is '{row['status']}' — cannot settle"}
+    # the webhook must belong to the session that reserved this listing —
+    # otherwise a stale/foreign session id could settle someone else's sale
+    if session_id and row.get("stripe_session") \
+            and row["stripe_session"] != session_id:
+        return {"ok": False, "error": "stripe session mismatch"}
 
-    # Re-verify the seller still holds the coins — soft-escrow means they
-    # could have listed, then spent/transferred the UTXOs before payment
-    # settled.  Without this check the platform would pay out coins the
-    # seller no longer owns.
-    if chain.balance(row["seller_addr"], row["asset"]) < row["amount"]:
+    # Re-verify the coins are still backing this sale. v2 escrow: the
+    # seller's deposit sits in the Escrow vault — check THAT UTXO is
+    # still unspent (the seller's own balance legitimately no longer
+    # covers the amount; checking it here voided every funded sale).
+    # Legacy listings (no escrow_txid) fall back to the balance check.
+    if row.get("escrow_txid"):
+        ut = db.query_one(
+            "SELECT amount,asset,spent FROM utxos WHERE txid=? AND vout=?",
+            (row["escrow_txid"], row.get("escrow_vout") or 0))
+        if not ut or ut["spent"] or ut["amount"] != row["amount"] \
+                or ut["asset"] != row["asset"]:
+            db.execute(
+                "UPDATE market_listings SET status='settle_failed',"
+                " updated_ts=? WHERE id=? AND status IN ('open','reserved')",
+                (_now(), listing_id))
+            return {"ok": False,
+                    "error": "escrow deposit missing or already spent — "
+                             "listing voided"}
+    elif chain.balance(row["seller_addr"], row["asset"]) < row["amount"]:
         db.execute(
             "UPDATE market_listings SET status='settle_failed',"
             " updated_ts=? WHERE id=? AND status IN ('open','reserved')",

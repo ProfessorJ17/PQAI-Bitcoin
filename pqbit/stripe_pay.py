@@ -165,10 +165,30 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
     except Exception as e:
         return {"ok": False, "error": f"bad signature: {e}"}, 400
 
+    sess = event["data"]["object"]
+
+    # Abandoned checkout: pqb sessions deduct voucher credit optimistically
+    # at creation. If the session expires unpaid, refund it — otherwise
+    # credit leaks out of the user's balance for a purchase never made.
+    if event["type"] == "checkout.session.expired":
+        md = sess.get("metadata") or {}
+        if md.get("kind") == "pqb":
+            try:
+                cc = int(md.get("credit_cents", "0") or 0)
+            except Exception:
+                cc = 0
+            uid = md.get("uid")
+            if cc > 0 and uid:
+                from . import redeem as _redeem
+                _redeem.restore_credit_cents(db, uid, cc)
+                admin.audit(db, "stripe", "credit_refund_expired",
+                            {"uid": uid, "cents": cc,
+                             "session": sess.get("id")})
+        return {"ok": True, "ignored": "session expired"}, 200
+
     if event["type"] != "checkout.session.completed":
         return {"ok": True, "ignored": event["type"]}, 200
 
-    sess = event["data"]["object"]
     md = sess.get("metadata") or {}
     kind, uid = md.get("kind"), md.get("uid")
     if kind not in ("rhd", "pqb", "marketplace_buy"):
@@ -249,7 +269,8 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
             _release()
             return {"ok": False, "error": "marketplace metadata incomplete"}, 400
         from . import marketplace as _mkt
-        res = _mkt.settle_sale(db, chain, listing_id)
+        res = _mkt.settle_sale(db, chain, listing_id,
+                               session_id=sess.get("id"))
         if not res.get("ok"):
             _release()
             admin.audit(db, "stripe", "mkt_settle_failed",

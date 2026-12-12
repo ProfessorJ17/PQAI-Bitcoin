@@ -507,6 +507,16 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
             <tbody id="utxoBody"><tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">—</td></tr></tbody>
           </table></div>
         </div>
+        <div class="card">
+          <div class="card-head"><h3 class="o">Multisig Vaults</h3><span class="badge o" id="msigCount" style="display:none"></span></div>
+          <div class="card-sub">M-of-N vaults secured by ML-DSA threshold signatures. Member keys are generated and stored on this device only — export member seeds for backup. Spending requires <b>threshold</b> member signatures per input.</div>
+          <div class="form-row">
+            <div class="field"><label>Members (2–5)</label><input id="msigN" type="number" min="2" max="5" value="3"></div>
+            <div class="field"><label>Threshold (signatures needed)</label><input id="msigT" type="number" min="1" max="5" value="2"></div>
+          </div>
+          <button class="btn btn-green btn-sm" id="msigCreateBtn" style="width:100%">Create vault &amp; register</button>
+          <div id="msigList" style="margin-top:12px"></div>
+        </div>
       </div>
       <div>
         <div class="card">
@@ -1528,10 +1538,10 @@ async function loadWallet(){
       $('utxoBody').innerHTML='<tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">No wallet</td></tr>';
       $('sendAvail').textContent='available: —';
       $('minerAddr').textContent='—';
-      renderKpis();renderSecInfo();return;
+      renderKpis();renderSecInfo();renderMsig();return;
     }
     state.walletMeta=skGet(w.address)||null;
-    renderWallet();renderKpis();renderUtxos();renderSecInfo();
+    renderWallet();renderKpis();renderUtxos();renderSecInfo();renderMsig();
   }catch(e){
     $('addrList').innerHTML=`<div class="state-box err"><div class="big">⚠</div>Couldn't load wallet: ${esc(e.message)}<br><button class="btn btn-ghost btn-sm" onclick="loadWallet()" style="margin-top:12px">Retry</button></div>`;
   }
@@ -1662,6 +1672,161 @@ async function sendPQB(ev){
     box.innerHTML=`<div class="rl">✕ Failed</div><div class="rv">${esc(e.message)}</div>`;
     toast('Send failed: '+e.message,'error',6000);
   }finally{btn.disabled=false;btn.textContent='Sign & broadcast';}
+}
+
+// ── Multisig vaults (M-of-N, fully client-side) ──────────────────────
+// Each member is an independent ML-DSA keypair derived from a random
+// 32-byte seed stored in the same local key store as regular wallets.
+// Spending an input requires `threshold` member signatures — the primary
+// signature slot plus `cosigners[]`, exactly as chain._validate_tx expects.
+const LS_MSIG='pqb_msig_vaults';
+function msigStore(){try{return JSON.parse(localStorage.getItem(LS_MSIG)||'{}');}catch(e){return{};}}
+function msigSave(v){const s=msigStore();s[v.address]=v;localStorage.setItem(LS_MSIG,JSON.stringify(s));}
+function msigList(){return Object.values(msigStore());}
+function msigDelete(addr){const s=msigStore();delete s[addr];localStorage.setItem(LS_MSIG,JSON.stringify(s));}
+
+async function renderMsig(){
+  const box=$('msigList');if(!box)return;
+  const vaults=msigList();
+  $('msigCount').style.display=vaults.length?'inline-flex':'none';
+  $('msigCount').textContent=vaults.length?vaults.length+' vault'+(vaults.length>1?'s':''):'';
+  if(!vaults.length){box.innerHTML='<div style="color:var(--text-faint);font-size:12px">No vaults yet.</div>';return;}
+  box.innerHTML=vaults.map(v=>`
+    <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px">
+      <div class="kv"><span class="k">${v.threshold}-of-${v.members.length} multisig</span><span class="v" style="font-size:10.5px">${esc(v.sigset||'ML-DSA-65')}</span></div>
+      <div class="kv"><span class="k">Address</span><span class="v mono" style="font-size:10.5px;word-break:break-all">${esc(v.address)}</span></div>
+      <div class="kv"><span class="k">PQB balance</span><span class="v" id="msigBal-${esc(v.address.slice(-6))}" style="color:var(--green)">…</span></div>
+      <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+        <button class="btn btn-green btn-sm msig-send" data-v="${esc(v.address)}">Send</button>
+        <button class="btn btn-ghost btn-sm msig-export" data-v="${esc(v.address)}">Export member keys</button>
+        <button class="btn btn-danger btn-sm msig-del" data-v="${esc(v.address)}">Remove</button>
+      </div>
+      <div class="msig-sendform" data-v="${esc(v.address)}" style="display:none;margin-top:10px">
+        <div class="field"><label>Recipient address</label><input class="mono msig-to" placeholder="PQB…"></div>
+        <div class="field"><label>Amount (PQB)</label><input class="msig-amt" placeholder="0.00"></div>
+        <button class="btn btn-green btn-sm msig-go" data-v="${esc(v.address)}" style="width:100%">Sign ${v.threshold}-of-${v.members.length} &amp; broadcast</button>
+        <div class="rbox msig-res"></div>
+      </div>
+    </div>`).join('');
+  for(const v of vaults){
+    try{
+      const b=await pubGet('/wallet/'+v.address+'/balance');
+      const el=document.getElementById('msigBal-'+v.address.slice(-6));
+      if(el&&b&&b.ok!==false&&b.PQB)el.textContent=unitsToCoin(String(b.PQB.raw||0),4)+' PQB';
+    }catch(e){}
+  }
+  box.querySelectorAll('.msig-send').forEach(b=>b.addEventListener('click',()=>{
+    const f=box.querySelector('.msig-sendform[data-v="'+b.dataset.v+'"]');
+    if(f)f.style.display=f.style.display==='none'?'block':'none';
+  }));
+  box.querySelectorAll('.msig-export').forEach(b=>b.addEventListener('click',()=>msigExport(b.dataset.v)));
+  box.querySelectorAll('.msig-del').forEach(b=>b.addEventListener('click',()=>{
+    if(confirm('Remove this vault from this device? Member keys remain in wallet key storage; on-chain funds are unaffected.')){
+      msigDelete(b.dataset.v);renderMsig();
+    }
+  }));
+  box.querySelectorAll('.msig-go').forEach(b=>b.addEventListener('click',()=>msigSendFrom(b)));
+}
+
+async function createMsig(){
+  const btn=$('msigCreateBtn');
+  const n=parseInt($('msigN').value,10),t=parseInt($('msigT').value,10);
+  if(!(n>=2&&n<=5)||!(t>=1&&t<=n)){toast('Need 2-5 members and 1<=threshold<=members','error');return;}
+  btn.disabled=true;btn.innerHTML='<span class="spin g"></span> Generating keys…';
+  try{
+    const sigset=(state.caps&&state.caps.preferred_sigset)||'ML-DSA-65';
+    const members=[];
+    for(let i=0;i<n;i++){
+      const seed=bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+      const pk=await pqLocalPubkey(seed,sigset);
+      const addr=pqAddressFromPubkey(pk);
+      skSave(addr,{seed,sigset,pk});
+      members.push({addr,pk});
+    }
+    btn.innerHTML='<span class="spin g"></span> Registering…';
+    const res=await api('/multisig/register',{method:'POST',
+      body:{threshold:t,pubkeys:members.map(m=>m.pk)}});
+    if(!res.ok)throw new Error(res.error||'registration failed');
+    msigSave({address:res.address,threshold:t,sigset,members,created:Date.now()});
+    renderMsig();
+    toast('Vault created: '+res.address,'success',9000);
+  }catch(e){toast('Vault creation failed: '+e.message,'error',6000);}
+  finally{btn.disabled=false;btn.textContent='Create vault & register';}
+}
+
+function msigExport(vaddr){
+  const v=msigStore()[vaddr];if(!v){toast('Vault not found','error');return;}
+  const members=v.members.map(m=>{
+    const rec=skGet(m.addr)||{};
+    return{address:m.addr,pubkey:m.pk,seed:rec.seed||null};
+  });
+  const payload=JSON.stringify({type:'pqbit-multisig-vault',address:v.address,
+    threshold:v.threshold,sigset:v.sigset,members},null,2);
+  if(confirm('Export contains MEMBER SECRET KEYS — anyone with this file controls the vault. Copy to clipboard?')){
+    copyText(payload,'Vault keys');
+  }
+}
+
+async function msigSendFrom(btn){
+  const origLabel=btn.textContent;
+  const vaddr=btn.dataset.v;
+  const vault=msigStore()[vaddr];
+  const form=document.querySelector('.msig-sendform[data-v="'+vaddr+'"]');
+  const res=form?form.querySelector('.msig-res'):null;
+  const show=(cls,html)=>{if(res){res.className='rbox show '+cls;res.innerHTML=html;}};
+  if(!vault){toast('Vault not found on this device','error');return;}
+  const to=form.querySelector('.msig-to').value.trim();
+  const amt=form.querySelector('.msig-amt').value.trim();
+  if(!to||!/^\d+(\.\d{1,12})?$/.test(amt)){toast('Recipient + valid amount required','error');return;}
+  const amountUnits=coinToUnits(amt);
+  if(BigInt(amountUnits)<=0n){toast('Amount must be positive','error');return;}
+  btn.disabled=true;btn.innerHTML='<span class="spin g"></span> Loading UTXOs…';
+  try{
+    const b=await pubGet('/wallet/'+vaddr+'/balance');
+    if(!b||b.ok===false)throw new Error((b&&b.error)||'balance fetch failed');
+    const utxos=(b.utxos||[]).map(u=>({...u,amt:BigInt(u.amount)}));
+    const minFee=BigInt((state.caps&&state.caps.min_tx_fee)||1000);
+    const feePerOut=BigInt((state.caps&&state.caps.fee_per_output)||100);
+    const target=BigInt(amountUnits)+minFee;
+    utxos.sort((a,b2)=>a.amt<b2.amt?-1:1);
+    const sel=[];let sum=0n;
+    for(const u of utxos){if(sum>=target)break;sel.push(u);sum+=u.amt;}
+    if(sum<target){show('err-box',`<div class="rl">✕ Insufficient</div><div class="rv">need ${esc(unitsToCoin(target.toString()))} PQB</div>`);return;}
+    const chainId=(state.caps&&state.caps.chain_id)||'PQBITCOIN-MAINNET-1';
+    const ins=sel.map(u=>({txid:u.txid,vout:u.vout}));
+    const fee=minFee+feePerOut*2n;const change=sum-BigInt(amountUnits)-fee;
+    const outputs=[{owner:to,amount:amountUnits,asset:'PQB'}];
+    if(change>0n)outputs.push({owner:vaddr,amount:change.toString(),asset:'PQB'});
+    const txSans={chain:chainId,inputs:ins,outputs};
+    const signatures=[];
+    for(let i=0;i<ins.length;i++){
+      const msgBytes=strToBytes(canonicalize({tx:txSans,i}));
+      const entries=[];
+      for(let j=0;j<vault.threshold;j++){
+        const m=vault.members[j];
+        const rec=skGet(m.addr);
+        if(!rec||!rec.seed){
+          show('err-box',`<div class="rl">✕ Missing member key</div><div class="rv">member ${j+1} (${esc(truncHash(m.addr,12))}) has no seed on this device</div>`);
+          btn.disabled=false;btn.textContent=origLabel;return;
+        }
+        btn.innerHTML=`<span class="spin g"></span> Signing input ${i+1}/${ins.length} · member ${j+1}/${vault.threshold}…`;
+        const sigHex=await pqLocalSign(rec.seed,vault.sigset,msgBytes);
+        entries.push({sigset:vault.sigset,pubkey:m.pk,sig:sigHex});
+      }
+      const[s0,...cos]=entries;
+      signatures.push({sigset:vault.sigset,pubkey:s0.pubkey,sig:s0.sig,cosigners:cos});
+    }
+    btn.innerHTML='<span class="spin g"></span> Broadcasting…';
+    const tx={chain:chainId,inputs:ins,outputs,signatures};
+    const r=await api('/tx/send',{method:'POST',body:tx});
+    if(!r.ok)throw new Error(r.error||'tx rejected');
+    show('','<div class="rl">✓ Multisig transaction accepted</div><div class="rv">'+esc(r.txid)+'</div>');
+    toast('Vault transaction broadcast','success');
+    setTimeout(renderMsig,2500);
+  }catch(e){
+    show('err-box',`<div class="rl">✕ Failed</div><div class="rv">${esc(e.message)}</div>`);
+    toast('Vault send failed: '+e.message,'error',6000);
+  }finally{btn.disabled=false;btn.textContent=origLabel;}
 }
 
 // ── Wallet wizard ────────────────────────────────────────────────────
@@ -1806,6 +1971,7 @@ function wipeKeys(){
 // expose create/restore buttons
 if($('createWalletBtn'))$('createWalletBtn').addEventListener('click',()=>openWizard('create'));
 if($('restoreWalletBtn'))$('restoreWalletBtn').addEventListener('click',()=>openWizard('restore'));
+if($('msigCreateBtn'))$('msigCreateBtn').addEventListener('click',createMsig);
 
 // ── Mining tab ───────────────────────────────────────────────────────
 async function loadMining(){

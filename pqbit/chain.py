@@ -17,6 +17,7 @@ Bitcoin flaws fixed here:
   - deterministic ML-DSA sigs -> no nonce reuse, ever
 """
 import json
+import os
 import threading
 import time
 
@@ -118,6 +119,7 @@ class Chain:
             }
             block["hash"] = crypto.block_hash_of(block)
             with self.db._lock:
+                self.db.set_meta("genesis_hash", block["hash"])
                 self.db.conn.execute(
                     "INSERT INTO blocks(height,hash,prev_hash,epoch_index,"
                     "coinbase_json,data_json,timestamp) VALUES(0,?,?,?,?,?,?)",
@@ -231,24 +233,46 @@ class Chain:
                 if k not in ("signatures", "txid")}
 
     def accept_tx(self, tx: dict) -> dict:
-        """Validate + enter mempool. Returns {ok, txid?, error?}."""
+        """Validate + enter mempool. Returns {ok, txid?, error?}.
+
+        Validation, optimistic spend-marking, and mempool insertion happen
+        in ONE transaction under the chain lock: two concurrent txs racing
+        for the same UTXO can no longer both pass (the conditional
+        `spent=0` UPDATE is the arbiter), and a crash can't leave a UTXO
+        marked spent with no mempool entry (frozen funds)."""
         txid, res = self._validate_tx(tx)
         if txid is None:
             return {"ok": False, "error": res}
         fee = res
-        # optimistic spend marking — prevents mempool double-spend;
-        # no RBF by design (fixes fee-sniping/Pinning issues)
-        for inp in tx.get("inputs", []):
-            self.db.execute(
-                "UPDATE utxos SET spent=1, spent_by=? WHERE txid=? AND vout=?",
-                (txid, inp["txid"], inp["vout"]))
-        with self.db._lock:
-            self.db.conn.execute(
-                "INSERT INTO mempool(txid,data_json,ts) VALUES(?,?,?)",
-                (txid, json.dumps(tx), int(time.time())))
-            self.db.set_meta("fee_pool",
-                             str(int(self.db.get_meta("fee_pool")) + fee))
-            self.db.conn.commit()
+        with self._lock:
+            cnt = self.db.query_one(
+                "SELECT COUNT(*) c FROM mempool")["c"]
+            if cnt >= config.MAX_MEMPOOL_TX:
+                return {"ok": False, "error": "mempool full"}
+            try:
+                for inp in tx.get("inputs", []):
+                    cur = self.db.conn.execute(
+                        "UPDATE utxos SET spent=1, spent_by=? "
+                        "WHERE txid=? AND vout=? AND spent=0",
+                        (txid, inp["txid"], inp["vout"]))
+                    if cur.rowcount == 0:
+                        self.db.conn.rollback()
+                        return {"ok": False,
+                                "error": "input already spent "
+                                         "(mempool conflict)"}
+                self.db.conn.execute(
+                    "INSERT INTO mempool(txid,data_json,ts) "
+                    "VALUES(?,?,?)",
+                    (txid, json.dumps(tx), int(time.time())))
+                self.db.conn.execute(
+                    "INSERT INTO meta(key,value) VALUES('fee_pool',?) "
+                    "ON CONFLICT(key) DO UPDATE SET "
+                    "value=CAST(value AS INTEGER)+?",
+                    (str(fee), fee))
+                self.db.conn.commit()
+            except Exception:
+                self.db.conn.rollback()
+                raise
         return {"ok": True, "txid": txid, "fee": fee}
 
     def _validate_tx(self, tx: dict, import_mode: bool = False):
@@ -533,9 +557,44 @@ class Chain:
             "SELECT miner, share_count FROM epoch_shares WHERE epoch_index=?",
             (e,))
         active = [m["miner"] for m in miners]
-        mempool = self.db.query(
+        # Re-validate every candidate tx at block-production time and
+        # enforce a consumed-input set across the block: admission-time
+        # checks can be invalidated by reorgs (txs re-enter the mempool
+        # unmarked) or by races that predated atomic accept_tx. A tx that
+        # fails now, or double-spends an earlier tx in this same block,
+        # is evicted — never confirmed.
+        mempool_rows = self.db.query(
             "SELECT txid,data_json FROM mempool ORDER BY ts LIMIT ?",
             (config.MEMPOOL_TX_PER_BLOCK,))
+        mempool = []
+        consumed = set()
+        drop_ids = []
+        for row in mempool_rows:
+            try:
+                t = json.loads(row["data_json"])
+            except Exception:
+                drop_ids.append(row["txid"])
+                continue
+            txid, _res = self._validate_tx(t, import_mode=True)
+            dup = txid is not None and any(
+                (i.get("txid"), i.get("vout")) in consumed
+                for i in t.get("inputs", []))
+            if txid is None or dup:
+                drop_ids.append(row["txid"])
+                continue
+            mempool.append(t)
+            for i in t.get("inputs", []):
+                consumed.add((i.get("txid"), i.get("vout")))
+        if drop_ids:
+            # release this tx's optimistic spend marks so its inputs
+            # aren't frozen forever, then evict it from the pool
+            for did in drop_ids:
+                self.db.conn.execute(
+                    "UPDATE utxos SET spent=0, spent_by=NULL "
+                    "WHERE spent_by=?", (did,))
+                self.db.conn.execute(
+                    "DELETE FROM mempool WHERE txid=?", (did,))
+            self.db.conn.commit()
         checkpoint = (e % config.CHECKPOINT_EVERY_EPOCHS == 0)
 
         if not active:
@@ -546,7 +605,7 @@ class Chain:
             # meta even when no miner showed up (spec: §4.3)
             if mempool or checkpoint:
                 self._produce_block(
-                    e, [], [json.loads(t["data_json"]) for t in mempool],
+                    e, [], mempool,
                     {"epoch_pot": pot, "epoch_miners": 0})
             self.db.set_meta("epoch_cursor", str(e))
             return
@@ -590,8 +649,7 @@ class Chain:
         if not produce:
             self.db.set_meta("epoch_cursor", str(e))
             return
-        self._produce_block(e, flush, [json.loads(t["data_json"])
-                                       for t in mempool],
+        self._produce_block(e, flush, mempool,
                             {"epoch_pot": pot, "epoch_miners": len(active)},
                             pending_rows=pending_rows)
         if checkpoint:
@@ -725,6 +783,114 @@ class Chain:
         return block
 
     # ------------------------------------------------------------ P2P sync
+    @staticmethod
+    def _clean_meta_params(raw):
+        """Keep only admin-editable params whose values parse and range-
+        check. A hostile/buggy writer can't inject garbage that crashes
+        get_int_param() or smuggle unknown keys into settings."""
+        out = {}
+        if not isinstance(raw, dict):
+            return out
+        for k, v in raw.items():
+            if k not in admin.EDITABLE_PARAMS:
+                continue
+            lo, hi, typ = admin.EDITABLE_PARAMS[k]
+            try:
+                if typ == "sigset_choice":
+                    sv = str(v)
+                    if sv not in crypto.SIGSETS:
+                        continue
+                    out[k] = sv
+                    continue
+                vv = typ(v)
+            except Exception:
+                continue
+            if lo is not None and not (lo <= vv <= hi):
+                continue
+            out[k] = vv
+        return out
+
+    def _validate_block_economics(self, block: dict, h: int):
+        """Structural validation of everything import_block applies
+        verbatim: coinbase payouts, settlement meta, pending liabilities.
+        The block hash binds these fields, but nothing stops a malicious
+        mesh peer from serving a self-consistent forged chain — bounds,
+        types, and address checks cap the blast radius. Returns error or
+        None."""
+        coinbase = block.get("coinbase") or {}
+        payouts = coinbase.get("payouts") or []
+        if not isinstance(payouts, list) \
+                or len(payouts) > config.MAX_BLOCK_PAYOUTS:
+            return "bad coinbase payouts"
+        for p in payouts:
+            if not isinstance(p, dict):
+                return "bad payout entry"
+            if not crypto.is_address(str(p.get("owner", ""))):
+                return "payout owner not an address"
+            amt = p.get("amount")
+            if isinstance(amt, bool) or not isinstance(amt, int) \
+                    or amt <= 0 or amt > config.MAX_MONEY:
+                return "payout amount out of range"
+            if p.get("asset", ASSET_PQB) not in config.VALID_ASSETS:
+                return "payout asset invalid"
+        meta = coinbase.get("meta")
+        if h > 0:
+            if not isinstance(meta, dict):
+                return "block missing settlement meta"
+            for k in ("issued", "carry", "fee_pool", "epoch_cursor"):
+                v = meta.get(k)
+                if isinstance(v, bool) or not isinstance(v, int) \
+                        or v < 0 or v > config.MAX_MONEY * 4:
+                    return f"settlement meta '{k}' out of range"
+            pp = meta.get("pending_payouts") or []
+            if not isinstance(pp, list) \
+                    or len(pp) > config.MAX_BLOCK_PAYOUTS:
+                return "bad pending_payouts"
+            for r in pp:
+                if not isinstance(r, dict) \
+                        or not crypto.is_address(str(r.get("miner", ""))):
+                    return "pending payout miner invalid"
+                amt = r.get("amount")
+                if isinstance(amt, bool) or not isinstance(amt, int) \
+                        or amt <= 0 or amt > config.MAX_MONEY:
+                    return "pending payout amount invalid"
+                if r.get("asset", ASSET_PQB) not in config.VALID_ASSETS:
+                    return "pending payout asset invalid"
+            em = meta.get("epoch_miners") or []
+            if not isinstance(em, list) \
+                    or len(em) > config.MAX_BLOCK_PAYOUTS:
+                return "bad epoch_miners"
+            for m in em:
+                if not isinstance(m, dict) \
+                        or not isinstance(m.get("miner"), str) \
+                        or not (0 < len(m["miner"]) < 200):
+                    return "epoch miner entry invalid"
+                sc = m.get("share_count", 0)
+                if isinstance(sc, bool) or not isinstance(sc, int) \
+                        or sc < 0 or sc > 1_000_000_000:
+                    return "share_count invalid"
+            fr = meta.get("frozen") or []
+            if not isinstance(fr, list):
+                return "bad frozen list"
+            for a in fr:
+                if not crypto.is_address(str(a)):
+                    return "frozen entry not an address"
+        # tx_root must commit to the tx set when present — otherwise
+        # SPV/txproof verifiers can be fed a root that doesn't match
+        txs = block.get("txs") or []
+        tx_root = block.get("tx_root")
+        if tx_root is not None and tx_root != "" :
+            leaves = []
+            for e in txs:
+                t = e.get("data") if isinstance(e, dict) else e
+                try:
+                    leaves.append(crypto.txid_of(self._tx_sans_sigs(t)))
+                except Exception:
+                    return "tx entry unhashable"
+            if crypto.merkle_root(leaves) != tx_root:
+                return "tx_root mismatch"
+        return None
+
     def _settlement_snapshot(self, epoch_index: int,
                              flushed_rows=None) -> dict:
         """Full ledger-economics state committed into each new block's
@@ -800,6 +966,20 @@ class Chain:
                 sans = {k: v for k, v in block.items() if k != "hash"}
                 if crypto.block_hash_of(sans) != block.get("hash"):
                     return {"ok": False, "error": "bad block hash"}
+                # genesis pin: once known (local genesis, snapshot meta,
+                # or PQBIT_GENESIS_HASH env), a peer can never feed a
+                # different genesis — premine amounts are unbounded by
+                # any PoW, so this is the only thing standing between a
+                # malicious first-peer and arbitrary mint
+                if h == 0:
+                    pin = os.environ.get("PQBIT_GENESIS_HASH") \
+                        or self.db.get_meta("genesis_hash")
+                    if pin and block.get("hash") != pin:
+                        return {"ok": False,
+                                "error": "genesis hash mismatch"}
+                econ_err = self._validate_block_economics(block, h)
+                if econ_err:
+                    return {"ok": False, "error": econ_err}
                 ts = int(block.get("timestamp") or time.time())
                 coinbase = block.get("coinbase") or {}
                 payouts = coinbase.get("payouts") or []
@@ -840,9 +1020,13 @@ class Chain:
                                              "meta — resync from snapshot"}
                         # apply consensus params + freeze set FIRST — tx
                         # validation below resolves min_tx_fee/is_frozen
-                        # against the producer's committed values
+                        # against the producer's committed values. Params
+                        # are sanitized: unknown keys and out-of-range
+                        # values are dropped, never written raw.
+                        clean_params = self._clean_meta_params(
+                            meta.get("params"))
                         for k in admin.EDITABLE_PARAMS:
-                            pv = (meta.get("params") or {}).get(k)
+                            pv = clean_params.get(k)
                             conn.execute(
                                 "DELETE FROM settings WHERE key=?",
                                 (f"param:{k}",))

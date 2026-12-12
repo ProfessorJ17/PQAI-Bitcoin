@@ -96,8 +96,11 @@ def p2p_state():
 @bp.get("/blocks")
 def p2p_blocks():
     """Full block payloads after `after` height — the sync feed."""
-    after = int(request.args.get("after", -1))
-    limit = min(int(request.args.get("limit", 100)), 500)
+    try:
+        after = int(request.args.get("after", -1))
+        limit = min(int(request.args.get("limit", 100)), 500)
+    except (TypeError, ValueError):
+        after, limit = -1, 100
     rows = _db().query(
         "SELECT height,hash,prev_hash,epoch_index,data_json,timestamp "
         "FROM blocks WHERE height>? ORDER BY height LIMIT ?",
@@ -117,8 +120,11 @@ def p2p_blocks():
 @bp.get("/headers")
 def p2p_headers():
     """Light-client headers: chain linkage + tx_root, no payloads."""
-    after = int(request.args.get("after", -1))
-    limit = min(int(request.args.get("limit", 500)), 2000)
+    try:
+        after = int(request.args.get("after", -1))
+        limit = min(int(request.args.get("limit", 500)), 2000)
+    except (TypeError, ValueError):
+        after, limit = -1, 500
     rows = _db().query(
         "SELECT height,hash,prev_hash,epoch_index,timestamp,data_json "
         "FROM blocks WHERE height>? ORDER BY height LIMIT ?",

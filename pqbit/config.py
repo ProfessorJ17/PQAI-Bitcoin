@@ -124,3 +124,7 @@ MAX_SIG_HEX = 20_000        # ML-DSA-87 sig ~9.2k hex chars; headroom for growth
 MAX_PUBKEY_HEX = 6_000      # ML-DSA-87 pk ~5.2k hex chars
 MAX_COSIGNERS_PER_INPUT = 16   # multisig: extra signer slots per input
 MAX_MINERS_PER_IP_PER_EPOCH = 3  # PoP share spam guard (per 3s epoch)
+MAX_MEMPOOL_TX = 10_000        # hard cap — txs confirm every settlement,
+                               # so this only bounds hostile spam
+MAX_BLOCK_PAYOUTS = 10_000     # sanity bound on coinbase payout entries
+                               # (real miner counts are far smaller)

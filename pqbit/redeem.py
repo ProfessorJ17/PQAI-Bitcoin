@@ -52,6 +52,41 @@ def credit_cents(db, uid: str) -> int:
         return 0
 
 
+def set_credit_cents(db, uid: str, cents: int):
+    db.set_setting(CREDIT_KEY.format(uid=uid), str(int(cents)))
+
+
+def add_credit_cents(db, uid: str, cents: int):
+    set_credit_cents(db, uid, credit_cents(db, uid) + int(cents))
+
+
+def try_spend_credit(db, uid: str, cents: int) -> bool:
+    """Atomically deduct `cents` of voucher credit. Returns False if the
+    balance changed underneath us (concurrent spend) — caller retries.
+    Fixes the double-spend race where two checkouts could both read the
+    same credit and both succeed."""
+    if cents <= 0:
+        return True
+    key = CREDIT_KEY.format(uid=uid)
+    for _ in range(3):
+        cur = credit_cents(db, uid)
+        if cur < cents:
+            return False
+        cur2 = db.execute(
+            "UPDATE settings SET value=? WHERE key=? AND value=?",
+            (str(cur - cents), key, str(cur)))
+        if cur2.rowcount == 1:
+            return True
+    return False
+
+
+def restore_credit_cents(db, uid: str, cents: int):
+    """Refund credit after a failed/abandoned spend (e.g. Stripe session
+    expired before payment completed)."""
+    if cents > 0:
+        add_credit_cents(db, uid, cents)
+
+
 def _treasury_pqb_usd(db, chain) -> float:
     """USD value of Treasury's spendable PQB at the admin-set price."""
     w = admin_send.vault_wallet("Treasury")
@@ -108,6 +143,20 @@ def handle_redeem(db, chain, uid: str, txid: str) -> dict:
     if cents <= 0:
         return {"ok": False, "error": "redeemed amount too small"}
 
+    # atomic one-redemption-per-tx claim: the events-table check above is
+    # racy (two concurrent redeems can both pass the SELECT), so the
+    # settings PRIMARY KEY insert-or-ignore is the real mutex. Released
+    # below if settlement fails so a legit retry can proceed.
+    claim_key = f"redeem_claim:{txid}"
+    claim = db.execute(
+        "INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",
+        (claim_key, str(uid)))
+    if claim.rowcount == 0:
+        return {"ok": False, "error": "tx already redeemed"}
+
+    def _release_claim():
+        db.execute("DELETE FROM settings WHERE key=?", (claim_key,))
+
     admin.audit(db, uid, "rhd_burn_seen",
                 {"txid": txid, "rhd_base": rhd_burned, "usd": usd})
 
@@ -115,6 +164,7 @@ def handle_redeem(db, chain, uid: str, txid: str) -> dict:
         # --- Option B: Treasury pays PQB worth $usd at spot ---
         reserve_need = usd * config.RHD_RESERVE_MULTIPLE
         if _treasury_pqb_usd(db, chain) < reserve_need:
+            _release_claim()
             admin.audit(db, "system", "rhd_redeem_blocked_reserve",
                         {"txid": txid, "need_usd": reserve_need})
             return {"ok": False,
@@ -125,10 +175,12 @@ def handle_redeem(db, chain, uid: str, txid: str) -> dict:
                          * Decimal(config.COIN))
         to_addr = db.get_setting(f"user_addr:{uid}")
         if not to_addr:
+            _release_claim()
             return {"ok": False, "error": "no registered PQB address"}
         res = admin_send.send(db, chain, "Treasury", to_addr,
                               pqb_units, config.ASSET_PQB)
         if not res.get("ok"):
+            _release_claim()
             return {"ok": False,
                     "error": f"treasury payout failed: {res.get('error')}"}
         mode = "onchain"

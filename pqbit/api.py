@@ -157,7 +157,10 @@ def chain_tip():
 
 @bp.get("/chain/blocks")
 def chain_blocks():
-    limit = min(int(request.args.get("limit", 20)), 100)
+    try:
+        limit = min(int(request.args.get("limit", 20)), 100)
+    except (TypeError, ValueError):
+        limit = 20
     rows = _db().query(
         "SELECT height,hash,prev_hash,epoch_index,timestamp,coinbase_json "
         "FROM blocks ORDER BY height DESC LIMIT ?", (limit,))
@@ -311,7 +314,11 @@ def wallet_sign():
         return jsonify({"ok": False, "error": "bad hex"}), 400
     if not sk or not msg or len(msg) > 1_000_000:
         return jsonify({"ok": False, "error": "empty/oversized input"}), 400
-    sig = crypto.sign(sigset, sk_hex, msg)
+    try:
+        sig = crypto.sign(sigset, sk_hex, msg)
+    except Exception:
+        return jsonify({"ok": False,
+                        "error": "signing failed (key/scheme mismatch?)"}), 400
     return jsonify({"ok": True, "sigset": sigset_name, "signature": sig})
 
 
@@ -570,38 +577,52 @@ def pqb_checkout():
         return jsonify({"ok": False,
                         "error": "usd must be 0.01..100000"}), 400
     db = _db()
-    # RHD voucher credit: auto-applied as a discount. Deducted at session
-    # creation (optimistic) so it can't be double-spent across sessions.
+    # RHD voucher credit: auto-applied as a discount. Deducted ATOMICALLY
+    # (CAS on the stored balance) so concurrent checkouts can't both
+    # spend the same credit, and restored if the Stripe session fails
+    # or expires unpaid. Credit lives under redeem.CREDIT_KEY — a
+    # previous bug wrote "credit:{uid}" while reads used "rhd_credit:",
+    # which made voucher credit reusable forever.
     credit = redeem.credit_cents(db, g.uid)
-    if credit >= 100 and credit / 100.0 >= usd:
+    usd_cents = int(round(usd * 100))
+    if credit >= 100 and credit >= usd_cents:
         # fully covered — pay PQB directly from Treasury, no Stripe needed
         pqb_units = int((usd / stripe_pay.pqb_usd_price()) * config.COIN)
         addr = db.get_setting(f"user_addr:{g.uid}")
         if not addr:
             return jsonify({"ok": False,
                             "error": "register a wallet first"}), 400
+        if not redeem.try_spend_credit(db, g.uid, usd_cents):
+            return jsonify({"ok": False,
+                            "error": "credit balance changed — retry"}), 409
         res = admin_send.send(db, _chain(), "Treasury", addr, pqb_units,
                               config.ASSET_PQB)
         if not res.get("ok"):
+            redeem.restore_credit_cents(db, g.uid, usd_cents)
             return jsonify({"ok": False,
                             "error": f"treasury payout failed: "
                                      f"{res.get('error')}"}), 502
-        db.set_setting(f"credit:{g.uid}", str(credit - int(usd * 100)))
         db.execute("INSERT INTO events(kind,ref,amount,ts)"
                    " VALUES('credit_spend',?,?,?)",
                    (res.get("txid"), pqb_units, int(time.time())))
         return jsonify({"ok": True, "paid_by": "credit",
                         "pqb": pqb_units / config.COIN,
-                        "credit_left": (credit - int(usd * 100)) / 100})
-    use_credit = min(credit, int(usd * 100) - 100) if usd > 1 else 0
-    if use_credit > 0:
-        db.set_setting(f"credit:{g.uid}", str(credit - use_credit))
+                        "credit_left": (credit - usd_cents) / 100})
+    use_credit = min(credit, usd_cents - 100) if usd_cents > 100 else 0
+    if use_credit > 0 and not redeem.try_spend_credit(db, g.uid,
+                                                    use_credit):
+        return jsonify({"ok": False,
+                        "error": "credit balance changed — retry"}), 409
     res = stripe_pay.create_pqb_checkout(g.uid, g.user_email or "", usd,
                                          credit_cents=use_credit)
-    if use_credit > 0 and res.get("ok"):
-        db.execute("INSERT INTO events(kind,ref,amount,ts)"
-                   " VALUES('credit_spend',?,?,?)",
-                   (res.get("session"), use_credit, int(time.time())))
+    if use_credit > 0:
+        if res.get("ok"):
+            db.execute("INSERT INTO events(kind,ref,amount,ts)"
+                       " VALUES('credit_spend',?,?,?)",
+                       (res.get("session"), use_credit, int(time.time())))
+        else:
+            # session never created — don't strand the user's credit
+            redeem.restore_credit_cents(db, g.uid, use_credit)
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
@@ -659,8 +680,11 @@ def market_listings():
     """
     asset  = request.args.get("asset")
     status = request.args.get("status", "open")
-    limit  = min(int(request.args.get("limit",  50)), 200)
-    offset = int(request.args.get("offset", 0))
+    try:
+        limit  = min(int(request.args.get("limit",  50)), 200)
+        offset = max(0, int(request.args.get("offset", 0)))
+    except (TypeError, ValueError):
+        limit, offset = 50, 0
     sort   = request.args.get("sort", "official")
     if sort not in ("official", "price", "newest"):
         sort = "official"
@@ -689,16 +713,22 @@ def market_list():
     """
     body   = request.get_json(force=True, silent=True) or {}
     asset  = str(body.get("asset", "PQB")).upper()
-    price_usd = float(body.get("price_usd", 0))
-
-    # Accept either human coins ("amount": 1.5) or base units ("amount_units")
-    if body.get("amount_units"):
-        amount_units = int(body["amount_units"])
-    else:
-        from decimal import Decimal
-        amount_units = int(
-            (Decimal(str(body.get("amount", 0))) *
-             Decimal(config.COIN)).to_integral_value())
+    try:
+        import math as _math
+        price_usd = float(body.get("price_usd", 0))
+        if not _math.isfinite(price_usd):
+            raise ValueError("non-finite")
+        # Accept either human coins ("amount": 1.5) or base units
+        # ("amount_units"). Decimal(str()) rejects NaN/Infinity payloads.
+        if body.get("amount_units") is not None:
+            amount_units = int(body["amount_units"])
+        else:
+            from decimal import Decimal, InvalidOperation
+            amount_units = int(
+                (Decimal(str(body.get("amount", 0))) *
+                 Decimal(config.COIN)).to_integral_value())
+    except (TypeError, ValueError, InvalidOperation):
+        return jsonify({"ok": False, "error": "bad amount or price"}), 400
 
     addr = _db().get_setting(f"user_addr:{g.uid}")
     if not addr:
@@ -738,6 +768,8 @@ def market_buy(lid):
     if not buyer_addr:
         return jsonify({"ok": False,
                         "error": "provide buyer_addr or register a wallet"}), 400
+    if not crypto.is_address(buyer_addr):
+        return jsonify({"ok": False, "error": "bad buyer address"}), 400
 
     listing = _mkt.get_listing(db, lid)
     if not listing:
