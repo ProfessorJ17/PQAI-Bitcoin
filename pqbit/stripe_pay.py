@@ -63,7 +63,9 @@ def create_rhd_checkout(uid: str, email: str, quantity: int = 1):
                     "currency": "usd",
                     "unit_amount": int(rhd_price_usd() * 100),
                     "product_data": {"name": f"{quantity} Rhodium Token(s)"}},
-                    "quantity": 1}],
+                    # MUST be `quantity` — metadata.qty mints that many RHD;
+                    # quantity:1 here would sell N tokens for the price of 1
+                    "quantity": quantity}],
                 metadata={"kind": "rhd", "uid": uid, "qty": str(quantity)},
                 success_url=f"{_app_url()}/?paid=rhd",
                 cancel_url=f"{_app_url()}/?cancel=1")
@@ -153,8 +155,18 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
                                  "session": sess.get("id")})
         return {"ok": True, "ignored": "session expired"}, 200
 
-    if event["type"] != "checkout.session.completed":
+    # async payment methods (bank debit, wallets) can complete a session
+    # with payment_status="unpaid" — crediting then mints coins for money
+    # never received. Only paid sessions (or async_payment_succeeded,
+    # which always arrives paid) may credit.
+    if event["type"] not in ("checkout.session.completed",
+                             "checkout.session.async_payment_succeeded"):
         return {"ok": True, "ignored": event["type"]}, 200
+    # "no_payment_required" means Stripe collected nothing (100%-off
+    # coupon etc.) — that must never mint coins either.
+    if sess.get("payment_status") != "paid":
+        return {"ok": True,
+                "ignored": f"payment_status={sess.get('payment_status')}"}, 200
 
     md = sess.get("metadata") or {}
     kind, uid = md.get("kind"), md.get("uid")
