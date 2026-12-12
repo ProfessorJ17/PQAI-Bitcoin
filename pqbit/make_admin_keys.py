@@ -24,7 +24,11 @@ import sys
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE)
 
-from pqbit import admin_send, config, crypto  # noqa: E402
+from pqbit import admin_send, config, crypto, envload  # noqa: E402
+
+# --env-seed reads PQBIT_ADMIN_<NAME>_SEED from the environment; load the
+# node's pqbit/.env so the CLI works without manual sourcing
+envload.load_env(os.path.join(BASE, "pqbit", ".env"))
 
 
 def main():

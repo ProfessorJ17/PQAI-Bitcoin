@@ -23,7 +23,10 @@ import sys
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE)
 
-from pqbit import admin_send, crypto  # noqa: E402
+from pqbit import admin_send, crypto, envload  # noqa: E402
+# admin seeds live in pqbit/.env — load it so --env-seed keys resolve
+# without the caller having to source the file first
+envload.load_env(os.path.join(BASE, "pqbit", ".env"))
 
 
 def _sk_for(entry: dict) -> str:
