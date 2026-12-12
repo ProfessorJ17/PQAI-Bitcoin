@@ -3,8 +3,9 @@
 Phase 1: Esplola/mempool.space API watching (no own node needed).
 Phase 2: point BTC_API_BASE at own node / BTCPay Server.
 
-PQB price is admin-set (param pqb_usd_price) until PQB lists anywhere;
-BTC price comes from CoinGecko, cached ORACLE_CACHE_SECONDS.
+PQB price floats with the marketplace VWAP (real P2P trades) once
+volume exists, hard-floored at the admin param pqb_usd_price; BTC
+price comes from CoinGecko, cached ORACLE_CACHE_SECONDS.
 """
 import os
 import time
@@ -29,8 +30,26 @@ def btc_usd() -> float:
         return _cache["btc_usd"] or 0.0
 
 
+def pqb_usd_info(db):
+    """(price, source) for BTC conversion: marketplace VWAP when real
+    trades exist, else the admin oracle floor. The VWAP is hard-floored
+    at the oracle so the BTC pair floats UP with real trading but can
+    never price PQB below the configured floor — manipulation can only
+    make depositors receive less PQB, never more (treasury-safe side)."""
+    oracle = float(admin.get_param(db, "pqb_usd_price")) or 1.0
+    try:
+        from . import marketplace
+        mp = marketplace.market_price(db, config.ASSET_PQB, oracle)
+        px = float(mp.get("market_usd") or 0)
+        if px > 0:
+            return px, mp.get("source") or "oracle"
+    except Exception:
+        pass
+    return oracle, "oracle"
+
+
 def pqb_usd(db) -> float:
-    return float(admin.get_param(db, "pqb_usd_price")) or 1.0
+    return pqb_usd_info(db)[0]
 
 
 def treasury_address(db) -> str:
@@ -46,8 +65,8 @@ def set_treasury(db, admin_uid, addr):
 
 def rate(db) -> dict:
     b = btc_usd()
-    p = pqb_usd(db)
-    return {"btc_usd": b, "pqb_usd": p,
+    p, src = pqb_usd_info(db)
+    return {"btc_usd": b, "pqb_usd": p, "pqb_usd_source": src,
             "pqb_per_btc": (b / p) if p else None,
             "btc_per_pqb": (p / b) if b else None,
             "treasury": treasury_address(db)}
