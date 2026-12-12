@@ -94,6 +94,10 @@ def ensure_node_wallet() -> dict:
     from . import hd
     mn = hd.generate_mnemonic(24)
     w = hd.wallet_from_mnemonic(mn, account=0, sig=crypto.VAULT_SIG)
+    # don't persist the mnemonic — secret_key alone signs; the phrase is
+    # redundant secret material at rest (nothing reads it back)
+    w.pop("mnemonic", None)
+    w.pop("passphrase", None)
     w["role"] = "Node"
     try:
         vault = {}

@@ -93,9 +93,20 @@ class Chain:
             # accounts exist and can receive mining payouts).
             z = 0 if config.FAIR_LAUNCH else 1
             for name in config.GENESIS_ALLOCATIONS:
-                if "mnemonic" not in vault.get(name, {}):
-                    vault[name] = hd.wallet_from_mnemonic(
+                # existence = the wallet record itself (post-fix records
+                # carry no 'mnemonic' key — keying on it would regenerate
+                # and orphan funds if genesis ever re-ran)
+                if not isinstance(vault.get(name), dict) \
+                        or not vault[name].get("secret_key"):
+                    w = hd.wallet_from_mnemonic(
                         hd.generate_mnemonic(24), "", 0, crypto.VAULT_SIG)
+                    # never persist the mnemonic/passphrase — the expanded
+                    # secret_key is sufficient to sign and the phrase is
+                    # redundant secret material at rest (write-only: no
+                    # code path ever reads vault[..]['mnemonic'])
+                    w.pop("mnemonic", None)
+                    w.pop("passphrase", None)
+                    vault[name] = w
                 vault[name]["role"] = name
                 amount = config.GENESIS_ALLOCATIONS[name] * z
                 if amount:

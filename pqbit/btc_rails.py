@@ -10,6 +10,7 @@ Kraken, CoinCap, Blockchain.info, CoinPaprika) with outlier rejection,
 cached ORACLE_CACHE_SECONDS.
 """
 import os
+import threading
 import time
 
 import requests
@@ -17,6 +18,11 @@ import requests
 from . import admin, admin_send, config, crypto
 
 _cache = {"ts": 0, "btc_usd": None, "sources": {}}
+# scan_deposits runs from BOTH the scheduler loop and /btc/scan — without
+# serialization two concurrent scans could match the SAME open intent to
+# two different txos and pay out twice to one address. Single-process
+# app, so a threading lock fully closes the window.
+_SCAN_LOCK = threading.Lock()
 
 # Fiat oracles: median-of-N with outlier rejection. A single compromised
 # or buggy price source can no longer move the BTC conversion rate —
@@ -143,6 +149,15 @@ def quote_btc_to_pqb(db, satoshis: int) -> dict:
 def scan_deposits(db, chain):
     """Poll treasury for incoming txos; credit after N confirmations.
     Called by scheduler/api — idempotent via btc_deposits PK."""
+    if not _SCAN_LOCK.acquire(blocking=False):
+        return {"ok": True, "credited": 0, "skipped": "scan in progress"}
+    try:
+        return _scan_deposits_locked(db, chain)
+    finally:
+        _SCAN_LOCK.release()
+
+
+def _scan_deposits_locked(db, chain):
     addr = treasury_address(db)
     if not addr:
         return {"ok": False, "error": "no treasury configured"}
@@ -176,7 +191,7 @@ def scan_deposits(db, chain):
         status = tx.get("status", {})
         confs = status.get("confirmed") and \
             (status.get("block_height") and
-             tip_h - status["block_height"] + 1 or 0) or 0
+             max(0, tip_h - status["block_height"] + 1) or 0) or 0
         for vout in tx.get("vout", []):
             if vout.get("scriptpubkey_address") != addr:
                 continue
@@ -197,8 +212,12 @@ def scan_deposits(db, chain):
                 # Reorg watch: if this tx's confirmations dropped below
                 # the required count AFTER we paid out, the BTC may be
                 # gone while the PQB is gone too — flag for admin review.
-                # (confs only decrease via a reorg; tip height is monotonic)
-                if confs < req_confs and txid not in reorg_checked:
+                # (confs only decrease via a reorg; tip height is
+                # monotonic). tip_h==0 means the tip API failed this
+                # scan — skip the check rather than mass-flag every
+                # credited deposit as a false reorg.
+                if tip_h > 0 and confs < req_confs \
+                        and txid not in reorg_checked:
                     reorg_checked.add(txid)
                     db.execute(
                         "UPDATE btc_deposits SET status='reorg_suspect' "
