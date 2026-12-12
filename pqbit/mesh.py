@@ -15,14 +15,72 @@ node sees it is not the lease holder and demotes to replication.
 Partitions can produce two writers — fork choice in chain.py resolves
 them deterministically (height -> epoch shares -> block hash).
 """
+import ipaddress
 import json
 import os
 import secrets
+import socket
 import time
+from urllib.parse import urlparse
 
 import requests
 
 from . import config
+
+
+def _ip_blocked(ip) -> bool:
+    """Addresses no peer URL may resolve to. RFC1918/ULA stay allowed —
+    LAN mesh is a legitimate deployment; loopback, link-local (incl. the
+    169.254.169.254 cloud-metadata endpoint), multicast, unspecified and
+    reserved space are not."""
+    return (ip.is_loopback or ip.is_link_local or ip.is_multicast
+            or ip.is_unspecified or ip.is_reserved)
+
+
+_url_verdicts = {}   # url -> (checked_ts, allowed)
+_URL_VERDICT_TTL = 300.0
+
+
+def _resolve(host: str):
+    try:
+        return [ipaddress.ip_address(ai[4][0])
+                for ai in socket.getaddrinfo(host, None)]
+    except Exception:
+        return []
+
+
+def peer_url_allowed(url: str) -> bool:
+    """SSRF guard for peer URLs. Gossiped URLs are attacker-controlled:
+    without this a peer could point the sync loop at loopback, link-local
+    metadata endpoints, or internal services. Verdicts are cached briefly
+    so the per-tick refresh doesn't re-resolve DNS for every peer."""
+    u = str(url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return False
+    now = time.time()
+    hit = _url_verdicts.get(u)
+    if hit and now - hit[0] < _URL_VERDICT_TTL:
+        return hit[1]
+    ok = False
+    try:
+        p = urlparse(u)
+        host = p.hostname
+        if host and p.scheme in ("http", "https"):
+            try:
+                ip = ipaddress.ip_address(host)
+                ok = not _ip_blocked(ip)
+            except ValueError:
+                host_l = host.lower()
+                if host_l != "localhost":
+                    ips = _resolve(host_l)
+                    ok = bool(ips) and all(
+                        not _ip_blocked(ip) for ip in ips)
+    except Exception:
+        ok = False
+    _url_verdicts[u] = (now, ok)
+    if len(_url_verdicts) > 4096:
+        _url_verdicts.clear()
+    return ok
 
 
 def _load_node_id():
@@ -73,10 +131,11 @@ class Mesh:
         """Merge gossiped peer URLs (bounded)."""
         for u in urls or []:
             u = str(u).strip().rstrip("/")
-            # scheme allowlist — gossiped URLs are attacker-controlled;
-            # without this a peer could point the sync loop at
-            # file://, gopher://, or internal-network addresses (SSRF)
-            if not u.startswith(("http://", "https://")):
+            # scheme + SSRF allowlist — gossiped URLs are
+            # attacker-controlled; without this a peer could point the
+            # sync loop at file://, gopher://, loopback, link-local
+            # metadata endpoints, or internal-network addresses
+            if not peer_url_allowed(u):
                 continue
             if not u or u == self.self_url or len(self.peers) >= \
                     config.MESH_MAX_PEERS:
@@ -99,6 +158,12 @@ class Mesh:
         self._refresh_count += 1
         alive_now = set()
         for url, rec in list(self.peers.items()):
+            # re-check at fetch time: a hostname vetted at learn() can
+            # re-resolve to a blocked address later (DNS rebinding), and
+            # config seeds are covered by the same cached verdict
+            if not peer_url_allowed(url):
+                rec["fail"] += 1
+                continue
             try:
                 st = requests.get(url + "/api/pqbit/p2p/state",
                                   timeout=timeout).json()
@@ -107,7 +172,10 @@ class Mesh:
                     rec["seen"] = now
                     rec["fail"] = 0
                     nid = st.get("node_id")
-                    if nid:
+                    # node_id is peer-controlled — accept only sane
+                    # strings; a non-str value would crash min() in
+                    # writer_id() and stall the whole sync loop
+                    if isinstance(nid, str) and 0 < len(nid) <= 100:
                         alive_now.add(nid)
                     # gossip: adopt peer lists (peers-of-peers)
                     self.learn((st.get("peers") or {}).get("urls")
@@ -136,7 +204,7 @@ class Mesh:
             if rec["state"] and self.alive(rec):
                 nid = (rec["state"].get("node_id")
                        or rec["state"].get("nodeId"))
-                if nid:
+                if isinstance(nid, str) and nid:
                     out.append((nid, url))
         return out
 
@@ -191,10 +259,15 @@ class Mesh:
     # --------------------------------------------------- best-chain pick
     def _tip_key(self, st):
         """Canonical ordering for tips: height, epoch shares, hash.
-        Matches chain.canonical_better — keep in sync."""
-        return (int(st.get("height", -1)),
-                int(st.get("tip_shares") or 0),
-                str(st.get("tip_hash") or ""))
+        Matches chain.canonical_better — keep in sync.
+        Peer-controlled values: a malformed height ("abc") must not
+        crash the sync loop — treat it as the worst possible tip."""
+        try:
+            return (int(st.get("height", -1)),
+                    int(st.get("tip_shares") or 0),
+                    str(st.get("tip_hash") or ""))
+        except (TypeError, ValueError):
+            return (-1, 0, "")
 
     def best_peer(self):
         """Peer whose advertised tip is canonically best, or None."""

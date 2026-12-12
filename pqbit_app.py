@@ -409,8 +409,11 @@ def _sync_loop(app, chain, db):
                             p + "/api/pqbit/p2p/state",
                             timeout=5).json()
                         states.append((p, st))
-                        if st.get("height", -1) > best_h:
-                            best_h, best_peer = st["height"], p
+                        # peer-controlled height — coerce defensively so
+                        # a malformed state can't kill the sync tick
+                        h = int(st.get("height") or -1)
+                        if h > best_h:
+                            best_h, best_peer = h, p
                     except Exception:
                         continue
                 peer_list = [best_peer] if best_peer else []
@@ -420,9 +423,12 @@ def _sync_loop(app, chain, db):
             if src:
                 for u, st in states:
                     if u == src:
-                        src_key = (int(st.get("height", -1)),
-                                   int(st.get("tip_shares") or 0),
-                                   str(st.get("tip_hash") or ""))
+                        try:
+                            src_key = (int(st.get("height") or -1),
+                                       int(st.get("tip_shares") or 0),
+                                       str(st.get("tip_hash") or ""))
+                        except (TypeError, ValueError):
+                            src_key = None
                         break
             pull = False
             if config.MESH and src_key is not None:
