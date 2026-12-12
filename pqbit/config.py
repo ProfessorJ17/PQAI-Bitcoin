@@ -122,3 +122,5 @@ MAX_TX_INPUTS = 64
 MAX_TX_OUTPUTS = 64
 MAX_SIG_HEX = 20_000        # ML-DSA-87 sig ~9.2k hex chars; headroom for growth
 MAX_PUBKEY_HEX = 6_000      # ML-DSA-87 pk ~5.2k hex chars
+MAX_COSIGNERS_PER_INPUT = 16   # multisig: extra signer slots per input
+MAX_MINERS_PER_IP_PER_EPOCH = 3  # PoP share spam guard (per 3s epoch)

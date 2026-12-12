@@ -202,6 +202,18 @@ def is_address(addr: str) -> bool:
     return False
 
 
+def address_from_pubkeys(pubkeys: list, threshold: int) -> str:
+    """Deterministic M-of-N multisig address: hash of the sorted pubkey
+    set + threshold, same PQB encoding as single-sig addresses. The
+    script itself is registered in multisig_scripts; the address alone
+    commits to (threshold, signer set) so it can't be malleated."""
+    digest = h3(canonical({
+        "t": int(threshold),
+        "p": sorted(pk.hex() for pk in pubkeys),
+    }))[:20]
+    return config.ADDRESS_PREFIX + b58check_encode(digest)
+
+
 def sign(sigset, sk_hex: str, msg: bytes) -> str:
     """Deterministic ML-DSA signature — hedged per FIPS 204, so the
     nonce-reuse flaw that breaks ECDSA is impossible by construction."""

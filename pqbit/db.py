@@ -182,6 +182,16 @@ CREATE TABLE IF NOT EXISTS market_sales (
     stripe_session  TEXT,
     ts              INTEGER NOT NULL
 );
+
+-- M-of-N multisig scripts: address commits to (threshold, sorted pubkey
+-- set); signer_addrs are the per-pubkey addresses allowed to sign.
+CREATE TABLE IF NOT EXISTS multisig_scripts (
+    address      TEXT PRIMARY KEY,
+    threshold    INTEGER NOT NULL,
+    pubkeys      TEXT NOT NULL,             -- JSON array of hex pubkeys
+    signer_addrs TEXT NOT NULL,             -- JSON array of hex->addr
+    created_ts   INTEGER NOT NULL
+);
 """
 
 

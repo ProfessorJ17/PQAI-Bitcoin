@@ -415,6 +415,12 @@ def mempool():
 
 
 # ------------------------------------------------------------ mining (PoP)
+# Per-IP distinct-miner cap per epoch — in-memory is fine (epochs are 3s;
+# state older than ~3 epochs is irrelevant). Stops one machine farming
+# the pot across many addresses; VPNs/NAT are accepted bypasses.
+_SHARE_IP_MINERS = {}
+
+
 @bp.post("/mining/share")
 def mining_share():
     """Submit a PoP share. No auth needed to mine (payouts go to the
@@ -430,7 +436,18 @@ def mining_share():
         nonce = int(nonce)
     except Exception:
         return jsonify({"ok": False, "error": "nonce must be int"}), 400
-    res = _chain().submit_share(str(miner), nonce)
+    miner = str(miner)
+    epoch = _chain().current_epoch()
+    for e in [k for k in _SHARE_IP_MINERS if k < epoch - 2]:
+        _SHARE_IP_MINERS.pop(e, None)
+    seen = _SHARE_IP_MINERS.setdefault(epoch, {}).setdefault(ip, set())
+    if miner not in seen \
+            and len(seen) >= config.MAX_MINERS_PER_IP_PER_EPOCH:
+        return jsonify({"ok": False,
+                        "error": "too many miner addresses from this IP"}), 429
+    res = _chain().submit_share(miner, nonce)
+    if res.get("ok"):
+        seen.add(miner)
     # non-writer nodes don't settle — relay the share to the current
     # writer (mesh lease holder, or primary peers in legacy mode) so the
     # miner's work still counts toward the authoritative chain
@@ -472,6 +489,60 @@ def mining_stats():
                     "recent": recent, "epoch_seconds": config.EPOCH_SECONDS,
                     "target_bits": config.SHARE_TARGET_BITS,
                     "pool_balance": pool_pending / config.COIN})
+
+
+# ------------------------------------------------------------ multisig
+@bp.post("/multisig/register")
+@auth.verify_token
+def multisig_register():
+    """Register an M-of-N PQ multisig script.
+    body: {threshold: int, pubkeys: [hex pubkey, ...]}
+    Returns the deterministic script address — send PQB to it like any
+    address; spends need `threshold` valid ML-DSA sigs (see tx cosigners).
+    """
+    body = request.get_json(silent=True) or {}
+    try:
+        threshold = int(body.get("threshold"))
+        pks = [str(p).strip().lower() for p in body.get("pubkeys", [])]
+    except Exception:
+        return jsonify({"ok": False, "error": "bad request"}), 400
+    if not (2 <= len(pks) <= 15) or not (1 <= threshold <= len(pks)):
+        return jsonify({"ok": False,
+                        "error": "need 2-15 pubkeys and 1<=threshold<=n"}), 400
+    try:
+        pk_bytes = [bytes.fromhex(p) for p in pks]
+    except ValueError:
+        return jsonify({"ok": False, "error": "pubkeys must be hex"}), 400
+    if any(not (100 < len(b) < 20000) for b in pk_bytes):
+        return jsonify({"ok": False, "error": "implausible pubkey size"}), 400
+    if len(set(pks)) != len(pks):
+        return jsonify({"ok": False, "error": "duplicate pubkey"}), 400
+    addr = crypto.address_from_pubkeys(pk_bytes, threshold)
+    signer_addrs = sorted({crypto.address_from_pubkey(b) for b in pk_bytes})
+    db = _db()
+    existing = db.query_one(
+        "SELECT * FROM multisig_scripts WHERE address=?", (addr,))
+    if not existing:
+        db.execute(
+            "INSERT INTO multisig_scripts(address,threshold,pubkeys,"
+            "signer_addrs,created_ts) VALUES(?,?,?,?,?)",
+            (addr, threshold, json.dumps(pks),
+             json.dumps(signer_addrs), int(time.time())))
+    return jsonify({"ok": True, "address": addr, "threshold": threshold,
+                    "signers": len(pks),
+                    "signer_addresses": signer_addrs})
+
+
+@bp.get("/multisig/<address>")
+def multisig_info(address):
+    row = _db().query_one(
+        "SELECT * FROM multisig_scripts WHERE address=?", (address,))
+    if not row:
+        return jsonify({"ok": False, "error": "not a registered multisig"}), 404
+    return jsonify({"ok": True, "address": row["address"],
+                    "threshold": row["threshold"],
+                    "pubkeys": json.loads(row["pubkeys"]),
+                    "signer_addresses": json.loads(row["signer_addrs"])})
 
 
 # ------------------------------------------------------------ economy

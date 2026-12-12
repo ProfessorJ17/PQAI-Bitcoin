@@ -206,6 +206,25 @@ class Chain:
                 "target_bits": admin.get_int_param(self.db, "share_target_bits")
                 or config.SHARE_TARGET_BITS}
 
+    def _check_sig(self, sig: dict, msg: bytes):
+        """Verify one signature candidate. Returns (signer_address, None)
+        on success or (None, error) on failure. The sigset tag selects the
+        scheme; unknown tags are REJECTED — never silently downgraded."""
+        try:
+            sigset_name = sig.get("sigset", "ML-DSA-65")
+            sigset = crypto.sigset_cls(sigset_name)
+            if sigset is None:
+                return None, f"unknown sigset {sigset_name!r}"
+            if len(sig.get("sig", "")) > config.MAX_SIG_HEX \
+                    or len(sig.get("pubkey", "")) > config.MAX_PUBKEY_HEX:
+                return None, "oversized signature material"
+            pk_hex = sig.get("pubkey", "")
+            if not crypto.verify(sigset, pk_hex, msg, sig.get("sig", "")):
+                return None, "bad signature"
+            return crypto.address_from_pubkey(bytes.fromhex(pk_hex)), None
+        except Exception:
+            return None, "signature error"
+
     # ------------------------------------------------------------ txs
     def _tx_sans_sigs(self, tx: dict) -> dict:
         return {k: v for k, v in tx.items()
@@ -272,7 +291,15 @@ class Chain:
 
             total_in = {}
             in_assets = set()
+            seen_ins = set()
             for i, (inp, sig) in enumerate(zip(ins, sigs)):
+                # CVE-2018-17144 class: the same UTXO listed twice would be
+                # counted twice in total_in before the spent flag is set
+                # (marking happens post-validation) -> unbacked outputs.
+                in_key = (inp.get("txid"), inp.get("vout"))
+                if in_key in seen_ins:
+                    return None, f"duplicate input {i}"
+                seen_ins.add(in_key)
                 ut = self.db.query_one(
                     "SELECT * FROM utxos WHERE txid=? AND vout=?",
                     (inp["txid"], inp["vout"]))
@@ -290,24 +317,38 @@ class Chain:
                 # sigset tag lets vault (ML-DSA-87) and user (ML-DSA-65/44)
                 # keys coexist — PQ param agility without hard forks
                 msg = crypto.canonical({"tx": sans, "i": i})
-                # sigset tag selects the verification scheme. Unknown tags
-                # are REJECTED — never silently downgraded to a default,
-                # or a bogus tag could disguise which scheme was used.
-                sigset_name = sig.get("sigset", "ML-DSA-65")
-                sigset = crypto.sigset_cls(sigset_name)
-                if sigset is None:
-                    return None, f"unknown sigset {sigset_name!r}"
-                if len(sig.get("sig", "")) > config.MAX_SIG_HEX \
-                        or len(sig.get("pubkey", "")) > config.MAX_PUBKEY_HEX:
-                    return None, "oversized signature material"
-                if not crypto.verify(sigset,
-                                     sig.get("pubkey", ""), msg,
-                                     sig.get("sig", "")):
-                    return None, f"bad signature on input {i}"
-                # bind signer to owner: pubkey hash must map to owner address
-                if crypto.address_from_pubkey(
-                        bytes.fromhex(sig["pubkey"])) != ut["owner"]:
-                    return None, f"signer != owner on input {i}"
+                # Multisig: if the UTXO owner is a registered M-of-N script
+                # address, ANY `threshold` valid signatures from the script's
+                # signer set authorize the spend (primary sig + cosigners).
+                # Otherwise the classic rule applies: the single signer must
+                # BE the owner, and cosigner fields are rejected outright.
+                ms = self.db.query_one(
+                    "SELECT * FROM multisig_scripts WHERE address=?",
+                    (ut["owner"],))
+                cos = sig.get("cosigners") or []
+                if ms is None and cos:
+                    return None, f"cosigners on non-multisig input {i}"
+                if len(cos) > config.MAX_COSIGNERS_PER_INPUT:
+                    return None, "too many cosigners"
+                if ms is not None:
+                    need = int(ms["threshold"])
+                    allowed = set(json.loads(ms["signer_addrs"]))
+                    good = set()
+                    for s in [sig] + list(cos):
+                        sa, _err = self._check_sig(s, msg)
+                        if sa is not None and sa in allowed:
+                            good.add(sa)
+                            if len(good) >= need:
+                                break
+                    if len(good) < need:
+                        return None, (f"multisig input {i}: "
+                                      f"{len(good)}/{need} valid signers")
+                else:
+                    sa, err = self._check_sig(sig, msg)
+                    if sa is None:
+                        return None, f"{err} on input {i}"
+                    if sa != ut["owner"]:
+                        return None, f"signer != owner on input {i}"
                 key = (ut["asset"], ut["owner"])
                 total_in[key] = total_in.get(key, 0) + ut["amount"]
 
