@@ -39,13 +39,39 @@ TREASURY_ADDR = "Treasury"   # maps to genesis_vault Treasury key in admin_send
 
 
 def _escrow_vault(db) -> str:
-    """Genesis vault that holds escrowed listing deposits (default Escrow)."""
+    """Legacy single-key escrow vault name (pre-multisig listings only)."""
     return admin.get_param(db, "market_escrow_vault") or "Escrow"
 
 
 def escrow_address(db) -> str:
-    w = admin_send.vault_wallet(_escrow_vault(db))
-    return (w or {}).get("address", "")
+    """Current escrow deposit address: the 2-of-2 multisig vault
+    (EscrowA+EscrowB). New 'funding' deposits go here; legacy deposits
+    at the old single-key vault still settle via _escrow_send."""
+    return admin_send.escrow_script(db)["address"]
+
+
+def _escrow_addr_for(db, row) -> str:
+    """The vault address actually holding THIS listing's deposit —
+    resolved from the funding UTXO so pre-upgrade listings keep
+    settling from the legacy vault and new ones from the multisig."""
+    if row.get("escrow_txid") is not None and row.get("escrow_vout") is not None:
+        u = db.query_one(
+            "SELECT owner FROM utxos WHERE txid=? AND vout=?",
+            (row["escrow_txid"], row["escrow_vout"]))
+        if u:
+            return u["owner"]
+    return escrow_address(db)
+
+
+def _escrow_send(db, chain, from_addr: str, to: str,
+                 amount: int, asset: str) -> dict:
+    """Spend escrowed funds to `to`, dispatching on which vault holds
+    them: the 2-of-2 multisig for new deposits, the legacy single-key
+    vault for listings funded before the upgrade."""
+    multi = admin_send.escrow_script(db)["address"]
+    if from_addr == multi:
+        return admin_send.send_multisig(db, chain, to, amount, asset)
+    return admin_send.send(db, chain, _escrow_vault(db), to, amount, asset)
 
 # ── Bonding-curve pricing ─────────────────────────────────────────────
 # Price discovery algorithm:
@@ -380,10 +406,7 @@ def sync_escrow(db) -> dict:
 
     Idempotent: matched listings flip to 'open' so they never rematch.
     """
-    w = admin_send.vault_wallet(_escrow_vault(db))
-    if not w:
-        return {"ok": False, "error": "no escrow vault configured"}
-    esc_addr = w["address"]
+    esc_addr = escrow_address(db)
     deposits = db.query(
         "SELECT txid,vout,amount,asset FROM utxos"
         " WHERE owner=? AND spent=0", (esc_addr,))
@@ -436,9 +459,10 @@ def cancel_listing(db, chain, seller_uid: str, listing_id: str) -> dict:
                 "error": f"cannot cancel — listing is '{row['status']}'"}
 
     if row["status"] == "open" and row["escrow_txid"]:
-        # funded — return the escrowed coins first
-        ref = admin_send.send(db, chain, _escrow_vault(db),
-                              row["seller_addr"], row["amount"], row["asset"])
+        # funded — return the escrowed coins first, from whichever
+        # vault actually holds this listing's deposit
+        ref = _escrow_send(db, chain, _escrow_addr_for(db, row),
+                           row["seller_addr"], row["amount"], row["asset"])
         if not ref.get("ok"):
             return {"ok": False,
                     "error": f"escrow refund failed: {ref.get('error')} — "
@@ -600,9 +624,11 @@ def settle_sale(db, chain, listing_id: str,
     # after funding, so it is never checked here. Legacy listings (no
     # escrow_txid) fall back to the seller balance check.
     if row.get("escrow_txid"):
-        esc_addr = escrow_address(db)
-        if not esc_addr or chain.balance(esc_addr, row["asset"]) \
-                < row["amount"]:
+        # check the vault that actually holds THIS deposit — new
+        # listings sit in the 2-of-2 multisig, legacy ones in the
+        # single-key vault; pooled-balance checks stay honest either way
+        src = _escrow_addr_for(db, row)
+        if chain.balance(src, row["asset"]) < row["amount"]:
             db.execute(
                 "UPDATE market_listings SET status='settle_failed',"
                 " updated_ts=? WHERE id=? AND status IN ('open','reserved')",
@@ -640,12 +666,12 @@ def settle_sale(db, chain, listing_id: str,
     tax_usd     = (price_usd * PLATFORM_TAX_RATE).quantize(Decimal("0.0001"))
     net_usd     = (price_usd * SELLER_NET_RATE ).quantize(Decimal("0.0001"))
 
-    # ── Send asset from Escrow vault to buyer ─────────────────────────
-    # v2: the seller's coins are already sitting in the Escrow vault
-    # (funding deposit matched by sync_escrow).  Settlement just moves
-    # them escrow → buyer.  The seller keeps NOTHING extra — real escrow.
-    send_res = admin_send.send(db, chain, _escrow_vault(db), buyer_addr,
-                               amount, asset)
+    # ── Send asset from the escrow vault holding this deposit to buyer ──
+    # The seller's coins were locked at funding time (2-of-2 multisig for
+    # new listings, legacy vault for pre-upgrade ones). Settlement moves
+    # those exact coins escrow → buyer — real escrow, no Treasury float.
+    send_res = _escrow_send(db, chain, _escrow_addr_for(db, row),
+                            buyer_addr, amount, asset)
     if not send_res.get("ok"):
         return {
             "ok": False,

@@ -188,6 +188,51 @@ def chain_blocks():
     return jsonify({"ok": True, "blocks": rows})
 
 
+@bp.get("/chain/headers")
+def chain_headers():
+    """SPV headers for light clients: hash-chained block headers with
+    producer signatures and tx_root commitments. `since` is the last
+    height the client has verified; `consensus` carries the writer key
+    set so clients can authenticate producer signatures offline."""
+    try:
+        since = int(request.args.get("since", 0))
+        count = min(max(int(request.args.get("count", 144)), 1), 500)
+    except (TypeError, ValueError):
+        since, count = 0, 144
+    c = _chain()
+    return jsonify({"ok": True,
+                    "headers": c.headers_since(since, count),
+                    "tip_height": int(_db().get_meta("tip_height")),
+                    "consensus": {
+                        "chain_id": config.CHAIN_ID,
+                        "writer_pubkeys": sorted(config.WRITER_PUBKEYS),
+                        "writer_sigset": config.WRITER_SIGSET,
+                        "writer_threshold": config.WRITER_THRESHOLD,
+                        "writer_sig_from": config.WRITER_SIG_FROM}})
+
+
+@bp.get("/chain/block/<int:height>")
+def chain_block(height):
+    """Full block payload — needed by light clients to recompute the
+    block hash and bind header fields (tx_root, coinbase) to it."""
+    b = _chain().block_at(height)
+    if b is None:
+        return jsonify({"ok": False, "error": "not found"}), 404
+    return jsonify({"ok": True, "block": b})
+
+
+@bp.get("/tx/proof")
+def tx_proof():
+    """Merkle inclusion proof for a confirmed txid (SPV light clients)."""
+    txid = str(request.args.get("txid", "")).strip().lower()
+    if not txid or len(txid) != 64:
+        return jsonify({"ok": False, "error": "txid required"}), 400
+    p = _chain().tx_proof(txid)
+    if p is None:
+        return jsonify({"ok": False, "error": "tx not found"}), 404
+    return jsonify({"ok": True, **p})
+
+
 @bp.get("/epochs/current")
 def epoch_current():
     c = _chain()

@@ -75,7 +75,7 @@ Users can sell PQB or RHD to each other directly in the portal:
 - **Seller** posts a listing at any price (bonding-curve suggested price shown as reference); asset is escrowed on-chain when funded
 - **Buyer** pays via Stripe checkout; listing is atomically reserved (`UPDATE ... WHERE status='open'`) so no double-sale
 - **Platform tax: 3.301%** → Treasury; **seller net: 96.699%**
-- v1 settlement: Treasury fronts the asset to the buyer on webhook confirmation; seller payout obligation recorded in events (full ML-DSA escrow = v2)
+- **On-chain escrow (v1.3):** funded listings lock coins in a **2-of-2 ML-DSA multisig vault** (EscrowA + EscrowB — both keys required to move funds). Settlement spends vault → buyer on Stripe webhook; cancel refunds seller. Pre-upgrade deposits in the legacy single-key vault still settle correctly.
 - Bonding curve: `oracle × (1 + 0.0002×vol_30d)^0.45 × 0.5^(hours/168)` — advisory only, never below oracle floor
 - RHD voucher credit auto-applies at checkout (CAS spend, restored if Stripe session fails)
 
@@ -154,7 +154,10 @@ install-pqb-tunnel.bat# Cloudflare Tunnel service installer (Windows)
 | GET | `/chain/stats` | Height, epoch, supply, mempool, issued |
 | GET | `/chain/tip` | Latest sealed block |
 | GET | `/chain/blocks` | Recent blocks (`?limit=N`) |
+| GET | `/chain/headers` | SPV headers + writer consensus params (`?since=&count=`) |
+| GET | `/chain/block/<height>` | Full block payload |
 | GET | `/tx/<txid>` | Transaction detail |
+| GET | `/tx/proof?txid=` | Merkle inclusion proof + block (SPV light clients) |
 | GET | `/mempool` | Pending txids |
 | GET | `/epochs/current` | Current epoch, active + recent miners, share totals, target bits |
 | GET | `/crypto/capabilities` | Sigset/KEM registry, chain ID, fee params — the agility contract |

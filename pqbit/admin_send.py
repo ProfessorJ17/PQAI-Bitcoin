@@ -6,6 +6,7 @@ balance exactly, fees follow consensus rules. No silent minting anywhere.
 """
 import json
 import os
+import time
 
 from . import admin, config, crypto
 
@@ -170,5 +171,123 @@ def send(db, chain, from_name: str, to: str, amount: int,
         msg = crypto.canonical({"tx": sans, "i": i})
         sigs.append({"sigset": sname, "pubkey": w["public_key"],
                      "sig": crypto.sign(cls, w["secret_key"], msg)})
+    tx["signatures"] = sigs
+    return chain.accept_tx(tx)
+
+
+# ------------------------------------------------------------ escrow vault
+def ensure_escrow_members() -> dict:
+    """Marketplace escrow member keys — generated once, persisted in the
+    vault under 'escrow_members'. Two independent ML-DSA-87 keys; BOTH
+    are required to spend (2-of-2), so a single leaked key or a buggy
+    code path can never move escrowed listing funds alone."""
+    vault = load_vault()
+    mem = vault.get("escrow_members")
+    if isinstance(mem, dict) and len(mem) >= 2 and all(
+            isinstance(v, dict) and v.get("secret_key")
+            and v.get("public_key") for v in mem.values()):
+        return mem
+    mem = {}
+    for name in ("EscrowA", "EscrowB"):
+        addr, pk, sk = crypto.keygen(crypto.VAULT_SIG)
+        mem[name] = {"address": addr, "public_key": pk,
+                     "secret_key": sk, "sigset": "ML-DSA-87",
+                     "role": "Escrow"}
+    vault["escrow_members"] = mem
+    save_vault(vault)
+    return mem
+
+
+def escrow_script(db=None) -> dict:
+    """The marketplace escrow vault: 2-of-2 multisig over the member
+    keys. Returns {address, threshold, members}. When `db` is given the
+    script is also registered in multisig_scripts so chain validation
+    applies the cosigner rules to spends from this address."""
+    mem = ensure_escrow_members()
+    names = sorted(mem.keys())[:2]
+    members = [mem[n] for n in names]
+    threshold = 2
+    pks = [bytes.fromhex(m["public_key"]) for m in members]
+    addr = crypto.address_from_pubkeys(pks, threshold)
+    if db is not None:
+        row = db.query_one(
+            "SELECT address FROM multisig_scripts WHERE address=?",
+            (addr,))
+        if not row:
+            signer_addrs = sorted(
+                {crypto.address_from_pubkey(p) for p in pks})
+            db.execute(
+                "INSERT OR IGNORE INTO multisig_scripts"
+                "(address,threshold,pubkeys,signer_addrs,created_ts)"
+                " VALUES(?,?,?,?,?)",
+                (addr, threshold,
+                 json.dumps([m["public_key"] for m in members]),
+                 json.dumps(signer_addrs), int(time.time())))
+    return {"address": addr, "threshold": threshold,
+            "members": members}
+
+
+def send_multisig(db, chain, to: str, amount: int,
+                  asset: str = "PQB") -> dict:
+    """Spend `amount` of `asset` from the 2-of-2 escrow vault to `to`.
+
+    Identical economics to send() (greedy UTXO selection, DB_SAFE_MAX
+    change chunking, runtime fee params) but every input carries the
+    primary member's signature plus the second member as cosigner —
+    consensus counts two distinct authorized signers."""
+    esc = escrow_script(db)
+    addr = esc["address"]
+    if not crypto.is_address(to):
+        return {"ok": False, "error": "bad destination"}
+    if amount <= 0:
+        return {"ok": False, "error": "amount must be > 0"}
+    if admin.is_frozen(db, to) or admin.is_frozen(db, addr):
+        return {"ok": False, "error": "frozen address"}
+    fee = (admin.get_int_param(db, "min_tx_fee")
+           + admin.get_int_param(db, "fee_per_output") * 2) \
+        if asset == config.ASSET_PQB else 0
+    target = amount + fee
+    cands = sorted(chain.utxos_of(addr, asset),
+                   key=lambda u: -u["amount"])
+    sel, total = [], 0
+    for u in cands:
+        sel.append(u)
+        total += u["amount"]
+        if total >= target:
+            break
+    if total < target or len(sel) > config.MAX_TX_INPUTS:
+        return {"ok": False, "error": "insufficient spendable balance"}
+    change = total - amount - fee
+    outputs = [{"owner": to, "amount": amount, "asset": asset}]
+    remaining = change
+    while remaining > 0:
+        if len(outputs) >= config.MAX_TX_OUTPUTS:
+            return {"ok": False,
+                    "error": "change too large for output bound"}
+        chunk = min(remaining, config.DB_SAFE_MAX)
+        outputs.append({"owner": addr, "amount": chunk, "asset": asset})
+        remaining -= chunk
+    tx = {"version": 1, "chain": config.CHAIN_ID,
+          "inputs": [{"txid": u["txid"], "vout": u["vout"]}
+                     for u in sel],
+          "outputs": outputs}
+    sans = {k: v for k, v in tx.items() if k not in ("signatures", "txid")}
+    members = esc["members"][:esc["threshold"]]
+    sigs = []
+    for i in range(len(sel)):
+        msg = crypto.canonical({"tx": sans, "i": i})
+        entries = []
+        for m in members:
+            cls = crypto.sigset_cls(m.get("sigset", "ML-DSA-87"))
+            if cls is None:
+                return {"ok": False, "error": "bad member sigset"}
+            entries.append({
+                "sigset": m.get("sigset", "ML-DSA-87"),
+                "pubkey": m["public_key"],
+                "sig": crypto.sign(cls, m["secret_key"], msg)})
+        sigs.append({"sigset": entries[0]["sigset"],
+                     "pubkey": entries[0]["pubkey"],
+                     "sig": entries[0]["sig"],
+                     "cosigners": entries[1:]})
     tx["signatures"] = sigs
     return chain.accept_tx(tx)

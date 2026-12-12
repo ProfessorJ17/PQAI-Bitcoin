@@ -267,9 +267,19 @@ where:
 
 This is an **advisory reference price only** — sellers set their own price. It is not a registered price feed. PQB is a closed-platform utility token.
 
-### 6.3 Settlement
+### 6.3 Settlement — on-chain multisig escrow (v1.3)
 
-v1 (current): soft-escrow. Treasury fronts the asset to the buyer on Stripe payment confirmation. Seller's coins remain in their wallet; the payout obligation is recorded in the events log. Full on-chain ML-DSA escrow (seller signs escrow TX in browser) is tracked as v2.
+Funded listings lock the seller's coins in a **2-of-2 ML-DSA multisig vault** (members `EscrowA` + `EscrowB`, both keys required to spend — a single compromised key can never move escrowed funds). The vault script is registered in `multisig_scripts`, so every spend is a consensus-validated M-of-N cosigner transaction:
+
+```
+seller funds listing → deposit tx → escrow vault UTXO
+  → buyer pays via Stripe → webhook fires
+  → vault spends escrowed coins → buyer's wallet (asset)
+  → 3.301% tax + 96.699% seller net recorded off-chain (USD side)
+cancel / expiry → vault refunds the seller's exact coins
+```
+
+Deposits made before the multisig upgrade (legacy single-key `Escrow` vault) still settle correctly — each listing resolves the vault that actually holds its funding UTXO. Treasury never fronts marketplace assets; escrowed coins move directly vault → buyer.
 
 ### 6.4 Tax flow
 
@@ -278,7 +288,7 @@ buyer pays gross USD via Stripe
   → Stripe webhook confirms payment
   → 3.301% recorded as Treasury revenue (marketplace_tax event)
   → 96.699% recorded as seller payout obligation (marketplace_seller_net event)
-  → Treasury sends full asset amount to buyer's wallet (on-chain)
+  → escrow vault sends the asset to the buyer's wallet (on-chain)
 ```
 
 ---
@@ -339,6 +349,8 @@ Prices: BTC/USD from CoinGecko (cached 30s), PQB/USD admin-set oracle. Deposit s
 | Header-spoof resistance | Forwarding headers trusted only from loopback or `PQBIT_TRUSTED_PROXIES` — LAN clients cannot forge client IPs to evade rate limits |
 | Freeze capability | Admin freeze set blocks spends and receipts for sanctioned addresses |
 | DoS bounds | Per-IP/UID rate limits, tx input/output/byte caps, mempool cap, epoch miner caps, payout batching |
+| Escrow custody | Marketplace deposits sit in a 2-of-2 ML-DSA multisig — no single key (or buggy path) can move escrowed funds |
+| Light-client verification | Headers + merkle proofs let clients verify chain linkage, producer ML-DSA signatures, and tx inclusion without trusting the node |
 
 ---
 
@@ -349,9 +361,8 @@ Prices: BTC/USD from CoinGecko (cached 30s), PQB/USD admin-set oracle. Deposit s
 | ✅ v1.0 | Chain, PoP consensus, ML-DSA wallets, Stripe, portal |
 | ✅ v1.1 | Mesh nodes, 24-word mnemonic wallets, BTC rails, P2P marketplace |
 | ✅ v1.2 | WASM client-side ML-DSA signing for seed wallets (`mldsa.mjs`); legacy expanded-key wallets remain server-assisted |
-| 🔄 v1.3 | On-chain ML-DSA escrow for marketplace (seller signs escrow TX in browser) |
-| 📋 v1.4 | SPV light clients (merkle proof headers — `tx_root` already committed per block) |
-| 📋 v2.0 | Competing concurrent writers (move beyond single writer lease) |
+| ✅ v1.3 | On-chain ML-DSA escrow: 2-of-2 multisig vault (EscrowA+EscrowB) locks listing deposits; settlement spends vault → buyer, cancel refunds seller; legacy vault deposits still settle |
+| ✅ v1.4 | SPV light clients: `/chain/headers` + `/tx/proof` merkle inclusion proofs; explorer "Light Client" tab verifies header linkage, ML-DSA producer signatures, and tx_root inclusion entirely in-browser (SHA3-256 + ML-DSA WASM) |
 
 ---
 

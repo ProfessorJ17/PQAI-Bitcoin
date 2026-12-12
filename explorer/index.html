@@ -95,6 +95,7 @@
     <div class="tab active" data-tab="blocks" onclick="setTab('blocks')">Blocks</div>
     <div class="tab" data-tab="txs" onclick="setTab('txs')">Transactions</div>
     <div class="tab" data-tab="detail" onclick="setTab('detail')">Detail</div>
+    <div class="tab" data-tab="light" onclick="setTab('light')">Light Client</div>
   </div>
   <div id="content"><div class="empty">Loading…</div></div>
 </main>
@@ -103,6 +104,7 @@
   PQAI-Bitcoin · pure post-quantum ledger · ML-DSA signatures · ML-KEM-768 · SHA3 · <a href="https://github.com/ProfessorJ17/PQAI-Bitcoin">GitHub</a>
 </footer>
 
+<script src="../app/pqcrypto.js"></script>
 <script>
 const LS_API = 'pqb_api_origin';
 const DEFAULT_ORIGIN = 'https://pqb.caimeo-ai.online';
@@ -155,6 +157,7 @@ function setTab(t) {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
   if (t === 'blocks') loadBlocks();
   else if (t === 'txs') loadTxs();
+  else if (t === 'light') lcRender();
 }
 
 async function loadBlocks() {
@@ -246,6 +249,145 @@ async function doSearch() {
   }
   showTx(q);
 }
+// ---------------- SPV light client ----------------
+// Verifies the header chain (prev_hash linkage + ML-DSA producer
+// signatures) and tx inclusion proofs (tx_root merkle) entirely in the
+// browser — no trust in the API node beyond what signatures prove.
+const LC_KEY = 'pqb_lc_v1';
+let _lcMldsa = null, _lcConsensus = null;
+const lcState = () => { try { return JSON.parse(localStorage.getItem(LC_KEY)) || { height: 0, last_hash: '' }; } catch (e) { return { height: 0, last_hash: '' }; } };
+const lcSave = s => localStorage.setItem(LC_KEY, JSON.stringify(s));
+async function lcMldsaLib() { if (!_lcMldsa) _lcMldsa = (await import('../assets/mldsa.mjs')).default; return _lcMldsa; }
+const lcLevel = s => ({ 'ML-DSA-44': 'ML_DSA_44', 'ML-DSA-65': 'ML_DSA_65', 'ML-DSA-87': 'ML_DSA_87' })[s] || 'ML_DSA_65';
+const lcH3 = hex => PQCrypto.bytesToHex(PQCrypto.sha3_256(PQCrypto.hexToBytes(hex)));
+const lcH3cat = (a, b) => PQCrypto.bytesToHex(PQCrypto.sha3_256(new Uint8Array([...PQCrypto.hexToBytes(a), ...PQCrypto.hexToBytes(b)])));
+
+async function lcCheckSig(s, msg, M, cons) {
+  try {
+    if (!s || typeof s !== 'object') return false;
+    if (!cons.writer_pubkeys.includes(String(s.pubkey || '').toLowerCase())) return false;
+    const c = M[lcLevel(s.sigset || cons.writer_sigset)];
+    if (!c) return false;
+    return await c.verify(PQCrypto.hexToBytes(s.sig || ''), msg, PQCrypto.hexToBytes(s.pubkey || ''));
+  } catch (e) { return false; }
+}
+
+async function lcVerifyProducer(h, M, cons) {
+  // 'skip' = height predates writer auth; true/false otherwise
+  if (!cons || !cons.writer_pubkeys || !cons.writer_pubkeys.length) return 'skip';
+  if (h.height < (cons.writer_sig_from || 0)) return 'skip';
+  const prod = h.producer;
+  if (!prod || typeof prod !== 'object') return false;
+  const msg = PQCrypto.hexToBytes(h.hash);
+  if (prod.scheme === 'm-of-n' || Array.isArray(prod.sigs)) {
+    const seen = new Set(); let good = 0;
+    for (const s of (prod.sigs || []).slice(0, 32)) {
+      const pk = String(s && s.pubkey || '').toLowerCase();
+      if (!pk || seen.has(pk)) continue;
+      if (await lcCheckSig(s, msg, M, cons)) { seen.add(pk); good++; }
+    }
+    return good >= (cons.writer_threshold || 1);
+  }
+  return lcCheckSig(prod, msg, M, cons);
+}
+
+async function lcSync() {
+  const el = document.getElementById('content');
+  el.innerHTML = '<div class="empty">Verifying headers…</div>';
+  try {
+    const M = await lcMldsaLib();
+    const st = lcState();
+    let since = st.height, lastHash = st.last_hash, done = 0, anchored = false;
+    for (let round = 0; round < 40; round++) {
+      const d = await j(BASE + '/chain/headers?since=' + since + '&count=500');
+      _lcConsensus = d.consensus || _lcConsensus;
+      const hs = d.headers || [];
+      if (!hs.length) break;
+      for (const h of hs) {
+        if (h.height !== since + 1) throw new Error('header gap at ' + h.height);
+        if (since > 0 && h.prev_hash !== lastHash) throw new Error('prev_hash mismatch at height ' + h.height);
+        if (since === 0 && !anchored) { anchored = true; } // TOFU: first sync trusts node's genesis anchor
+        const pv = await lcVerifyProducer(h, M, _lcConsensus);
+        if (pv === false) throw new Error('bad producer signature at height ' + h.height);
+        lastHash = h.hash; since = h.height; done++;
+      }
+      if (since >= (d.tip_height || 0) || hs.length < 500) break;
+    }
+    lcSave({ height: since, last_hash: lastHash });
+    el.innerHTML = `<div class="detail"><h3>Light client synced</h3><div class="kv">
+      <span class="k">Verified height</span><span class="v"><b>${fmt(since)}</b></span>
+      <span class="k">New headers</span><span class="v">${fmt(done)}</span>
+      <span class="k">Last hash</span><span class="v">${esc(lastHash)}</span>
+      <span class="k">Writer set</span><span class="v">${esc((_lcConsensus && _lcConsensus.writer_pubkeys || []).length)} key(s), threshold ${esc((_lcConsensus && _lcConsensus.writer_threshold) || '—')}</span>
+      <span class="k">Note</span><span class="v">Header fields (tx_root, coinbase) are bound by the block hash — fetch a tx proof to bind them fully. First sync anchors to the node's genesis claim (TOFU).</span>
+    </div></div>` + lcProofForm();
+  } catch (e) {
+    el.innerHTML = `<div class="empty">Light-client sync failed: ${esc(e.message)}</div>` + lcProofForm();
+  }
+}
+
+function lcProofForm() {
+  return `<div class="detail"><h3>Verify transaction inclusion</h3>
+    <div class="searchbar"><input id="lc-txid" placeholder="txid…" spellcheck="false"><button onclick="lcVerifyTx()">Verify proof</button></div>
+    <div id="lc-proof-out"></div></div>`;
+}
+
+async function lcVerifyTx() {
+  const out = document.getElementById('lc-proof-out');
+  const txid = (document.getElementById('lc-txid') || {}).value || '';
+  if (!/^[0-9a-f]{64}$/i.test(txid.trim())) { out.innerHTML = '<div class="empty">Enter a 64-hex txid</div>'; return; }
+  out.innerHTML = '<div class="empty">Fetching proof…</div>';
+  try {
+    const M = await lcMldsaLib();
+    if (!_lcConsensus) { const hd = await j(BASE + '/chain/headers?since=0&count=1'); _lcConsensus = hd.consensus; }
+    const d = await j(BASE + '/tx/proof?txid=' + encodeURIComponent(txid.trim().toLowerCase()));
+    const b = d.block, h = d.header;
+    const steps = [];
+    // 1. recompute block hash from full block
+    const sans = {}; for (const k in b) if (k !== 'hash' && k !== 'producer') sans[k] = b[k];
+    const calc = PQCrypto.bytesToHex(PQCrypto.sha3_256(PQCrypto.canonical({ chain: PQCrypto.CHAIN_ID_GET(), block: sans })));
+    steps.push(['block hash recomputed', calc === b.hash && b.hash === h.hash]);
+    // 2. producer signature over the hash
+    const pv = await lcVerifyProducer(h, M, _lcConsensus);
+    steps.push(['producer signature valid', pv === true || pv === 'skip']);
+    // 3. tx_root from block txs
+    const leaves = (b.txs || []).map(e => {
+      const t = {}; for (const k in e.data) if (k !== 'signatures' && k !== 'txid') t[k] = e.data[k];
+      return PQCrypto.txidOf(t);
+    });
+    const idx = d.index;
+    steps.push(['tx index in block', Number.isInteger(idx) && idx >= 0 && idx < leaves.length && leaves[idx] === d.txid]);
+    // 4. fold merkle proof
+    let node = PQCrypto.hexToBytes(d.txid);
+    for (const p of d.proof || []) {
+      const sib = PQCrypto.hexToBytes(p.hash);
+      const cat = new Uint8Array(p.side === 'left' ? sib.length + node.length : node.length + sib.length);
+      if (p.side === 'left') { cat.set(sib, 0); cat.set(node, sib.length); }
+      else { cat.set(node, 0); cat.set(sib, node.length); }
+      node = PQCrypto.sha3_256(cat);
+    }
+    const root = PQCrypto.bytesToHex(node);
+    steps.push(['merkle root == tx_root', root === (h.tx_root || '')]);
+    const allOk = steps.every(s => s[1]);
+    out.innerHTML = `<div class="detail"><h3>${allOk ? '✓ Inclusion proof VALID' : '✗ Proof FAILED'}</h3>
+      <div class="kv">${steps.map(s => `<span class="k">${esc(s[0])}</span><span class="v" style="color:${s[1] ? 'var(--green)' : 'var(--red)'}">${s[1] ? 'pass' : 'FAIL'}</span>`).join('')}
+      <span class="k">Block</span><span class="v">${esc(h.height)} · ${esc(short(h.hash, 20))}</span>
+      <span class="k">tx_root</span><span class="v">${esc(h.tx_root || '—')}</span></div></div>`;
+  } catch (e) { out.innerHTML = `<div class="empty">Proof verification error: ${esc(e.message)}</div>`; }
+}
+
+function lcRender() {
+  const st = lcState();
+  document.getElementById('content').innerHTML = `<div class="detail"><h3>SPV Light Client</h3>
+    <div class="kv">
+      <span class="k">Stored height</span><span class="v">${fmt(st.height)}</span>
+      <span class="k">Stored hash</span><span class="v">${esc(st.last_hash || '—')}</span>
+    </div>
+    <p style="margin-top:10px;font-size:.8rem;color:var(--muted)">Verifies header-chain linkage and ML-DSA producer signatures locally, then checks any transaction's merkle inclusion proof against the committed tx_root. Cryptography runs in your browser (SHA3-256 + ML-DSA WASM).</p>
+    <div class="searchbar" style="margin-top:12px"><button onclick="lcSync()">Sync &amp; verify headers</button></div>
+  </div>`;
+}
+
 document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
 
 loadStats(); loadBlocks();

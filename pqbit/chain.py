@@ -1668,6 +1668,71 @@ class Chain:
             "consensus": "PoP-3s",
         }
 
+    # ---------------------------------------------------------- SPV / light
+    @staticmethod
+    def _header_of(block: dict) -> dict:
+        """Compact header for light clients: hash-linkage fields +
+        commitments (tx_root) + producer auth. tx data is excluded —
+        fetch /chain/block/<h> or /tx/proof for full verification."""
+        return {"height": block["height"], "hash": block["hash"],
+                "prev_hash": block["prev_hash"],
+                "timestamp": block["timestamp"],
+                "epoch_index": block["epoch_index"],
+                "version": block.get("version"),
+                "tx_root": block.get("tx_root", ""),
+                "tx_count": len(block.get("txs") or []),
+                "producer": block.get("producer"),
+                "shares": block.get("shares"),
+                "payouts": block.get("payouts"),
+                "reward": block.get("reward")}
+
+    def header(self, height: int):
+        row = self.db.query_one(
+            "SELECT data_json FROM blocks WHERE height=?", (height,))
+        if not row:
+            return None
+        return self._header_of(json.loads(row["data_json"]))
+
+    def headers_since(self, since_height: int, count: int) -> list:
+        rows = self.db.query(
+            "SELECT height FROM blocks WHERE height>? "
+            "ORDER BY height LIMIT ?", (since_height, count))
+        out = []
+        for r in rows:
+            h = self.header(r["height"])
+            if h:
+                out.append(h)
+        return out
+
+    def block_at(self, height: int):
+        row = self.db.query_one(
+            "SELECT data_json FROM blocks WHERE height=?", (height,))
+        return json.loads(row["data_json"]) if row else None
+
+    def tx_proof(self, txid: str):
+        """SPV inclusion proof: the block header, the tx's position,
+        the sibling path against tx_root, and the full block so a light
+        client can recompute the block hash and re-verify everything."""
+        row = self.db.query_one(
+            "SELECT height FROM txs WHERE txid=?", (txid,))
+        if not row:
+            return None
+        block = self.block_at(row["height"])
+        if not block:
+            return None
+        txs = block.get("txs") or []
+        idx = next((i for i, e in enumerate(txs)
+                    if isinstance(e, dict) and e.get("txid") == txid),
+                   None)
+        if idx is None:
+            return None
+        leaves = [crypto.txid_of(self._tx_sans_sigs(e["data"]))
+                  for e in txs]
+        return {"txid": txid, "height": block["height"], "index": idx,
+                "header": self._header_of(block),
+                "proof": crypto.merkle_proof(leaves, idx),
+                "block": block}
+
     def balance(self, address: str, asset: str = ASSET_PQB) -> int:
         r = self.db.query_one(
             "SELECT COALESCE(SUM(amount),0) s FROM utxos "
