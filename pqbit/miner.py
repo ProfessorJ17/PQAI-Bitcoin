@@ -38,22 +38,29 @@ def worker(api, miner, tid, stats, stop):
     nonce = tid * 10_000_000
     target = None
     pre = None
+    h3 = crypto.h3
     while not stop.is_set():
         try:
             st = _get(api, "/api/pqbit/epochs/current")
             epoch = st["epoch"]
-            # precompute target locally once per epoch change
+            # precompute target + canonical prefix once per epoch change.
+            # canonical({"c","e","m","n"}) sorts keys c<e<m<n, so the only
+            # per-nonce bytes are the decimal nonce + closing brace.
             key = (epoch,)
             if pre is None or pre[0] != key:
                 bits = st.get("target_bits") or config.SHARE_TARGET_BITS
                 target = 1 << (256 - bits)
-                pre = (key, target, epoch)
-            _, tgt, ep = pre
+                prefix = (b'{"c":' + json.dumps(config.CHAIN_ID).encode()
+                          + b',"e":' + str(epoch).encode()
+                          + b',"m":' + json.dumps(miner).encode()
+                          + b',"n":')
+                pre = (key, target, prefix)
+            _, tgt, pfx = pre
+            sfx = b"}"
             while not stop.is_set():
                 nonce += 1
-                h = int.from_bytes(crypto.h3(crypto.canonical(
-                    {"c": config.CHAIN_ID, "e": ep, "m": miner,
-                     "n": nonce})), "big")
+                h = int.from_bytes(h3(pfx + str(nonce).encode() + sfx),
+                                   "big")
                 if h < tgt:
                     r = _post(api, "/api/pqbit/mining/share",
                               {"miner": miner, "nonce": nonce})
