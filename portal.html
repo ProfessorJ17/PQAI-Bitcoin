@@ -2028,10 +2028,13 @@ async function loadMining(silent){
     const miners=(epoch&&epoch.recent_miners)||((epoch&&epoch.active_miners)||[]).map(m=>m.miner);
     const epochMiners=(epoch&&epoch.active_miners)||[];
     const totalMiners=miners.length;
-    const totalShares=epochMiners.reduce((a,m)=>a+(m.share_count||0),0);
+    const totalShares=(epoch&&epoch.recent_share_total!=null)
+      ?epoch.recent_share_total
+      :epochMiners.reduce((a,m)=>a+(m.share_count||0),0);
     const userAddr=state.wallet&&state.wallet.address;
-    const myMiner=userAddr&&epochMiners.find(m=>m.miner===userAddr);
-    const myShares=myMiner?myMiner.share_count:0;
+    const myShares=(epoch&&epoch.recent_shares&&userAddr&&epoch.recent_shares[userAddr]!=null)
+      ?epoch.recent_shares[userAddr]
+      :(userAddr?(epochMiners.find(m=>m.miner===userAddr)||{}).share_count||0:0);
     const issued=stats?Number(stats.issued||0):0;
     const cap=stats?Number(stats.supply_cap||0):0;
     const leftCap=cap>issued?cap-issued:0;
@@ -2040,7 +2043,7 @@ async function loadMining(silent){
     $('epochConsole').innerHTML=`
       <div style="font-family:var(--font-d);font-weight:700;font-size:16px;color:var(--green);margin-bottom:12px">⛏️ Epoch Console</div>
       <div class="ec-row"><span class="ec-k">Epoch</span><span class="ec-v">#${esc(epoch?epoch.epoch:'—')}</span></div>
-      <div class="ec-row"><span class="ec-k">Active miners (15s)</span><span class="ec-v" style="color:var(--green)">${totalMiners}</span></div>
+      <div class="ec-row"><span class="ec-k">Active miners</span><span class="ec-v" style="color:var(--green)">${totalMiners}</span></div>
       <div class="ec-row"><span class="ec-k">Total shares</span><span class="ec-v">${totalShares.toLocaleString()}</span></div>
       <div class="ec-row"><span class="ec-k">Your shares</span><span class="ec-v" style="color:${myShares>0?'var(--orange)':'var(--text-faint)'}">${myShares>0?myShares.toLocaleString():'0 (not mining)'}</span></div>
       <div class="ec-row"><span class="ec-k">Total mined</span><span class="ec-v" style="color:var(--green)">${esc(unitsToCoin(String(issued),2))} PQB</span></div>
