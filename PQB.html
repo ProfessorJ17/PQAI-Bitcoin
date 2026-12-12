@@ -150,7 +150,7 @@
       <span class="badge">SHA3-256</span>
       <span class="badge">Proof-of-Participation</span>
       <span class="badge">Crypto-Agile</span>
-      <span class="badge" style="border-color:rgba(0,200,255,.4);color:var(--cyan)">PQAI-Grade · Pure PQ, no hybrid</span>
+      <span class="badge" style="border-color:rgba(0,200,255,.4);color:var(--cyan)">Pure PQ · no classical fallback</span>
     </div>
     <div class="cta">
       <a class="btn btn-primary" href="./portal.html">Launch App</a>
@@ -169,26 +169,28 @@
 
 <section id="crypto">
   <div class="wrap">
-    <h2 class="sec-title">Cryptography that survives the quantum era</h2>
+    <h2 class="sec-title">NIST-standardized post-quantum cryptography</h2>
     <p class="sec-sub">PQ-Bitcoin doesn't patch classical crypto with a quantum sticker —
       the primitives themselves are NIST-standardized post-quantum algorithms.</p>
     <div class="cards">
       <div class="card">
         <h3><span class="dot"></span>ML-DSA Signatures</h3>
         <p>Every transaction is signed with <b>ML-DSA</b> (FIPS 204, the standardized
-          Dilithium family). Deterministic signing means nonce-reuse is impossible
-          by construction. Parameter sets 44 / 65 / 87 map to 128 / 192 / 256-bit
-          classical-equivalent security.</p>
+          Dilithium family). Deterministic signing eliminates accidental
+          nonce reuse. Parameter sets 44 / 65 / 87 map to NIST security
+          categories 2 / 3 / 5.</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>ML-KEM Encryption</h3>
-        <p>Wallet secret backups are sealed with <b>ML-KEM-768</b> (FIPS 203).
-          Even a future cryptographically-relevant quantum computer can't unwrap them.</p>
+        <p>Wallet secret backups are sealed with <b>ML-KEM-768</b> (FIPS 203) —
+          a lattice problem with no known quantum speedup beyond Grover,
+          the same footing as the signatures themselves.</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>SHA3 Everywhere</h3>
         <p>Block hashes, txids, addresses and share proofs all use <b>SHA3-256</b> —
-          Grover-resistant, unlike the SHA-256 that Bitcoin still relies on.</p>
+          which keeps a 128-bit collision margin against Grover-style
+          quadratic speedup, versus ~64 bits for SHA-256.</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>Crypto-Agility</h3>
@@ -216,8 +218,8 @@
     <div class="consensus">
       <h3>Proof-of-Participation, not hash races</h3>
       <p>Every 3 seconds is an epoch. Miners submit tiny valid shares; the epoch reward
-        splits <b>equally</b> among everyone who participated. No winner-take-all,
-        no energy burn, no 51% attack on emission — and "participation" is a
+        splits <b>equally</b> among everyone who participated. No winner-take-all
+        hash race, no energy burn — and "participation" is a
         deterministic proof, not a vague presence claim a proxy could fake.</p>
       <div class="eq">reward(epoch) = emission + fees &nbsp;÷&nbsp; unique_valid_sharers</div>
     </div>

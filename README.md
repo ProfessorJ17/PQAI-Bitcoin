@@ -12,7 +12,7 @@
 
 ## What is PQB?
 
-PQB (PostQuantumBitcoin) is a standalone cryptocurrency built entirely on NIST-standardized post-quantum cryptography. Every signature, every key exchange, and every hash on the ledger is quantum-resistant — and the protocol is crypto-agile, so it survives both quantum computers and AI-assisted cryptanalysis.
+PQB (PostQuantumBitcoin) is a standalone cryptocurrency built on NIST-standardized post-quantum cryptography. Every signature, every key exchange, and every hash on the ledger uses a quantum-resistant primitive — and the protocol is crypto-agile, so algorithms can be rotated as the PQ landscape evolves.
 
 | Layer | Algorithm | Standard |
 |---|---|---|
@@ -21,7 +21,7 @@ PQB (PostQuantumBitcoin) is a standalone cryptocurrency built entirely on NIST-s
 | All hashing | **SHA3-256 / SHA3-512** | FIPS 202 |
 | Address encoding | Base58Check over SHA3-256 | — |
 
-No elliptic curves. No RSA. No classical fallback. If secp256k1 or P-256 breaks tomorrow, PQB is unaffected.
+No elliptic curves. No RSA. No classical fallback — the money path doesn't depend on secp256k1 or P-256 at all. Honest caveat: ML-DSA/ML-KEM are newer primitives with less deployment history than ECDSA; that's the tradeoff for quantum resistance, and the `sigset` registry exists so the network can migrate if a weakness ever emerges.
 
 ---
 
@@ -36,7 +36,7 @@ No elliptic curves. No RSA. No classical fallback. If secp256k1 or P-256 breaks 
 - Empty share-less epochs are **fast-forwarded in bulk** (no per-epoch commits) — a node offline for months catches up in seconds
 - Checkpoint epochs (`CHECKPOINT_EVERY_EPOCHS`) always produce a block so replicas stay in sync even when idle
 - Payouts batch in `pending_payouts` → UTXOs at `PAYOUT_THRESHOLD` or every `PAYOUT_BATCH_EPOCHS` (~72 min) — anti-dust
-- ~10.5 M PQB/year flat emission with halvings, 1B hard cap (~95 years)
+- ~10.5 M PQB/year flat emission (halving schedule effectively disabled), 1B hard cap (~95 years)
 - **Browser mining built-in** — the portal mines automatically while the Mining tab is open
 - **Standalone miner** — `PQBMiner.exe` (PyInstaller build of `pqbit/miner.py`, multithreaded)
 
@@ -48,7 +48,7 @@ No elliptic curves. No RSA. No classical fallback. If secp256k1 or P-256 breaks 
 |---|---|
 | Max supply | **1,000,000,000 PQB** |
 | Decimals | 12 (1 PQB = 10¹² base units) |
-| Emission | 1 PQB / 3s epoch, halving schedule |
+| Emission | 1 PQB / 3s epoch, flat (halvings disabled) |
 | Premine | 3,664,110 PQB (0.37%) — Qatoshi / Creator / Treasury / Pool |
 | Launch price | **$0.005 / PQB** |
 | RHD | $5 Rhodium voucher, redeemable for $5 of PQB |
