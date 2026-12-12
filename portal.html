@@ -2183,7 +2183,7 @@ async function btcQuote(){
     const btcUsd=state.btcRate&&state.btcRate.btc_usd;
     out.innerHTML=`<div class="kv" style="padding:3px 0"><span class="k">You send</span><span class="v">${(sat/1e8).toFixed(8)} BTC${btcUsd?' ≈ $'+(sat/1e8*btcUsd).toFixed(2):''}</span></div>
       <div class="kv" style="padding:3px 0"><span class="k">You receive</span><span class="v" style="color:var(--green)">${Number(q.pqb).toFixed(6)} PQB</span></div>
-      <div style="font-size:10.5px;color:var(--text-faint);margin-top:4px">Rate: live BTC/USD × $${Number(state.rate&&state.rate.pqb_usd||0.005).toFixed(5)}/PQB · credited after ${(state.btcDeposit&&state.btcDeposit.confirmations)||2} confirmations</div>`;
+      <div style="font-size:10.5px;color:var(--text-faint);margin-top:4px">Rate: live BTC/USD × $${Number(state.rate&&state.rate.pqb_usd||0.005).toFixed(5)}/PQB · credited after ${esc(String((state.btcDeposit&&state.btcDeposit.confirmations)||2))} confirmations</div>`;
     $('btcInstructions').style.display='block';
     $('btcIntentBox').style.display='block';
     state._btcSats=sat;

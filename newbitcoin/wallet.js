@@ -197,7 +197,10 @@ async function sendTransaction(app) {
         }
         if (sum < need) throw new Error('insufficient PQB balance');
 
-        const fee = minFee + feePerOut;
+        // fee covers up to 2 outputs (payment + change); if change ends
+        // up <= 0 the single-output tx simply overpays by < feePerOut —
+// still consensus-valid, matching portal.html behavior
+        const fee = minFee + feePerOut * 2n;
         const change = sum - sendAmt - fee;
         // amounts stay STRINGS — >2^53 base units can't be JSON numbers;
         // chain coerces for validation, keeps strings in signed payload
