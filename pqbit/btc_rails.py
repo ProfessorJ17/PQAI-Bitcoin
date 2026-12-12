@@ -220,14 +220,22 @@ def create_intent(db, uid: str, addr: str, satoshis: int) -> dict:
     if open_cnt and open_cnt["c"] >= INTENT_MAX_OPEN:
         return {"ok": False,
                 "error": f"too many open intents (max {INTENT_MAX_OPEN})"}
+    import secrets
     import uuid
     iid = uuid.uuid4().hex
     now = int(time.time())
+    # Unique-amount matching: bare exact-amount intents are snipable —
+    # anyone sending the same round sat value to the treasury would be
+    # credited to THIS intent. Nudge the target by an unpredictable
+    # 1-997 sat dust offset so collisions are cryptographically unlikely;
+    # the user is told to send the adjusted amount (memo path unaffected).
+    target = satoshis + secrets.randbelow(997) + 1
     db.execute(
         "INSERT INTO btc_intents(id,uid,pqb_addr,satoshis,status,"
         "created_ts,expires_ts) VALUES(?,?,?,'open',?,?)",
-        (iid, uid, addr, satoshis, now, now + INTENT_TTL_SECONDS))
-    return {"ok": True, "id": iid, "satoshis": satoshis,
+        (iid, uid, addr, target, now, now + INTENT_TTL_SECONDS))
+    return {"ok": True, "id": iid, "satoshis": target,
+            "requested_satoshis": satoshis,
             "expires_in": INTENT_TTL_SECONDS,
             "treasury": treasury_address(db)}
 

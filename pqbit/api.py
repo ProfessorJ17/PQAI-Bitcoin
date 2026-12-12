@@ -649,6 +649,7 @@ def pqb_checkout():
 
 
 @bp.get("/rhd/info")
+@auth.optional_token
 def rhd_info():
     """Burn address + redemption mode + caller's credit balance."""
     db = _db()
@@ -702,6 +703,10 @@ def market_listings():
     """
     asset  = request.args.get("asset")
     status = request.args.get("status", "open")
+    # public browse is for completed market states only — 'funding' /
+    # 'reserved' listings expose seller addresses + amounts mid-flight
+    if status not in ("open", "sold"):
+        status = "open"
     try:
         limit  = min(int(request.args.get("limit",  50)), 200)
         offset = max(0, int(request.args.get("offset", 0)))
@@ -990,8 +995,16 @@ def admin_audit():
 @auth.require_admin
 def admin_freeze():
     body = request.get_json(force=True)
-    return jsonify(admin.freeze_address(
-        _db(), g.uid, body.get("address"), bool(body.get("frozen"))))
+    addr = body.get("address", "")
+    if not crypto.is_address(addr):
+        return jsonify({"ok": False, "error": "bad address"}), 400
+    # strict bool: the string "false" must NOT freeze (bool("false")==True)
+    frozen = body.get("frozen")
+    if isinstance(frozen, str):
+        frozen = frozen.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        frozen = bool(frozen)
+    return jsonify(admin.freeze_address(_db(), g.uid, addr, frozen))
 
 
 @bp.post("/admin/btc_treasury")
@@ -1030,12 +1043,18 @@ def admin_send():
 def admin_payout():
     """Legacy alias: pays out of the Treasury wallet via a real signed tx."""
     body = request.get_json(force=True)
-    amount = int(body.get("amount", 0))
+    try:
+        amount = int(body.get("amount", 0))
+    except Exception:
+        return jsonify({"ok": False, "error": "bad amount"}), 400
     # amount may be whole coins or raw — accept 'coin' field too
     if body.get("coin") is not None:
-        from decimal import Decimal
-        amount = int((Decimal(str(body["coin"]))
-                      * Decimal(config.COIN)).to_integral_value())
+        from decimal import Decimal, InvalidOperation
+        try:
+            amount = int((Decimal(str(body["coin"]))
+                          * Decimal(config.COIN)).to_integral_value())
+        except (InvalidOperation, ValueError):
+            return jsonify({"ok": False, "error": "bad coin amount"}), 400
     res = admin_send.send(_db(), _chain(), "Treasury", body.get("address", ""),
                           amount, body.get("asset", "PQB"))
     if res.get("ok"):

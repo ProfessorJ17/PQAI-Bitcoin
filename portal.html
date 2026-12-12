@@ -2185,7 +2185,9 @@ async function btcRegisterIntent(){
   try{
     const r=await api('/btc/intent',{method:'POST',body:{satoshis:sat}});
     if(!r.ok)throw new Error(r.error||'failed');
-    st.innerHTML=`<span style="color:var(--green)">✓ Match registered for ${sat.toLocaleString()} sats — send exactly that amount within the hour, no memo needed.</span>`;
+    const sendSat=r.satoshis||sat;
+    state._btcIntentSats=sendSat;
+    st.innerHTML=`<span style="color:var(--green)">✓ Match registered — send EXACTLY <b>${Number(sendSat).toLocaleString()} sats</b> to the treasury address within the hour (the odd-satoshis amount prevents mismatches). No memo needed.</span>`;
     toast('BTC match registered','success');
     btcPollIntents();
   }catch(e){st.innerHTML=`<span style="color:var(--red)">${esc(e.message)}</span>`;}

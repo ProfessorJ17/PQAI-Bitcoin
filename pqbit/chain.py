@@ -631,19 +631,33 @@ class Chain:
             carry = int(self.db.get_meta("carry"))
             fees = int(self.db.get_meta("fee_pool"))
             n = last_empty - cursor
-            # emission may differ per epoch only via halvings/cap — evaluate
-            # per epoch but without touching the DB writes
-            for i, ep in enumerate(range(cursor + 1, last_empty + 1)):
-                r = config.GENESIS_REWARD
-                halvings = ep // config.HALVING_INTERVAL_EPOCHS
-                if halvings < 60:
-                    r >>= halvings
-                issued = int(self.db.get_meta("issued"))
-                if issued >= config.MAX_MONEY:
-                    r = admin.get_int_param(self.db, "tail_emission_per_epoch")
-                else:
-                    r = min(r, config.MAX_MONEY - issued)
-                carry += r + (fees if i == 0 else 0)
+            # emission may differ per epoch only via halvings/cap.
+            # issued/tail-emission cannot change during a share-less run
+            # (no payouts happen), so read them ONCE — a node catching
+            # up after months offline would otherwise run one SQL query
+            # per skipped epoch (~10M queries for a year of downtime).
+            # Semantics must match _reward_for_epoch exactly.
+            issued = int(self.db.get_meta("issued"))
+            if issued >= config.MAX_MONEY:
+                # post-cap: constant tail emission for every skipped epoch
+                tail = admin.get_int_param(
+                    self.db, "tail_emission_per_epoch")
+                carry += tail * n + fees
+            else:
+                room = config.MAX_MONEY - issued
+                halv = config.HALVING_INTERVAL_EPOCHS
+                # reward is constant within each halving epoch — cache by
+                # halvings index so a million-epoch skip is ~60 lookups
+                r_cache = {}
+                for ep in range(cursor + 1, last_empty + 1):
+                    h = ep // halv
+                    if h not in r_cache:
+                        r = config.GENESIS_REWARD
+                        if h < 60:
+                            r >>= h
+                        r_cache[h] = min(r, room)
+                    carry += r_cache[h] \
+                        + (fees if ep == cursor + 1 else 0)
             self.db.set_meta("carry", str(carry))
             self.db.set_meta("fee_pool", "0")
             self.db.set_meta("epoch_cursor", str(last_empty))

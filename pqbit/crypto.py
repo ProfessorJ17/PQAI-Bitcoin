@@ -201,9 +201,15 @@ def is_address(addr: str) -> bool:
     if not isinstance(addr, str):
         return False
     for p in (config.ADDRESS_PREFIX, config.LEGACY_PREFIX):
-        if addr.startswith(p) and len(addr) > len(p) + 25 \
-                and b58check_decode(addr[len(p):]) is not None:
-            return True
+        # loose length pre-filter only — the payload-length check below
+        # is authoritative (leading-zero digests encode shorter)
+        if addr.startswith(p) and len(addr) > len(p) + 10:
+            payload = b58check_decode(addr[len(p):])
+            # payload must be exactly the 20-byte address digest —
+            # a shorter/longer payload would pass checksum+length
+            # checks but could never be produced by address_from_pubkey
+            if payload is not None and len(payload) == 20:
+                return True
     return False
 
 
@@ -247,20 +253,33 @@ def kem_decaps(dk: bytes, ct: bytes) -> bytes:
     return KEM.decaps(dk, ct)
 
 
+def _secret_xor(key: bytes, data: bytes) -> bytes:
+    stream = h3(key + b"\x00") + h3(key + b"\x01") + h3(key + b"\x02")
+    return bytes(a ^ b for a, b in zip(
+        data, (stream * (len(data) // 96 + 1))[:len(data)]))
+
+
 def encrypt_secret(pubkey_ek_hex: str, secret_hex: str) -> dict:
-    """Encrypt a wallet secret key to a ML-KEM public key (PQ-safe at rest)."""
+    """Encrypt a wallet secret key to a ML-KEM public key (PQ-safe at rest).
+    v2 adds an HMAC-style tag: the XOR stream alone is malleable — a
+    tampered blob would decrypt to silent garbage (potentially a subtly
+    wrong key). The tag is keyed by the ML-KEM shared secret, so only the
+    holder of the decapsulation key can produce a valid one."""
     ss, ct = kem_encaps(bytes.fromhex(pubkey_ek_hex))
     key = h3(ss + b"pqbit-wallet")            # 32B stream key
     data = bytes.fromhex(secret_hex)
-    stream = h3(key + b"\x00") + h3(key + b"\x01") + h3(key + b"\x02")
-    ct_data = bytes(a ^ b for a, b in zip(data, (stream * (len(data) // 96 + 1))[:len(data)]))
-    return {"kem_ct": ct.hex(), "blob": ct_data.hex(), "kdf": "sha3-256/xor-stream-v1"}
+    ct_data = _secret_xor(key, data)
+    mac = h3(key + b"pqbit-mac-v2" + ct_data).hex()
+    return {"kem_ct": ct.hex(), "blob": ct_data.hex(), "mac": mac,
+            "kdf": "sha3-256/xor-stream-v2"}
 
 
 def decrypt_secret(dk_hex: str, blob: dict) -> str:
     ss = kem_decaps(bytes.fromhex(dk_hex), bytes.fromhex(blob["kem_ct"]))
     key = h3(ss + b"pqbit-wallet")
     data = bytes.fromhex(blob["blob"])
-    stream = h3(key + b"\x00") + h3(key + b"\x01") + h3(key + b"\x02")
-    pt = bytes(a ^ b for a, b in zip(data, (stream * (len(data) // 96 + 1))[:len(data)]))
-    return pt.hex()
+    if blob.get("mac"):
+        expect = h3(key + b"pqbit-mac-v2" + data).hex()
+        if not hmac.compare_digest(expect, str(blob["mac"])):
+            raise ValueError("wallet blob failed integrity check")
+    return _secret_xor(key, data).hex()
