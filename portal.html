@@ -1354,13 +1354,13 @@ window.addEventListener('DOMContentLoaded',()=>{
 
   // Always run ticker (public)
   refreshTicker();setInterval(refreshTicker,10000);
-  // Live epoch console: re-render mining tab every 3s while it's visible
+  // Live epoch console: re-render mining tab every 30s while it's visible
   let _miningBusy=false;
   setInterval(async()=>{
     const p=$('pane-mining');
     if(!p||!p.classList.contains('active')||_miningBusy)return;
-    _miningBusy=true;try{await loadMining();}finally{_miningBusy=false;}
-  },3000);
+    _miningBusy=true;try{await loadMining(true);}finally{_miningBusy=false;}
+  },30000);
   loadCaps();
 
   // Auth state: restore session only if user was ALREADY signed in
@@ -2016,9 +2016,11 @@ if($('restoreWalletBtn'))$('restoreWalletBtn').addEventListener('click',()=>open
 if($('msigCreateBtn'))$('msigCreateBtn').addEventListener('click',createMsig);
 
 // ── Mining tab ───────────────────────────────────────────────────────
-async function loadMining(){
-  $('epochConsole').innerHTML='<div style="font-family:var(--font-d);font-weight:700;font-size:16px;color:var(--green);margin-bottom:12px">⛏️ Epoch Console</div><div class="skel skel-card"></div>';
-  $('epochHistory').innerHTML='<tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">Loading…</td></tr>';
+async function loadMining(silent){
+  if(!silent){
+    $('epochConsole').innerHTML='<div style="font-family:var(--font-d);font-weight:700;font-size:16px;color:var(--green);margin-bottom:12px">⛏️ Epoch Console</div><div class="skel skel-card"></div>';
+    $('epochHistory').innerHTML='<tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">Loading…</td></tr>';
+  }
   try{
     const[mstats,epoch,stats]=await Promise.all([
       api('/mining/stats'),api('/epochs/current'),pubGet('/chain/stats'),

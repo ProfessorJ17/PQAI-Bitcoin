@@ -71,7 +71,7 @@ def worker(api, miner, tid, stats, stop):
                 if nonce % 200_000 == 0:
                     # epoch may have rolled — refresh
                     cur = _get(api, "/api/pqbit/epochs/current")["epoch"]
-                    if cur != ep:
+                    if cur != epoch:
                         break
         except Exception:
             time.sleep(2)
