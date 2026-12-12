@@ -104,7 +104,8 @@
 <script>
 const LS_API = 'pqb_api_origin';
 const DEFAULT_ORIGIN = 'https://pqb.caimeo-ai.online';
-const API = localStorage.getItem(LS_API) || (location.hostname.endsWith('github.io')
+const _lsApi = localStorage.getItem(LS_API) || '';
+const API = (_lsApi.startsWith('http://') || _lsApi.startsWith('https://') ? _lsApi : '') || (location.hostname.endsWith('github.io')
   ? DEFAULT_ORIGIN
   : location.origin);
 const BASE = API + '/api/pqbit';
@@ -119,7 +120,11 @@ async function j(url) {
 const fmt = n => n == null ? '—' : Number(n).toLocaleString(undefined, {maximumFractionDigits: 8});
 const ts = ms => ms ? new Date(ms).toLocaleString() : '—';
 const short = (s, n=14) => s && s.length > n ? s.slice(0,n)+'…' : (s||'—');
-const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// esc() is HTML-context only — inside onclick="f('${...}')" the browser
+// decodes &#39; back to ' before JS runs; jsq() escapes for the JS string
+// literal first, then HTML-escapes for the attribute.
+const jsq = s => esc(String(s??'').replace(/\\/g,'\\\\').replace(/'/g,"\\'"));
 
 async function loadStats() {
   try {
@@ -157,9 +162,9 @@ async function loadBlocks() {
     const blocks = d.blocks || d;
     el.innerHTML = `<table><thead><tr><th>Height</th><th>Hash</th><th>Epoch</th><th>Reward (PQB)</th><th>Txs</th><th>Time</th></tr></thead><tbody>` +
       blocks.map(b => `<tr>
-        <td><a href="#" onclick="showBlock(${b.height});return false">${b.height}</a></td>
-        <td class="mono"><a href="#" onclick="showBlock(${b.height});return false" title="${esc(b.hash)}">${short(b.hash,18)}</a></td>
-        <td>${fmt(b.epoch)}</td><td>${fmt(b.reward)}</td><td>${b.txCount ?? '—'}</td><td>${ts(b.timestamp)}</td>
+        <td><a href="#" onclick="showBlock(${Number(b.height)});return false">${esc(b.height)}</a></td>
+        <td class="mono"><a href="#" onclick="showBlock(${Number(b.height)});return false" title="${esc(b.hash)}">${esc(short(b.hash,18))}</a></td>
+        <td>${fmt(b.epoch)}</td><td>${fmt(b.reward)}</td><td>${esc(b.txCount ?? '—')}</td><td>${ts(b.timestamp)}</td>
       </tr>`).join('') + `</tbody></table>`;
   } catch(e) { el.innerHTML = `<div class="empty">Failed to load blocks: ${esc(e.message)}</div>`; }
 }
@@ -171,7 +176,7 @@ async function loadTxs() {
     const txs = d.txs || d.transactions || d;
     el.innerHTML = `<table><thead><tr><th>Txid</th><th>Height</th><th>Amount (PQB)</th><th>Time</th></tr></thead><tbody>` +
       (Array.isArray(txs) ? txs : []).map(t => `<tr>
-        <td class="mono"><a href="#" onclick="showTx('${esc(t.hash||t.txid)}');return false" title="${esc(t.hash||t.txid)}">${short(t.hash||t.txid,20)}</a></td>
+        <td class="mono"><a href="#" onclick="showTx('${jsq(t.hash||t.txid)}');return false" title="${esc(t.hash||t.txid)}">${esc(short(t.hash||t.txid,20))}</a></td>
         <td>${fmt(t.height)}</td><td>${fmt(t.amount)}</td><td>${ts(t.timestamp)}</td>
       </tr>`).join('') + `</tbody></table>`;
   } catch(e) { el.innerHTML = `<div class="empty">Failed to load transactions: ${esc(e.message)}</div>`; }
@@ -209,12 +214,12 @@ async function showBlock(height) {
     const d = await j(COMPAT + '/chain/blocks?limit=100');
     const b = (d.blocks||d).find(x => x.height === height);
     if (!b) { el.innerHTML = '<div class="empty">Block not in latest 100</div>'; return; }
-    el.innerHTML = `<div class="detail"><h3>Block ${height}</h3>
+    el.innerHTML = `<div class="detail"><h3>Block ${esc(height)}</h3>
       <div class="kv">
         <span class="k">Hash</span><span class="v">${esc(b.hash)}</span>
         <span class="k">Epoch</span><span class="v">${fmt(b.epoch)}</span>
         <span class="k">Reward</span><span class="v">${fmt(b.reward)} PQB</span>
-        <span class="k">Transactions</span><span class="v">${b.txCount ?? '—'}</span>
+        <span class="k">Transactions</span><span class="v">${esc(b.txCount ?? '—')}</span>
         <span class="k">Timestamp</span><span class="v">${ts(b.timestamp)}</span>
       </div></div>`;
   } catch(e) { el.innerHTML = `<div class="empty">Failed: ${esc(e.message)}</div>`; }

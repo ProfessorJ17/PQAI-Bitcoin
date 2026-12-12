@@ -954,7 +954,11 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
 const LS_API = 'pqb_api_origin';
 const IS_STATIC = /(^|\.)github\.io$/i.test(location.hostname);
 const DEFAULT_ORIGIN = 'https://pqb.caimeo-ai.online';
-const API_ORIGIN = localStorage.getItem(LS_API) || (IS_STATIC
+// LS_API is user-settable — only honor http(s) origins so a poisoned
+// value can't turn portal links/API calls into javascript: URLs
+const _lsApi = localStorage.getItem(LS_API) || '';
+const API_ORIGIN = (_lsApi.startsWith('http://') || _lsApi.startsWith('https://') ? _lsApi : '')
+  || (IS_STATIC
   ? DEFAULT_ORIGIN
   : (location.origin && location.origin !== 'null' ? location.origin : DEFAULT_ORIGIN));
 const API = API_ORIGIN + '/api/pqbit';
@@ -999,6 +1003,11 @@ function strToBytes(s){return new TextEncoder().encode(s);}
 // ── Small utils ──────────────────────────────────────────────────────
 const $=id=>document.getElementById(id);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+// esc() is HTML-context only — inside onclick="f('${...}')" the browser
+// HTML-decodes &#39; back to ' BEFORE the JS runs, so a quote in the value
+// breaks out of the string literal = XSS. jsq() escapes for the JS string
+// literal first, then HTML-escapes for the attribute.
+function jsq(s){return esc(String(s??'').replace(/\\/g,'\\\\').replace(/'/g,"\\'"));}
 function toast(msg,type='info',ms=4000){
   const t=document.createElement('div');t.className='toast '+type;
   const icon=type==='success'?'✓':type==='error'?'✕':'ℹ';
@@ -1288,6 +1297,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   });
   $('saveNodeBtn').addEventListener('click',()=>{
     const val = $('nodeApiInput').value.trim().replace(/\/+$/,'');
+    if(val && !/^https?:\/\//i.test(val)){toast('API origin must start with http:// or https://','error');return;}
     if(val){ localStorage.setItem(LS_API, val); location.reload(); }
   });
   $('resetNodeBtn').addEventListener('click',()=>{
@@ -1513,7 +1523,7 @@ async function loadDashTxs(){
     const txs=Array.isArray(r)?r:(r&&r.txs)||[];
     if(!txs.length){$('dashTxs').innerHTML='<tr><td colspan="3" style="color:var(--text-faint);padding:11px 14px">No transactions yet</td></tr>';return;}
     $('dashTxs').innerHTML=txs.slice(0,5).map(tx=>`<tr>
-      <td><a class="txlink mono trunc" href="#" onclick="openTxDrawer('${esc(tx.hash||tx.txid)}');return false" title="${esc(tx.hash||tx.txid)}" style="display:inline-block;max-width:160px">${esc(truncHash(tx.hash||tx.txid))}</a></td>
+      <td><a class="txlink mono trunc" href="#" onclick="openTxDrawer('${jsq(tx.hash||tx.txid)}');return false" title="${esc(tx.hash||tx.txid)}" style="display:inline-block;max-width:160px">${esc(truncHash(tx.hash||tx.txid))}</a></td>
       <td style="color:var(--green)">${esc(typeof tx.amount==='number'?tx.amount.toFixed(6):unitsToCoin(String(tx.amount||0)))}</td>
       <td>${esc(fmtTime(tx.timestamp))}</td></tr>`).join('');
   }catch(e){$('dashTxs').innerHTML='<tr><td colspan="3" style="color:var(--red);padding:11px 14px">'+esc(e.message)+'</td></tr>';}
@@ -1561,7 +1571,7 @@ function renderWalletImpl(){
   }
   $('addrList').innerHTML=`
     <div class="addr-row"><span class="a-label">PQB</span><span class="a-val">${esc(w.address)}</span>
-      <button class="icon-btn" onclick="copyText('${esc(w.address)}','Address')" title="Copy">
+      <button class="icon-btn" onclick="copyText('${jsq(w.address)}','Address')" title="Copy">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
     <div class="addr-row"><span class="a-label" style="color:var(--orange)">RHD</span><span class="a-val" style="color:var(--orange-soft)">${esc(w.address)}</span>
       <span class="badge o" style="flex:none;font-size:10px">same addr · asset-tagged</span></div>
@@ -2089,7 +2099,7 @@ async function loadMarketplace(){
       if(rhd.burn_address){
         $('redeemBox').style.display='block';
         $('redeemLoading').style.display='none';
-        $('rhdInfoSub').innerHTML=`Send RHD to burn address <span class="mono" style="color:var(--orange-soft)">${esc(rhd.burn_address)}</span> ($${rhd.rhd_price_usd||5}/RHD → PQB), confirm on chain, then paste the burn txid below.`;
+        $('rhdInfoSub').innerHTML=`Send RHD to burn address <span class="mono" style="color:var(--orange-soft)">${esc(rhd.burn_address)}</span> ($${Number(rhd.rhd_price_usd||5)}/RHD → PQB), confirm on chain, then paste the burn txid below.`;
       }else{$('redeemLoading').textContent='Burn address not set.';}
     }
   }catch(e){if($('redeemLoading'))$('redeemLoading').textContent='Could not load RHD info.';}
@@ -2274,7 +2284,7 @@ if($('createListingForm'))$('createListingForm').addEventListener('submit',async
       ${funded?'':`<div style="margin-top:10px;padding:10px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--border);font-size:11.5px;line-height:1.7">
         Send <b style="color:var(--green)">${esc(Number(r.amount).toFixed(6))} ${esc(asset)}</b> to the escrow address to activate:<br>
         <span class="mono" style="color:var(--orange-soft);word-break:break-all">${esc(r.escrow_address||'')}</span><br>
-        <button class="btn btn-ghost btn-sm" style="margin-top:6px;padding:4px 10px;font-size:11px" onclick="copyText('${esc(r.escrow_address||'')}','Escrow address')">Copy address</button>
+        <button class="btn btn-ghost btn-sm" style="margin-top:6px;padding:4px 10px;font-size:11px" onclick="copyText('${jsq(r.escrow_address||'')}','Escrow address')">Copy address</button>
         <div style="color:var(--text-faint);margin-top:4px">Use Wallet → Send ${esc(asset)}. The listing goes live automatically once the deposit confirms. Cancelling before funding is free; after funding it refunds automatically.</div>
       </div>`}`;
     toast(funded?'Listing live':'Listing created — fund to activate',funded?'success':'info',6000);
@@ -2314,8 +2324,8 @@ async function loadP2PListings(){
         <td style="color:var(--green);font-family:var(--font-m)">$${esc(Number(l.seller_net_usd).toFixed(4))}</td>
         <td style="font-size:11px;color:var(--text-faint)">${esc(fmtTime(l.created_ts))}</td>
         <td>${isMine
-          ?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${esc(l.id)}')">Cancel</button>`
-          :`<button class="btn btn-green btn-sm" style="padding:5px 10px;font-size:11px" onclick="buyListing('${esc(l.id)}','${esc(l.asset)}','${esc(l.amount)}','${esc(l.price_usd)}')">Buy →</button>`
+          ?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${jsq(l.id)}')">Cancel</button>`
+          :`<button class="btn btn-green btn-sm" style="padding:5px 10px;font-size:11px" onclick="buyListing('${jsq(l.id)}','${jsq(l.asset)}','${jsq(l.amount)}','${jsq(l.price_usd)}')">Buy →</button>`
         }</td></tr>`;
     }).join('');
   }catch(e){$('p2pListingsBody').innerHTML=`<tr><td colspan="9" style="color:var(--red);padding:14px">${esc(e.message)}</td></tr>`;}
@@ -2336,7 +2346,7 @@ async function loadMyListings(){
       <td style="font-family:var(--font-m)">${esc(Number(l.amount_coin||0).toFixed(6))}${fundNote}</td>
       <td style="font-family:var(--font-m)">$${esc(Number(l.price_usd).toFixed(4))}</td>
       <td>${stBadge}</td>
-      <td>${(l.status==='funding'||l.status==='open')?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${esc(l.id)}')">Cancel</button>`:'—'}</td></tr>`;
+      <td>${(l.status==='funding'||l.status==='open')?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${jsq(l.id)}')">Cancel</button>`:'—'}</td></tr>`;
     }).join('');
   }catch(e){}
 }
@@ -2559,12 +2569,12 @@ async function loadMyTxs(){
       const dirColor=tx.type==='send'?'var(--orange)':'var(--green)';
       const id=tx.hash||tx.txid;
       return`<tr>
-        <td><a class="txlink mono" href="#" onclick="openTxDrawer('${esc(id)}');return false" title="${esc(id)}" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;display:inline-block">${esc(truncHash(id))}</a></td>
+        <td><a class="txlink mono" href="#" onclick="openTxDrawer('${jsq(id)}');return false" title="${esc(id)}" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;display:inline-block">${esc(truncHash(id))}</a></td>
         <td style="color:${dirColor}">${dir}</td>
         <td style="color:var(--green)">${esc(typeof tx.amount==='number'?tx.amount.toFixed(6):unitsToCoin(String(tx.amount||0)))}</td>
         <td>${esc(tx.height||'—')}</td>
         <td>${esc(fmtTime(tx.timestamp))}</td>
-        <td><button class="btn btn-ghost btn-sm" style="padding:4px 10px;font-size:11px" onclick="openTxDrawer('${esc(id)}')">Inspect</button></td></tr>`;
+        <td><button class="btn btn-ghost btn-sm" style="padding:4px 10px;font-size:11px" onclick="openTxDrawer('${jsq(id)}')">Inspect</button></td></tr>`;
     }).join('');
   }catch(e){$('txBody').innerHTML=`<tr><td colspan="6" style="color:var(--red);padding:11px 14px">${esc(e.message)}</td></tr>`;}
 }
@@ -2577,11 +2587,11 @@ async function loadChainTxs(){
     $('chainTxBody').innerHTML=txs.map(tx=>{
       const id=tx.hash||tx.txid;
       return`<tr>
-        <td><a class="txlink mono" href="#" onclick="openTxDrawer('${esc(id)}');return false" title="${esc(id)}" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;display:inline-block">${esc(truncHash(id))}</a></td>
+        <td><a class="txlink mono" href="#" onclick="openTxDrawer('${jsq(id)}');return false" title="${esc(id)}" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;display:inline-block">${esc(truncHash(id))}</a></td>
         <td style="color:var(--green)">${esc(typeof tx.amount==='number'?tx.amount.toFixed(6):unitsToCoin(String(tx.amount||0)))}</td>
         <td>${esc(tx.height||'—')}</td>
         <td>${esc(fmtTime(tx.timestamp))}</td>
-        <td><button class="btn btn-ghost btn-sm" style="padding:4px 10px;font-size:11px" onclick="openTxDrawer('${esc(id)}')">Inspect</button></td></tr>`;
+        <td><button class="btn btn-ghost btn-sm" style="padding:4px 10px;font-size:11px" onclick="openTxDrawer('${jsq(id)}')">Inspect</button></td></tr>`;
     }).join('');
   }catch(e){$('chainTxBody').innerHTML=`<tr><td colspan="5" style="color:var(--red);padding:11px 14px">${esc(e.message)}</td></tr>`;}
 }
@@ -2709,7 +2719,7 @@ async function explorerSearch(){
           <div style="color:var(--green);font-family:var(--font-m);font-size:11px;margin-bottom:8px">TRANSACTION FOUND</div>
           <div class="kv"><span class="k">TxID</span><span class="v" style="font-size:11px">${esc(q)}</span></div>
           <div class="kv"><span class="k">Height</span><span class="v">${esc(tx.height||tx.block_height||'mempool')}</span></div>
-          <button class="btn btn-purple btn-sm" onclick="openTxDrawer('${esc(q)}')" style="margin-top:10px">Inspect →</button></div>`;
+          <button class="btn btn-purple btn-sm" onclick="openTxDrawer('${jsq(q)}')" style="margin-top:10px">Inspect →</button></div>`;
       }
     }catch(e){}
   }

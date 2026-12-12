@@ -1,3 +1,8 @@
+// HTML/JS-context escaping for innerHTML sinks — escH for HTML text/attr
+// contexts, jsq for JS string literals inside event-handler attributes.
+function escH(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function jsq(s){return escH(String(s??'').replace(/\\/g,'\\\\').replace(/'/g,"\\'"));}
+
 // Global state management
 class QCoinApp {
     constructor() {
@@ -10,7 +15,8 @@ class QCoinApp {
         const LS_API = 'pqb_api_origin';
         const DEFAULT_ORIGIN = 'https://pqb.caimeo-ai.online';
         const isStaticHost = /(^|\.)github\.io$/.test(location.hostname);
-        const API_ORIGIN = localStorage.getItem(LS_API) || (isStaticHost
+        const _lsApi = localStorage.getItem(LS_API) || '';
+        const API_ORIGIN = (_lsApi.startsWith('http://') || _lsApi.startsWith('https://') ? _lsApi : '') || (isStaticHost
             ? DEFAULT_ORIGIN : window.location.origin);
         
         this.apiBase = (API_ORIGIN + '/api/pqbit/compat').replace(/\/+$/,'') ;
@@ -641,11 +647,11 @@ class QCoinApp {
             <div class="activity-item">
                 <div class="activity-icon">${this.getActivityIcon(activity.type)}</div>
                 <div class="activity-info">
-                    <div class="activity-title">${activity.title}</div>
-                    <div class="activity-time">${this.formatDate(activity.timestamp)}</div>
+                    <div class="activity-title">${escH(activity.title)}</div>
+                    <div class="activity-time">${escH(this.formatDate(activity.timestamp))}</div>
                 </div>
                 <div class="activity-amount ${activity.amount > 0 ? 'positive' : 'negative'}">
-                    ${activity.amount > 0 ? '+' : ''}${activity.amount} PQB
+                    ${activity.amount > 0 ? '+' : ''}${escH(activity.amount)} PQB
                 </div>
             </div>
         `).join('');
@@ -663,11 +669,11 @@ class QCoinApp {
                 return `
                 <div class="address-item">
                     <div class="address-info">
-                        <div class="address-label">${label}</div>
-                        <div class="address-hash">${wallet.address}</div>
+                        <div class="address-label">${escH(label)}</div>
+                        <div class="address-hash">${escH(wallet.address)}</div>
                     </div>
-                    <div class="address-balance">${wallet.balance || 0} PQB</div>
-                    <button class="copy-btn" onclick="app.copyToClipboard('${wallet.address}')" ${isQatoshi ? 'disabled' : ''}>Copy</button>
+                    <div class="address-balance">${escH(wallet.balance || 0)} PQB</div>
+                    <button class="copy-btn" onclick="app.copyToClipboard('${jsq(wallet.address)}')" ${isQatoshi ? 'disabled' : ''}>Copy</button>
                 </div>
             `}).join('');
         }
@@ -677,7 +683,7 @@ class QCoinApp {
             select.innerHTML = this.wallets.map((wallet, index) => {
                 const label = this.getWalletLabel(wallet.address);
                 if (label === 'QATOSHI') return '';
-                return `<option value="${wallet.address}">${label} (${wallet.balance || 0} PQB)</option>`;
+                return `<option value="${escH(wallet.address)}">${escH(label)} (${escH(wallet.balance || 0)} PQB)</option>`;
             }).join('');
         });
 
@@ -685,7 +691,7 @@ class QCoinApp {
             miningAddressSelect.innerHTML = this.wallets.map((wallet, index) => {
                 const label = this.getWalletLabel(wallet.address);
                 if (label === 'QATOSHI') return '';
-                return `<option value="${wallet.address}">${label} (${wallet.balance || 0} PQB)</option>`;
+                return `<option value="${escH(wallet.address)}">${escH(label)} (${escH(wallet.balance || 0)} PQB)</option>`;
             }).join('');
         }
     }
@@ -867,13 +873,13 @@ function updateBlocksList(blocks, isInitial) {
     const content = blocks.map(b => `
         <div class="qc-item">
             <div class="qc-item-header">
-                <span>Block #${b.height}</span>
-                <span class="qc-hash" title="${b.hash}">${b.hash.substring(0, 16)}...</span>
+                <span>Block #${escH(b.height)}</span>
+                <span class="qc-hash" title="${escH(b.hash)}">${escH(String(b.hash||'').substring(0, 16))}...</span>
             </div>
             <div class="qc-item-body">
-                <span>Reward: ${b.reward || 0} PQB</span>
-                <span>TXs: ${b.txCount || 0}</span>
-                <span>${new Date(b.timestamp).toLocaleTimeString()}</span>
+                <span>Reward: ${escH(b.reward || 0)} PQB</span>
+                <span>TXs: ${escH(b.txCount || 0)}</span>
+                <span>${escH(new Date(b.timestamp).toLocaleTimeString())}</span>
             </div>
         </div>
     `).join('');
@@ -893,12 +899,12 @@ function updateChainTxList(txs, isInitial) {
         return `
         <div class="qc-item">
             <div class="qc-item-header">
-                <span>${(tx.type || 'TX').toUpperCase()}</span>
-                <span class="qc-hash" title="${tx.hash}">${tx.hash.substring(0, 16)}...</span>
+                <span>${escH((tx.type || 'TX').toUpperCase())}</span>
+                <span class="qc-hash" title="${escH(tx.hash)}">${escH(String(tx.hash||'').substring(0, 16))}...</span>
             </div>
             <div class="qc-item-body">
-                <span>Amount: ${amount} PQB</span>
-                <span>${new Date(tx.timestamp).toLocaleTimeString()}</span>
+                <span>Amount: ${escH(amount)} PQB</span>
+                <span>${escH(new Date(tx.timestamp).toLocaleTimeString())}</span>
             </div>
         </div>
     `
