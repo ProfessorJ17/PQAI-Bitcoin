@@ -283,6 +283,8 @@ class Chain:
         h = self._share_hash(epoch, miner, nonce)
         valid = h < self._share_target()
         if valid:
+            # db._lock: the miner-cap COUNT and INSERT must be atomic —
+            # concurrent submits could otherwise both pass the cap check
             with self.db._lock:
                 # cap distinct miners per epoch — otherwise a botnet could
                 # split every pot into hundreds of thousands of dust
@@ -625,7 +627,13 @@ class Chain:
         # Gate on being the writer for the NEXT unsettled epoch: the
         # mempool check inside is local state, so non-writers must not run.
         try:
-            target = (now - self._genesis_ts()) // config.EPOCH_SECONDS - 1
+            # 2s gossip slack: a share submitted at an epoch's last
+            # instant may still be in flight to this node — skipping the
+            # epoch now would diverge from a peer that received it.
+            # Shares can't be submitted for past epochs, so the set is
+            # final once the window closes.
+            target = (now - 2 - self._genesis_ts()) \
+                // config.EPOCH_SECONDS - 1
             cursor = int(self.db.get_meta("epoch_cursor"))
             if mesh is None or mesh.writer_for_epoch(cursor + 1) \
                     == mesh.NODE_ID:
@@ -731,9 +739,12 @@ class Chain:
         self.db.set_meta("carry", "0")
         self.db.set_meta("fee_pool", "0")
 
+        # ORDER BY: the remainder unit goes to active[0] — without a
+        # deterministic order, competing mesh writers could split the
+        # pot differently and fork on a coin flip
         miners = self.db.query(
-            "SELECT miner, share_count FROM epoch_shares WHERE epoch_index=?",
-            (e,))
+            "SELECT miner, share_count FROM epoch_shares WHERE epoch_index=?"
+            " ORDER BY miner", (e,))
         active = [m["miner"] for m in miners]
         # Re-validate every candidate tx at block-production time and
         # enforce a consumed-input set across the block: admission-time
@@ -742,7 +753,7 @@ class Chain:
         # fails now, or double-spends an earlier tx in this same block,
         # is evicted — never confirmed.
         mempool_rows = self.db.query(
-            "SELECT txid,data_json FROM mempool ORDER BY ts LIMIT ?",
+            "SELECT txid,data_json FROM mempool ORDER BY ts, txid LIMIT ?",
             (config.MEMPOOL_TX_PER_BLOCK,))
         mempool = []
         consumed = set()
@@ -890,10 +901,19 @@ class Chain:
         threshold = admin.get_int_param(self.db, "payout_threshold") \
             or config.PAYOUT_THRESHOLD
         batch_due = (epoch_index % config.PAYOUT_BATCH_EPOCHS == 0)
-        if batch_due:
-            return self.db.query("SELECT * FROM pending_payouts")
+        # count-triggered full flush: pending rows accumulate across
+        # epochs and MAX_BLOCK_PAYOUTS bounds both payouts AND the
+        # committed meta list — flushing early keeps both under the cap
+        # (see PAYOUT_FLUSH_COUNT). Same economics as a batch flush,
+        # just sooner.
+        cnt = self.db.query_one(
+            "SELECT COUNT(*) c FROM pending_payouts")["c"]
+        if batch_due or cnt >= config.PAYOUT_FLUSH_COUNT:
+            return self.db.query(
+                "SELECT * FROM pending_payouts ORDER BY miner, asset")
         return self.db.query(
-            "SELECT * FROM pending_payouts WHERE amount>=?", (threshold,))
+            "SELECT * FROM pending_payouts WHERE amount>=?"
+            " ORDER BY miner, asset", (threshold,))
 
     def _produce_block(self, epoch_index, payouts, txs, extra=None,
                        pending_rows=None):

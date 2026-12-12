@@ -397,11 +397,14 @@ class Mesh:
             return (-1, 0, "")
 
     def best_peer(self):
-        """Peer whose advertised tip is canonically best, or None."""
+        """Peer whose advertised tip is canonically best, or None.
+        Only peers seen within MESH_ALIVE_SECONDS count — a dead peer's
+        last-known tip would otherwise keep winning 'best' and every
+        sync tick would waste timeouts pulling from a corpse."""
         best_url, best_key = None, None
         for url, rec in self.peers.items():
             st = rec["state"]
-            if not st or not st.get("ok"):
+            if not st or not st.get("ok") or not self.alive(rec):
                 continue
             key = self._tip_key(st)
             if best_key is None or key > best_key:

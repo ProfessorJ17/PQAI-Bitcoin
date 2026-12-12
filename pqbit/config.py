@@ -65,6 +65,13 @@ VAULT_PATH = os.path.join(DATA_DIR, "genesis_vault.json")  # LOCAL ONLY - never 
 # dust UTXOs when many miners share each epoch.
 PAYOUT_THRESHOLD = 1_000_000_000          # 0.001 PQB in base units
 PAYOUT_BATCH_EPOCHS = 1_440               # flush all pending every ~72 min
+# pending_payouts rows merge per (miner,asset) and accumulate until a
+# flush. MAX_BLOCK_PAYOUTS caps BOTH coinbase payouts and the committed
+# meta.pending_payouts list — if pending ever reached it, every block
+# would fail import validation and the chain would stall permanently.
+# Flush-all early at this count: worst case pending = (this-1) +
+# MAX_EPOCH_MINERS new rows per epoch, which must stay < MAX_BLOCK_PAYOUTS.
+PAYOUT_FLUSH_COUNT = 6_000
 
 # --- State pruning (node-hardware resilience) ---
 # Nodes only NEED the UTXO set + pending liabilities; full block/tx history
@@ -181,7 +188,7 @@ MAX_SIG_HEX = 20_000        # ML-DSA-87 sig ~9.2k hex chars; headroom for growth
 MAX_PUBKEY_HEX = 6_000      # ML-DSA-87 pk ~5.2k hex chars
 MAX_COSIGNERS_PER_INPUT = 16   # multisig: extra signer slots per input
 MAX_MINERS_PER_IP_PER_EPOCH = 3  # PoP share spam guard (per 3s epoch)
-MAX_EPOCH_MINERS = 10_000      # distinct miners per epoch — beyond this a
+MAX_EPOCH_MINERS = 2_000       # distinct miners per epoch — beyond this a
                                # botnet could dilute pots into UTXO-bloat
 MAX_MEMPOOL_TX = 10_000        # hard cap — txs confirm every settlement,
                                # so this only bounds hostile spam

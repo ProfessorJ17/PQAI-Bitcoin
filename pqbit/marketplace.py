@@ -414,9 +414,11 @@ def sync_escrow(db) -> dict:
     Idempotent: matched listings flip to 'open' so they never rematch.
     """
     esc_addr = escrow_address(db)
+    # bound the scan — the escrow address is permissionlessly depositable,
+    # so unbounded growth would slow every sync call (2 queries per UTXO)
     deposits = db.query(
         "SELECT txid,vout,amount,asset FROM utxos"
-        " WHERE owner=? AND spent=0", (esc_addr,))
+        " WHERE owner=? AND spent=0 LIMIT 5000", (esc_addr,))
     matched = 0
     for d in deposits:
         # who funded this escrow output? inputs of tx d.txid are marked
@@ -465,24 +467,43 @@ def cancel_listing(db, chain, seller_uid: str, listing_id: str) -> dict:
         return {"ok": False,
                 "error": f"cannot cancel — listing is '{row['status']}'"}
 
+    # Claim the cancellation FIRST with a CAS — if a buyer reserves
+    # concurrently, exactly one of us wins and the other sees the new
+    # status. Previously the escrow refund was sent BEFORE the status
+    # update and the update's rowcount was never checked: a reserve
+    # landing mid-refund left the listing 'reserved' with the seller
+    # already refunded — settle would then pay the buyer too, spending
+    # the escrow pool twice for one listing.
+    claimed = db.execute(
+        "UPDATE market_listings SET status='cancelled', updated_ts=?"
+        " WHERE id=? AND status IN ('funding','open')",
+        (_now(), listing_id))
+    if claimed.rowcount == 0:
+        return {"ok": False,
+                "error": "listing status changed — try again"}
+
     if row["status"] == "open" and row["escrow_txid"]:
-        # funded — return the escrowed coins first, from whichever
-        # vault actually holds this listing's deposit
+        # funded — return the escrowed coins, from whichever vault
+        # actually holds this listing's deposit
         ref = _escrow_send(db, chain, _escrow_addr_for(db, row),
                            row["seller_addr"], row["amount"], row["asset"])
         if not ref.get("ok"):
+            # refund failed — reopen so funds aren't stranded and the
+            # seller can retry (nothing else can claim a 'cancelled'
+            # row, so this revert can't race a reservation)
+            db.execute(
+                "UPDATE market_listings SET status='open', updated_ts=?"
+                " WHERE id=? AND status='cancelled'",
+                (_now(), listing_id))
             return {"ok": False,
                     "error": f"escrow refund failed: {ref.get('error')} — "
-                             "listing left open, try again or contact admin"}
+                             "listing restored to open, try again or "
+                             "contact admin"}
         db.execute(
             "INSERT INTO events(kind,ref,amount,ts) VALUES('escrow_refund',"
             "?,?,?)",
             (listing_id, row["amount"], _now()))
 
-    db.execute(
-        "UPDATE market_listings SET status='cancelled', updated_ts=?"
-        " WHERE id=? AND status IN ('funding','open')",
-        (_now(), listing_id))
     return {"ok": True, "id": listing_id, "status": "cancelled",
             "refunded": row["status"] == "open"}
 
@@ -613,7 +634,10 @@ def settle_sale(db, chain, listing_id: str,
         "SELECT * FROM market_listings WHERE id=?", (listing_id,))
     if not row:
         return {"ok": False, "error": "listing not found"}
-    if row["status"] not in ("reserved", "open"):
+    # only a 'reserved' listing has a buyer+session attached — an 'open'
+    # row has NULL buyer fields, so settling it would send escrowed
+    # coins to a NULL address (and retry-loop the webhook forever)
+    if row["status"] != "reserved":
         return {"ok": False,
                 "error": f"listing status is '{row['status']}' — cannot settle"}
     # the webhook must belong to the session that reserved this listing —

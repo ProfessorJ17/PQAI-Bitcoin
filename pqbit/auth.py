@@ -207,9 +207,14 @@ def require_admin_mofn(fn):
                             "error": "nonce store unavailable"}), 503
         nkey = "admin_nonce:" + crypto.h3(
             crypto.canonical({"u": g.uid, "n": nonce})).hex()
-        if db.get_setting(nkey):
+        # atomic claim — settings.key is the PK, so INSERT OR IGNORE
+        # serializes concurrent replays (a get-then-set pair could let
+        # two identical signed requests both through)
+        claim = db.execute(
+            "INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",
+            (nkey, str(g.uid)))
+        if claim.rowcount == 0:
             return jsonify({"ok": False,
                             "error": "admin_nonce already used"}), 409
-        db.set_setting(nkey, "1")
         return fn(*a, **kw)
     return wrapper

@@ -301,6 +301,20 @@ def p2p_snapshot():
     if not _node_ok():
         return jsonify({"ok": False, "error": "forbidden"}), 403
     db = _db()
+    # snapshot files are delete=False (must outlive the response) — sweep
+    # stale ones so repeated bootstraps can't fill the temp disk
+    try:
+        td = tempfile.gettempdir()
+        for f in os.listdir(td):
+            if f.startswith("tmp") and f.endswith(".db"):
+                p = os.path.join(td, f)
+                try:
+                    if time.time() - os.path.getmtime(p) > 600:
+                        os.unlink(p)
+                except OSError:
+                    pass
+    except OSError:
+        pass
     tmp = tempfile.NamedTemporaryFile(
         suffix=".db", delete=False, dir=tempfile.gettempdir())
     tmp.close()

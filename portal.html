@@ -1654,7 +1654,7 @@ async function refreshTicker(){
     if($('kpiPrice'))$('kpiPrice').innerHTML=`<span style="color:var(--purple-soft)">$${Number(p||0).toFixed(5)}</span>`;
     if($('kpiPriceFoot'))$('kpiPriceFoot').textContent=src;
     if($('pqbPriceBadge'))$('pqbPriceBadge').textContent='$'+Number(p||0).toFixed(5);
-    if($('pqbPriceDisplay'))$('pqbPriceDisplay').innerHTML=`$${Number(p||0).toFixed(5)} <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ PQB · ${src}</span>`;
+    if($('pqbPriceDisplay'))$('pqbPriceDisplay').innerHTML=`$${Number(p||0).toFixed(5)} <span style="font-size:13px;color:var(--text-faint);font-weight:400">/ PQB · ${esc(src)}</span>`;
   }
   if(mempool){const cnt=(mempool.txs||[]).length;$('tkMempool').textContent=cnt;}
 }

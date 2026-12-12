@@ -101,16 +101,21 @@ def main():
     # (key travels with the locked box). Store backup.key separately.
     items = []          # (src_path, arcname)
     _tmp_files = []
-    # .env is bundled FILTERED: PQBIT_ESCROW_*_SEED lines are stripped so
-    # a leaked backup can't yield escrow signing keys. The live node keeps
-    # them; restore requires the seeds recorded offline / as OS env vars.
+    # .env is bundled FILTERED: every PQBIT_*SEED* signing secret is
+    # stripped so a leaked backup can't yield key material that was
+    # deliberately kept off disk — escrow members (PQBIT_ESCROW_*_SEED),
+    # vault-multisig member B (PQBIT_<WALLET>_B_SEED), and M-of-N admin
+    # keys (PQBIT_ADMIN_*_SEED). Without this, .env + genesis_vault.json
+    # in one bundle silently defeats every multisig separation. The live
+    # node keeps them; restore requires the seeds recorded offline / as
+    # OS env vars.
     env_path = os.path.join(BASE, "pqbit", ".env")
     if os.path.exists(env_path):
         try:
             import re as _re
             raw = open(env_path, encoding="utf-8").read().splitlines(True)
             kept = [l for l in raw
-                    if not _re.match(r"\s*PQBIT_ESCROW_\w+_SEED\s*=", l)]
+                    if not _re.match(r"\s*PQBIT_\w*SEED\w*\s*=", l)]
             stripped = len(raw) - len(kept)
             fd, tmp = tempfile.mkstemp(suffix=".env",
                                        prefix="pqbit_env_")
@@ -119,7 +124,7 @@ def main():
             _tmp_files.append(tmp)
             items.append((tmp, ".env"))
             if stripped:
-                print(f"[backup] stripped {stripped} escrow seed line(s) "
+                print(f"[backup] stripped {stripped} seed line(s) "
                       "from .env copy — store seeds offline")
         except Exception as e:
             print(f"[backup] .env filter failed, skipping .env: {e}")
