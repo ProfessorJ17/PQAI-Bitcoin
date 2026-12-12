@@ -12,8 +12,8 @@
 <link rel="apple-touch-icon" href="newbitcoin/assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet">
-<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js" integrity="sha384-yuGdyIzzYtOBlBG6JOWn+Ey9kpq7HocusNuxEGyyohr1eEyXpeEyehIIXC/hznw4" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js" integrity="sha384-lI+CxEx/bCvWP1b0OK13j5HTrTZP7yf1xle8TVOFq2smz6KC1RChTarRV/RHP5PP" crossorigin="anonymous"></script>
 <script>
 const firebaseConfig={apiKey:"***REMOVED-ROTATED-KEY***",authDomain:"mainframe-e3b13.firebaseapp.com",projectId:"mainframe-e3b13",storageBucket:"mainframe-e3b13.firebasestorage.app",messagingSenderId:"85561924382",appId:"1:85561924382:web:5d5eddda04a466ec56870f"};
 function initFirebase() {
@@ -1739,7 +1739,7 @@ async function renderMsig(){
   if(!vaults.length){box.innerHTML='<div style="color:var(--text-faint);font-size:12px">No vaults yet.</div>';return;}
   box.innerHTML=vaults.map(v=>`
     <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px">
-      <div class="kv"><span class="k">${v.threshold}-of-${v.members.length} multisig</span><span class="v" style="font-size:10.5px">${esc(v.sigset||'ML-DSA-65')}</span></div>
+      <div class="kv"><span class="k">${Number(v.threshold)||0}-of-${v.members.length} multisig</span><span class="v" style="font-size:10.5px">${esc(v.sigset||'ML-DSA-65')}</span></div>
       <div class="kv"><span class="k">Address</span><span class="v mono" style="font-size:10.5px;word-break:break-all">${esc(v.address)}</span></div>
       <div class="kv"><span class="k">PQB balance</span><span class="v" id="msigBal-${esc(v.address.slice(-6))}" style="color:var(--green)">…</span></div>
       <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
@@ -1750,7 +1750,7 @@ async function renderMsig(){
       <div class="msig-sendform" data-v="${esc(v.address)}" style="display:none;margin-top:10px">
         <div class="field"><label>Recipient address</label><input class="mono msig-to" placeholder="PQB…"></div>
         <div class="field"><label>Amount (PQB)</label><input class="msig-amt" placeholder="0.00"></div>
-        <button class="btn btn-green btn-sm msig-go" data-v="${esc(v.address)}" style="width:100%">Sign ${v.threshold}-of-${v.members.length} &amp; broadcast</button>
+        <button class="btn btn-green btn-sm msig-go" data-v="${esc(v.address)}" style="width:100%">Sign ${Number(v.threshold)||0}-of-${v.members.length} &amp; broadcast</button>
         <div class="rbox msig-res"></div>
       </div>
     </div>`).join('');
@@ -2370,7 +2370,7 @@ async function buyListing(lid,asset,amount,price){
   try{
     const r=await api('/market/buy/'+lid,{method:'POST',body:{}});
     if(!r.ok)throw new Error(r.error||'failed');
-    if(r.checkoutUrl){location.href=r.checkoutUrl;return;}
+    if(r.checkoutUrl&&/^https:\/\//.test(r.checkoutUrl)){location.href=r.checkoutUrl;return;}
     throw new Error('no checkout URL');
   }catch(e){toast('Purchase failed: '+e.message,'error',6000);btn.disabled=false;btn.textContent='Buy →';}
 }
@@ -2381,7 +2381,7 @@ async function buyRHD(){
   try{
     const r=await api('/rhodium/checkout',{method:'POST',body:{quantity:qty}});
     if(!r.ok)throw new Error(r.error||'checkout failed');
-    if(r.checkoutUrl){location.href=r.checkoutUrl;return;}
+    if(r.checkoutUrl&&/^https:\/\//.test(r.checkoutUrl)){location.href=r.checkoutUrl;return;}
     if(r.paid_by==='credit'){toast('Covered by credit — RHD applied','success');loadWallet();return;}
     throw new Error('no checkout URL returned');
   }catch(e){toast('Checkout failed: '+e.message,'error',6000);}
@@ -2394,7 +2394,7 @@ async function buyPQB(){
   try{
     const r=await api('/pqb/checkout',{method:'POST',body:{usd}});
     if(!r.ok)throw new Error(r.error||'checkout failed');
-    if(r.checkoutUrl){location.href=r.checkoutUrl;return;}
+    if(r.checkoutUrl&&/^https:\/\//.test(r.checkoutUrl)){location.href=r.checkoutUrl;return;}
     if(r.paid_by==='credit'){toast(`Paid with credit — +${r.pqb} PQB sent`,'success');loadWallet();loadStats();return;}
     throw new Error('no checkout URL returned');
   }catch(e){toast('Checkout failed: '+e.message,'error',6000);}

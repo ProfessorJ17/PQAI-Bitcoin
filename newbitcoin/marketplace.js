@@ -66,7 +66,7 @@ class MarketplaceManager {
                     this.app.showLoading(false);
                     return;
                 }
-                if (data.checkoutUrl) {
+                if (data.checkoutUrl && /^https:\/\//.test(data.checkoutUrl)) {
                     window.location.href = data.checkoutUrl;
                     return;
                 }
