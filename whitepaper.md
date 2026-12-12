@@ -303,9 +303,13 @@ buyer pays gross USD via Stripe
 | Follower | `PQBIT_ROLE=follower` | Syncs from primary, read-only API |
 | Mesh node | `PQBIT_MESH=1` | Writer-lease failover, peer gossip, any-node sync |
 
-### 7.2 Mesh failover
+### 7.2 Mesh failover — epoch-derived writer lease
 
-In mesh mode, exactly one node holds the **writer lease** per epoch: the node with the lowest `NODE_ID` among nodes seen alive within `PQBIT_MESH_ALIVE` seconds (default 15s). When the writer goes down, the next-lowest live node takes over automatically within seconds. Returning nodes demote themselves and re-sync.
+In mesh mode, exactly one node holds the **writer lease** per epoch. The writer for epoch `e` is the `argmin` over eligible alive nodes of `SHA3-256(canonical({"e": e, "n": node_id}))` — a deterministic function of shared chain state, so every honest node computes the same winner regardless of peer-table ordering. The lease **rotates every epoch** (~3s); there is no persistent holder to capture.
+
+Eligibility is not claimed — it is **proven**. A node enters the candidate set only if it (a) advertises authorized writer pubkeys in `/p2p/state` and (b) attaches a fresh ML-DSA proof-of-possession per key (signature over `{"node", "e", "pk"}`). Because `WRITER_THRESHOLD` may require multiple signatures per block, a candidate must prove enough *distinct* keys to satisfy the threshold — a node that cannot produce a valid block can never win the lease and stall the chain. Liveness views may legitimately diverge; any resulting fork resolves by the deterministic canon ordering (height → epoch shares → block hash).
+
+Mining shares are gossiped to **every** writer-eligible peer (HMAC-authenticated under `PQBIT_MESH_SECRET`), so whichever node wins an epoch already holds the complete share set — the rotation cannot strand work on a non-winner. When the writer goes down, the next eligible argmin takes over automatically; returning nodes demote themselves and re-sync.
 
 ### 7.3 Conservation audit
 
@@ -326,7 +330,7 @@ Two deposit modes credit PQB at the `pqb_usd_price / btc_usd` oracle rate after 
 - **Memo mode** — send BTC to the Treasury address with `OP_RETURN: pqbc:<your-PQB-address>`
 - **Intent mode (memo-less)** — `POST /btc/intent {satoshis}` registers an exact-satoshis match bound to the caller's registered wallet. To prevent amount-sniping (an observer front-running a same-amount deposit), the matcher nudges each incoming output by a random +1..997-satoshi dust offset; only the registered exact amount matches. Intents expire after 1 hour.
 
-Prices: BTC/USD from CoinGecko (cached 30s), PQB/USD admin-set oracle. Deposit scanning is reorg-aware — credits roll back if the funding transaction is reorganized out.
+Prices: BTC/USD is a **median of six independent oracles** (CoinGecko, mempool.space, Kraken, CoinCap, Blockchain.info, CoinPaprika) with 8% outlier rejection and last-good fallback (cached 30s) — no single compromised or buggy feed can move the conversion rate. PQB/USD is the marketplace VWAP hard-floored at the admin oracle. Deposit scanning is reorg-aware — credits roll back if the funding transaction is reorganized out.
 
 ---
 
@@ -341,7 +345,10 @@ Prices: BTC/USD from CoinGecko (cached 30s), PQB/USD admin-set oracle. Deposit s
 | No nonce reuse | ML-DSA is deterministic |
 | No double-spend | UTXO model; validation + optimistic spend-marking + mempool insert in one locked transaction; re-validated at block production |
 | Supply conservation | Enforced at every block + publicly auditable (`/p2p/verify`, `Chain.verify_integrity`) |
-| No single point of auth failure | Firebase for identity only; ledger verifies everything |
+| No single point of auth failure | Ledger verifies everything; users can authenticate with **PQB key sessions** (`PQK1.*` HMAC tokens from ML-DSA challenge/response) — Firebase is optional plumbing, not a dependency of the money path |
+| Admin key compromise | Sensitive admin mutations require Firebase admin identity **plus** ≥`PQBIT_ADMIN_THRESHOLD` (default 2) distinct ML-DSA signatures over the request and a single-use nonce — one phished session or one leaked key is insufficient |
+| Vault-key compromise | Treasury/Pool/Creator/Qatoshi can be registered as **2-of-2 on-chain multisig**; the second member's secret is env-seeded and never touches `genesis_vault.json`, so a vault-file leak alone cannot move funds |
+| Public accountability | The admin audit log is publicly readable at `GET /audit` — every privileged change is timestamped and attributable |
 | Idempotent payments | Stripe session-ID deduplication in `webhook_processed` |
 | Forged-chain resistance | Writer-set ML-DSA signatures on blocks above `WRITER_SIG_FROM` (M-of-N threshold); settlement economics bounded and hash-committed |
 | Genesis pinning | `PQBIT_GENESIS_HASH` / local genesis hash prevents a malicious first peer from injecting a fake premine |
@@ -363,6 +370,7 @@ Prices: BTC/USD from CoinGecko (cached 30s), PQB/USD admin-set oracle. Deposit s
 | ✅ v1.2 | WASM client-side ML-DSA signing for seed wallets (`mldsa.mjs`); legacy expanded-key wallets remain server-assisted |
 | ✅ v1.3 | On-chain ML-DSA escrow: 2-of-2 multisig vault (EscrowA+EscrowB) locks listing deposits; settlement spends vault → buyer, cancel refunds seller; legacy vault deposits still settle |
 | ✅ v1.4 | SPV light clients: `/chain/headers` + `/tx/proof` merkle inclusion proofs; explorer "Light Client" tab verifies header linkage, ML-DSA producer signatures, and tx_root inclusion entirely in-browser (SHA3-256 + ML-DSA WASM) |
+| ✅ v1.5 | Decentralization hardening: epoch-derived writer lease with proof-of-possession eligibility; key-only login (`PQK1.*` sessions, Firebase optional); admin M-of-N authorization; Treasury/Pool vault multisig; median-of-N BTC oracle; public admin audit log |
 
 ---
 
@@ -378,7 +386,7 @@ Prices: BTC/USD from CoinGecko (cached 30s), PQB/USD admin-set oracle. Deposit s
 
 ### 11.3 Admin surface
 
-All admin routes require a Firebase `admin` custom claim or `role` (Firestore fallback). `make_admin.py` grants/revokes via unforgeable custom claims. Admin capabilities: whitelisted consensus params (`EDITABLE_PARAMS` — `share_target_bits`, fees, emission, pruning, preferred sigset), address freeze, BTC treasury, signed vault sends, writer-key management, metrics and audit log.
+All admin routes require a Firebase `admin` custom claim or `role` (Firestore fallback) — `make_admin.py` grants/revokes via unforgeable custom claims. Sensitive mutations (params, freeze, BTC treasury, vault sends, payouts, vault-multisig registration, writer-key generation) **additionally** require `require_admin_mofn`: ≥`PQBIT_ADMIN_THRESHOLD` (default 2) distinct ML-DSA signatures from pubkeys registered in `genesis_vault.json["admins"]` over `canonical({method, path, body})`, plus a single-use `admin_nonce`. Admin keys are created with `make_admin_keys.py` (prefer `--env-seed` so secrets stay off disk) and requests are signed with `admin_sign.py`. Genesis vault wallets (Treasury, Pool, Creator, Qatoshi) can be converted to 2-of-2 on-chain multisig spends via `/admin/vault_multisig` — member B's secret is env-seeded (`PQBIT_<WALLET>_B_SEED`). Read-only admin routes (params, metrics, audit, writers list) remain single-identity. Every mutation lands in `admin_audit`, publicly readable at `GET /audit`.
 
 ### 11.4 Deployment
 

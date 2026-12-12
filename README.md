@@ -87,7 +87,7 @@ Users can sell PQB or RHD to each other directly in the portal:
 - **BTC deposits** — send BTC to the treasury address:
   - *Memo mode:* `OP_RETURN pqbc:<your-PQB-address>`
   - *Intent mode (memo-less):* `POST /btc/intent {satoshis}` registers an exact-amount match for your wallet; deposits get a random +1..997 sat dust offset so amounts can't be sniped
-  - Credited after `BTC_CONFIRMATIONS_REQUIRED` (2) confirmations at the CoinGecko/mempool.space oracle rate
+  - Credited after `BTC_CONFIRMATIONS_REQUIRED` (2) confirmations at the oracle rate — BTC/USD is a **median of 6 sources** (CoinGecko, mempool.space, Kraken, CoinCap, Blockchain.info, CoinPaprika) with 8% outlier rejection and last-good fallback, so no single compromised feed can move the rate
 
 ---
 
@@ -102,7 +102,7 @@ Users can sell PQB or RHD to each other directly in the portal:
 | 💸 Transactions | Personal ledger, chain txs, TX inspector |
 | 🔎 Explorer | Universal search (tx/address), blocks table, P2P conservation verify |
 
-**Login:** Click "Sign in with Google" — the portal never auto-logs you in on cold load. Firebase Local persistence restores the session only after a prior explicit sign-in.
+**Login:** two options — **"Sign in with Google"** (Firebase; the portal never auto-logs you in on cold load) or **"Sign in with PQB key"** (challenge/response ML-DSA over a server nonce → 7-day `PQK1.*` session token — no Firebase, no email; the wallet address *is* the identity). Firebase Local persistence restores sessions only after a prior explicit sign-in.
 
 ---
 
@@ -115,20 +115,22 @@ pqbit/
 ├── db.py             # SQLite layer (WAL, per-DB singleton lock)
 ├── config.py         # All consensus knobs + env config
 ├── api.py            # REST: wallets, txs, mining, Stripe, BTC, marketplace, admin
-├── auth.py           # Firebase ID-token verify + admin claim/role
+├── auth.py           # Firebase + PQK1 key-session verify, admin claim/role, admin M-of-N
 ├── marketplace.py    # P2P listings, escrow CAS, bonding curve, 3.301% tax
 ├── compat.py         # legacy-shape endpoints backed by real chain data
 ├── redeem.py         # RHD burn → credit / on-chain payout (CAS + burn verify)
 ├── stripe_pay.py     # Stripe checkout + webhook (rhd / pqb / marketplace_buy)
-├── btc_rails.py      # BTC deposits → PQB (memo + intent matching, reorg-safe)
-├── admin.py          # params whitelist, freeze set, metrics, audit log
-├── admin_send.py     # genesis-vault signed sends (Treasury payouts, writers)
+├── btc_rails.py      # BTC deposits → PQB (memo + intent matching), median-of-N oracle
+├── admin.py          # params whitelist, freeze set, metrics, audit log, admin M-of-N
+├── admin_send.py     # genesis-vault signed sends (Treasury payouts, writers), vault multisig
 ├── hd.py             # BIP39 → PBKDF2 → ML-DSA HD derivation (DRBG-serialized)
-├── mesh.py           # peer gossip, writer lease, SSRF-guarded sync
+├── mesh.py           # peer gossip, epoch-derived writer lease (proof-of-possession), SSRF-guarded sync
 ├── p2p.py            # block/state/mempool replication + snapshot bootstrap
 ├── miner.py          # standalone multithreaded PoP miner (PQBMiner.exe)
 ├── envload.py        # dependency-free .env loader
-└── make_admin.py     # CLI: grant/revoke admin via Firebase custom claims
+├── make_admin.py     # CLI: grant/revoke admin via Firebase custom claims
+├── make_admin_keys.py# CLI: generate PQB admin authorization keys (vault['admins'])
+└── admin_sign.py     # CLI: sign admin API requests with admin keys -> admin_sigs
 
 portal.html           # single-file portal SPA (GitHub Pages index)
 newbitcoin/           # legacy SPA (app/wallet/marketplace/mining + pqcrypto.js, mldsa.mjs)
@@ -167,10 +169,18 @@ install-pqb-tunnel.bat# Cloudflare Tunnel service installer (Windows)
 | GET | `/market/stats` | Platform volume, tax revenue, open count |
 | GET | `/market/price` | Bonding-curve + VWAP market price |
 | GET | `/btc/deposit` | Treasury address + memo format |
-| GET | `/p2p/state` | Node ID, peers, writer lease |
+| GET | `/audit` | **Public** admin audit log (rate-limited, read-only) |
+| GET | `/p2p/state` | Node ID, peers, writer lease, writer-key proofs |
 | GET | `/p2p/verify` | Conservation audit across mesh |
 
-### Authenticated (Bearer Firebase ID token)
+### Auth challenge (no token required)
+| Method | Path | Description |
+|---|---|---|
+| POST | `/auth/challenge` | Issue single-use ML-DSA login challenge `{address}` |
+| POST | `/auth/login` | Verify signature → `PQK1.*` session token (7d) |
+| POST | `/auth/sign-challenge` | Signing oracle for legacy wallets (rate-limited) |
+
+### Authenticated (Bearer Firebase ID token **or** `PQK1.*` key-session token)
 | Method | Path | Description |
 |---|---|---|
 | POST | `/wallet/new` | Generate ML-DSA wallet (`sigset`, optional `seed_hex`) |
@@ -202,20 +212,22 @@ install-pqb-tunnel.bat# Cloudflare Tunnel service installer (Windows)
 |---|---|---|
 | POST | `/stripe/webhook` | Stripe events — HMAC-SHA256 verified, session-ID deduped |
 
-### Admin (`require_admin`: Firebase `admin` claim/role or Firestore `role`)
+### Admin (`require_admin` + `require_admin_mofn`: Firebase `admin` claim/role **and** ≥`PQBIT_ADMIN_THRESHOLD` (default 2) distinct ML-DSA signatures from `vault['admins']` keys over the request, plus a single-use `admin_nonce`)
 | Method | Path | Description |
 |---|---|---|
-| GET/POST | `/admin/params` | View/set whitelisted consensus params (`EDITABLE_PARAMS`) |
+| GET/POST | `/admin/params` | View/set whitelisted consensus params (`EDITABLE_PARAMS`) — POST is M-of-N |
 | GET | `/admin/metrics` | Chain + node metrics |
-| GET | `/admin/audit` | Admin action log |
-| POST | `/admin/freeze` | Freeze/unfreeze an address |
-| POST | `/admin/btc_treasury` | Set BTC deposit treasury address |
-| POST | `/admin/send` | Signed send from a genesis wallet |
-| POST | `/admin/payout` | Legacy alias of `/admin/send` |
+| GET | `/admin/audit` | Admin action log (also public at `/audit`) |
+| POST | `/admin/freeze` | Freeze/unfreeze an address — M-of-N |
+| POST | `/admin/btc_treasury` | Set BTC deposit treasury address — M-of-N |
+| POST | `/admin/send` | Signed send from a genesis wallet — M-of-N; vault wallets registered as multisig require both keys on-chain |
+| POST | `/admin/payout` | Legacy alias of `/admin/send` — M-of-N |
+| POST | `/admin/vault_multisig` | Convert Treasury/Pool/etc. to 2-of-2 spend in place — M-of-N |
 | GET | `/admin/writers` | Writer-key status vs authorized set |
-| POST | `/admin/writers/generate` | Generate + store a writer keypair |
+| POST | `/admin/writers/generate` | Generate + store a writer keypair — M-of-N |
 
-Grant admin: `python -m pqbit.make_admin --email you@example.com`
+Grant Firebase admin: `python -m pqbit.make_admin --email you@example.com`
+Create PQB admin keys: `python -m pqbit.make_admin_keys --name <you>` (use `--env-seed` + `PQBIT_ADMIN_<NAME>_SEED` to keep secrets off disk); sign requests with `python -m pqbit.admin_sign --name <you> --method POST --path /api/pqbit/admin/... --body '{...}'` — it emits `admin_nonce`+`admin_sigs` to merge into the body.
 
 Editable params (`EDITABLE_PARAMS`): `share_target_bits`, `min_tx_fee`, `fee_per_output`, `pqb_usd_price`, `rhd_price_usd`, `btc_confirmations`, `tail_emission_per_epoch`, `payout_threshold`, `prune_keep_blocks`, `official_reserve_pqb`, `official_reserve_rhd`, `preferred_sigset`.
 
@@ -237,6 +249,9 @@ python pqbit_node.py --verify                 # audit local chain, exit
 python pqbit_node.py --watch --miner PQB...   # run under watchdog
 # follower:  PQBIT_ROLE=follower PQBIT_PEERS=https://pqb.caimeo-ai.online
 # mesh:      PQBIT_MESH=1 PQBIT_PEERS=... PQBIT_NODE_ID=PQB-<unique>
+#            PQBIT_MESH_SECRET=<shared>   # authenticates share/tx relay (required for mesh)
+#            PQBIT_WRITER_PUBKEYS=<csv>    # authorized block-producer keys
+#            PQBIT_WRITER_THRESHOLD=2     # distinct sigs per block
 ```
 See `pqbit_node.env.example` for all knobs.
 
@@ -272,6 +287,11 @@ GCP/Linux alternative: `bash deploy/setup_vm.sh` → systemd `pqbit.service` + `
 - **Client-side signing for seed wallets** — mnemonic-derived keys sign in-browser via WASM ML-DSA; the seed never leaves the device. Legacy wallets use server-assisted `/wallet/sign` over TLS (documented v1 tradeoff; the chain verifies every signature regardless).
 - **No classical crypto in the money path** — Firebase/Stripe/TLS are identity and payment plumbing only; they cannot forge ledger transactions.
 - **Writer authentication** — blocks above `WRITER_SIG_FROM` require ML-DSA signature(s) from the authorized writer set (`PQBIT_WRITER_PUBKEYS`, `WRITER_THRESHOLD` M-of-N). Genesis hash is pinned (`PQBIT_GENESIS_HASH`) so a malicious first peer can't mint a fake premine.
+- **Epoch-derived writer lease** — in mesh mode the epoch writer is `argmin SHA3(epoch‖node_id)` over nodes that advertise authorized writer keys **and** prove possession with fresh ML-DSA signatures; eligibility requires enough distinct proven keys to satisfy `WRITER_THRESHOLD`, so a lease winner can always produce valid blocks. Shares gossip to all eligible peers so the winner holds the full share set.
+- **Admin M-of-N** — sensitive admin mutations need Firebase admin identity **plus** ≥`PQBIT_ADMIN_THRESHOLD` distinct ML-DSA signatures over the request and a single-use `admin_nonce`; a single phished Firebase session or one leaked key can't freeze addresses or move vault funds.
+- **Vault multisig** — Treasury/Pool/Creator/Qatoshi can be converted to 2-of-2 spends in place (`/admin/vault_multisig`); member B's secret is env-seeded (`PQBIT_<WALLET>_B_SEED`) so it never sits in `genesis_vault.json` — a vault-file leak alone can't move funds.
+- **Key-only sessions** — `PQK1.*` HMAC tokens (7-day TTL) issued by ML-DSA challenge/response; the session secret derives from the vault Node key or `PQBIT_SESSION_SECRET` and **fails closed** when neither exists.
+- **Mesh relay auth** — share/tx forwarding between nodes carries an HMAC under `PQBIT_MESH_SECRET`, so clients can't forge `_relay` to dodge per-IP miner caps.
 - **Mesh SSRF guard** — `peer_url_allowed` blocks loopback/link-local/metadata endpoints on outbound peer fetches.
 - **Proxy trust** — `CF-Connecting-IP`/`X-Forwarded-For` honored only from loopback or `PQBIT_TRUSTED_PROXIES` entries; never blanket-trusts private IPs (LAN clients can't forge headers to evade rate limits).
 - **Rate limits** — in-memory per-IP/per-UID sliding windows on shares, txs, sign, register, checkouts, redeems, BTC scans.
