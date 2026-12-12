@@ -409,6 +409,10 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
       <svg viewBox="0 0 24 24" width="17" height="17"><path fill="currentColor" d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/></svg>
       Sign in with Google
     </button>
+    <button class="btn btn-ghost" id="heroPqkBtn" style="font-size:15px;padding:13px 28px">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+      Sign in with PQB key
+    </button>
     <button class="btn btn-ghost" id="heroExploreBtn">Explore the chain →</button>
   </div>
   <p class="hero-note reveal d5">Firebase Auth · No passwords stored · ML-DSA · ML-KEM-768 · SHA3 (FIPS 202)</p>
@@ -1165,7 +1169,21 @@ const WL_MAP=new Map(WL.map((w,i)=>[w,i]));
 
 // ── Auth & API ───────────────────────────────────────────────────────
 let currentUser=null;
-async function idToken(){if(!currentUser)return null;return currentUser.getIdToken();}
+// PQB key-only session (no Firebase): {token,address} persisted; the
+// address IS the identity — works even if Firebase is unavailable.
+const LS_PQK='pqb_pqk_session';
+let pqkSession=null;
+try{pqkSession=JSON.parse(localStorage.getItem(LS_PQK)||'null');}catch(e){pqkSession=null;}
+function pqkUserObj(){
+  if(!pqkSession)return null;
+  const a=pqkSession.address;
+  return {__pqk:true,uid:'pqk:'+a,email:a,getIdToken:async()=>pqkSession.token};
+}
+async function idToken(){
+  if(currentUser&&currentUser.__pqk)return pqkSession?pqkSession.token:null;
+  if(!currentUser)return null;
+  return currentUser.getIdToken();
+}
 async function api(path,{method='GET',body,auth=true}={}){
   const h={'Content-Type':'application/json'};
   if(auth){const t=await idToken();if(t)h['Authorization']='Bearer '+t;}
@@ -1173,6 +1191,13 @@ async function api(path,{method='GET',body,auth=true}={}){
     const r=await fetch(API+path,{method,headers:h,body:body?JSON.stringify(body):undefined});
     let data=null;try{data=await r.json();}catch(e){}
     if(!r.ok||(data&&data.ok===false)){
+      // A 401 on a PQB-key session means the token expired/was revoked —
+      // clear it so the app doesn't sit broken until manual sign-out.
+      if(r.status===401&&currentUser&&currentUser.__pqk){
+        pqkSession=null;localStorage.removeItem(LS_PQK);
+        currentUser=null;exitApp();
+        toast('PQB session expired — sign in again','error',5000);
+      }
       const err=new Error((data&&(data.error||data.message))||('HTTP '+r.status));
       err.status=r.status;err.data=data;throw err;
     }
@@ -1418,6 +1443,7 @@ window.addEventListener('DOMContentLoaded',()=>{
 
   // hero
   if($('heroSignInBtn'))$('heroSignInBtn').addEventListener('click',signInGoogle);
+  if($('heroPqkBtn'))$('heroPqkBtn').addEventListener('click',signInPQB);
   if($('heroExploreBtn'))$('heroExploreBtn').addEventListener('click',()=>{
     $('dashboard').style.display='block';$('hero').style.display='none';
     switchTab('explorer');
@@ -1509,7 +1535,11 @@ window.addEventListener('DOMContentLoaded',()=>{
       currentUser=u;
       enterApp();
     } else {
-      exitApp();
+      // No Firebase session — a stored PQB key session still counts:
+      // the address is the identity, Firebase is optional.
+      const pqk=pqkUserObj();
+      if(pqk){currentUser=pqk;enterApp();}
+      else exitApp();
     }
   });
 });
@@ -1521,7 +1551,47 @@ function signInGoogle(){
     if(e.code!=='auth/popup-closed-by-user')toast('Sign-in failed: '+(e.message||e.code),'error',6000);
   }).finally(()=>{b.disabled=false;});
 }
-function signOut(){window.auth.signOut().catch(e=>toast('Sign-out error: '+e.message,'error'));}
+function signOut(){
+  pqkSession=null;localStorage.removeItem(LS_PQK);
+  window.auth.signOut().catch(e=>toast('Sign-out error: '+e.message,'error'));
+}
+
+// ── PQB key-only sign-in ─────────────────────────────────────────────
+// Prove ownership of a wallet address with an ML-DSA signature over a
+// server challenge — no Firebase, no email. Uses keys already stored
+// in the (encrypted) device vault; the vault must be unlocked first.
+async function signInPQB(){
+  const btn=$('heroPqkBtn')||$('pqkBtn');if(btn)btn.disabled=true;
+  try{
+    if(!await ensureVault())return;
+    const store=skStore();
+    const addrs=Object.keys(store);
+    if(!addrs.length){toast('No wallet keys on this device — create or restore a wallet first','error',6000);return;}
+    let addr=(state.wallet&&state.wallet.address&&store[state.wallet.address])
+      ?state.wallet.address:null;
+    if(!addr){
+      if(addrs.length===1)addr=addrs[0];
+      else{
+        addr=prompt('PQB address to sign in with (key must be on this device):',addrs[0]);
+        if(!addr)return;
+      }
+    }
+    const rec=skGet(addr);
+    if(!rec||!rec.seed){toast('No usable local key for '+addr+' — seed wallets only','error',6000);return;}
+    const sigset=rec.sigset||'ML-DSA-65';
+    const ch=await api('/auth/challenge',{method:'POST',body:{address:addr},auth:false});
+    const sig=await pqLocalSign(rec.seed,sigset,strToBytes(ch.message));
+    const res=await api('/auth/login',{method:'POST',auth:false,
+      body:{address:addr,nonce:ch.nonce,pubkey:rec.pk,sigset,sig}});
+    pqkSession={token:res.token,address:addr,exp:Date.now()+7*24*3600*1000};
+    localStorage.setItem(LS_PQK,JSON.stringify(pqkSession));
+    currentUser=pqkUserObj();
+    enterApp();
+    toast('Signed in with PQB key','success',2500);
+  }catch(e){
+    toast('PQB sign-in failed: '+(e.message||e),'error',6000);
+  }finally{if(btn)btn.disabled=false;}
+}
 
 function enterApp(){
   $('hero').style.display='none';

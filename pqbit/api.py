@@ -5,6 +5,7 @@ Ledger: chain object from app.config['pqb_chain']; db from app.config['pqb_db'].
 """
 import json
 import os
+import secrets
 import time
 from decimal import Decimal
 
@@ -32,17 +33,35 @@ def _event(kind, ref=None, amount=None):
         (kind, ref, amount, int(time.time())))
 
 
-def _follower_forward(path: str, payload: dict):
-    """Relay writes to the authoritative writer so they aren't stranded
-    in a replica's mempool. Mesh mode: target = current writer lease
-    holder (lowest live node_id). Legacy mode: followers -> PEERS."""
+def _user_addr(db, uid):
+    """uid -> wallet address. 'pqk:' sessions ARE the address (key-only
+    login); Firebase uids resolve via the user_addr setting."""
+    if uid and uid.startswith("pqk:"):
+        return uid[4:]
+    return db.get_setting(f"user_addr:{uid}")
+
+
+def _follower_forward(path: str, payload: dict, epoch=None,
+                      all_eligible=False):
+    """Relay writes to the authoritative writer(s) so they aren't
+    stranded in a replica's mempool/shares. Mesh mode: default target =
+    the designated writer for `epoch` (next unsettled epoch for txs,
+    current epoch for shares); all_eligible=True gossips to EVERY
+    writer-eligible peer — used for shares so whichever node wins the
+    epoch lease already holds the full share set. Legacy mode:
+    followers -> PEERS."""
     targets = []
     if config.MESH:
         try:
             from .mesh import mesh
-            w = mesh.writer_url()
-            if w and w != mesh.self_url:
-                targets = [w]
+            if all_eligible:
+                targets = mesh.eligible_peer_urls()
+            else:
+                if epoch is None:
+                    epoch = int(_db().get_meta("epoch_cursor")) + 1
+                w = mesh.writer_url(epoch)
+                if w and w != mesh.self_url:
+                    targets = [w]
         except Exception:
             pass
     elif config.ROLE == "follower" and config.PEERS:
@@ -437,7 +456,7 @@ def wallet_register():
 @auth.verify_token
 def wallet_me():
     db = _db()
-    addr = db.get_setting(f"user_addr:{g.uid}")
+    addr = _user_addr(db, g.uid)
     if not addr:
         return jsonify({"ok": True, "address": None})
     c = _chain()
@@ -521,23 +540,31 @@ def mining_share():
     except Exception:
         return jsonify({"ok": False, "error": "nonce must be int"}), 400
     miner = str(miner)
+    is_relay = bool(body.get("_relay"))
     epoch = _chain().current_epoch()
     for e in [k for k in _SHARE_IP_MINERS if k < epoch - 2]:
         _SHARE_IP_MINERS.pop(e, None)
     seen = _SHARE_IP_MINERS.setdefault(epoch, {}).setdefault(ip, set())
-    if miner not in seen \
+    # relayed shares arrive from mesh peers, not the miner — the per-IP
+    # miner cap must not apply or a busy relay would drop valid shares
+    if not is_relay and miner not in seen \
             and len(seen) >= config.MAX_MINERS_PER_IP_PER_EPOCH:
         return jsonify({"ok": False,
                         "error": "too many miner addresses from this IP"}), 429
     res = _chain().submit_share(miner, nonce)
     if res.get("ok"):
         seen.add(miner)
-    # non-writer nodes don't settle — relay the share to the current
-    # writer (mesh lease holder, or primary peers in legacy mode) so the
-    # miner's work still counts toward the authoritative chain
-    if config.MESH or config.ROLE == "follower":
-        _follower_forward("/api/pqbit/mining/share",
-                          {"miner": str(miner), "nonce": nonce})
+    # non-writer nodes don't settle — relay the share to every
+    # writer-eligible peer so whichever node wins this epoch's lease
+    # already holds the complete share set (epoch-derived rotation means
+    # the winner varies; shares must not be stranded on a non-winner).
+    # '_relay' marks forwarded shares so peers don't re-gossip them.
+    if not is_relay and (config.MESH or config.ROLE == "follower"):
+        payload = {"miner": str(miner), "nonce": nonce}
+        if config.MESH:
+            payload["_relay"] = True
+        _follower_forward("/api/pqbit/mining/share", payload,
+                          epoch=epoch, all_eligible=config.MESH)
     return jsonify(res)
 
 
@@ -682,7 +709,7 @@ def pqb_checkout():
                             "error": f"amount too large — max "
                                      f"{config.DB_SAFE_MAX // config.COIN:,} "
                                      f"PQB per purchase"}), 400
-        addr = db.get_setting(f"user_addr:{g.uid}")
+        addr = _user_addr(db, g.uid)
         if not addr:
             return jsonify({"ok": False,
                             "error": "register a wallet first"}), 400
@@ -831,7 +858,7 @@ def market_list():
     except (TypeError, ValueError, InvalidOperation):
         return jsonify({"ok": False, "error": "bad amount or price"}), 400
 
-    addr = _db().get_setting(f"user_addr:{g.uid}")
+    addr = _user_addr(_db(), g.uid)
     if not addr:
         return jsonify({"ok": False,
                         "error": "register a wallet first"}), 400
@@ -867,7 +894,7 @@ def market_buy(lid):
 
     # Allow buyer_addr fallback to registered wallet
     if not buyer_addr:
-        buyer_addr = db.get_setting(f"user_addr:{g.uid}") or ""
+        buyer_addr = _user_addr(db, g.uid) or ""
     if not buyer_addr:
         return jsonify({"ok": False,
                         "error": "provide buyer_addr or register a wallet"}), 400
@@ -1016,7 +1043,7 @@ def btc_intent():
         sat = int(body.get("satoshis", 0))
     except Exception:
         sat = 0
-    addr = _db().get_setting(f"user_addr:{g.uid}")
+    addr = _user_addr(_db(), g.uid)
     if not addr:
         return jsonify({"ok": False,
                         "error": "register a wallet first"}), 400
@@ -1030,6 +1057,98 @@ def btc_intents():
     """The caller's recent BTC deposit intents + match status."""
     return jsonify({"ok": True,
                     "intents": btc_rails.list_my_intents(_db(), g.uid)})
+
+
+# ------------------------------------------------- key-only login
+# "Sign in with key": prove ownership of a PQB address via ML-DSA
+# challenge/response — no Firebase, no email. Issues a PQK1.* HMAC
+# session token accepted by every @auth.verify_token route.
+_AUTH_CHALLENGES = {}          # nonce -> (address, expiry_ts)
+_AUTH_CHALLENGE_TTL = 300
+
+
+@bp.post("/auth/challenge")
+def auth_challenge():
+    ip = _client_ip()
+    if not _rate_limit(f"authchal:{ip}", 30, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    body = request.get_json(force=True, silent=True) or {}
+    addr = str(body.get("address", ""))
+    if not crypto.is_address(addr):
+        return jsonify({"ok": False, "error": "bad address"}), 400
+    now = time.time()
+    for n in [k for k, v in _AUTH_CHALLENGES.items() if v[1] < now]:
+        _AUTH_CHALLENGES.pop(n, None)
+    nonce = secrets.token_hex(24)
+    _AUTH_CHALLENGES[nonce] = (addr, now + _AUTH_CHALLENGE_TTL)
+    # canonical JSON string — clients sign its UTF-8 bytes exactly
+    msg = crypto.canonical(
+        {"pqbit_auth": 1, "a": addr, "n": nonce}).decode("utf-8")
+    return jsonify({"ok": True, "nonce": nonce, "message": msg,
+                    "expires_in": _AUTH_CHALLENGE_TTL})
+
+
+@bp.post("/auth/login")
+def auth_login():
+    ip = _client_ip()
+    if not _rate_limit(f"authlogin:{ip}", 20, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    body = request.get_json(force=True, silent=True) or {}
+    addr = str(body.get("address", ""))
+    nonce = str(body.get("nonce", ""))
+    pk_hex = str(body.get("pubkey", ""))
+    sigset = str(body.get("sigset", ""))
+    sig_hex = str(body.get("sig", ""))
+    if not crypto.is_address(addr) or not nonce:
+        return jsonify({"ok": False, "error": "bad request"}), 400
+    ch = _AUTH_CHALLENGES.pop(nonce, None)   # single-use
+    if not ch or ch[1] < time.time() or ch[0] != addr:
+        return jsonify({"ok": False,
+                        "error": "challenge expired or unknown"}), 400
+    # the pubkey must hash to the claimed address — otherwise a sig from
+    # any key would "log in" as any address
+    try:
+        pk = bytes.fromhex(pk_hex)
+    except Exception:
+        return jsonify({"ok": False, "error": "bad pubkey"}), 400
+    if crypto.address_from_pubkey(pk) != addr:
+        return jsonify({"ok": False, "error": "pubkey mismatch"}), 400
+    cls = crypto.sigset_cls(sigset)
+    if cls is None:
+        return jsonify({"ok": False, "error": "unknown sigset"}), 400
+    msg = crypto.canonical(
+        {"pqbit_auth": 1, "a": addr, "n": nonce})
+    if not crypto.verify(cls, pk_hex, msg, sig_hex):
+        return jsonify({"ok": False, "error": "bad signature"}), 401
+    token = auth.issue_session(addr)
+    return jsonify({"ok": True, "token": token, "address": addr,
+                    "kind": "pqbit"})
+
+
+@bp.post("/auth/sign-challenge")
+def auth_sign_challenge():
+    """Signing oracle for legacy (expanded-secret) wallets that can't
+    sign client-side. Same trust level as /wallet/sign — you must
+    already hold the secret key to use it. Rate-limited."""
+    ip = _client_ip()
+    if not _rate_limit(f"authsign:{ip}", 30, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    body = request.get_json(force=True, silent=True) or {}
+    sk = str(body.get("secret_key", ""))
+    sigset = str(body.get("sigset", ""))
+    msg_hex = str(body.get("message_hex", ""))
+    cls = crypto.sigset_cls(sigset)
+    try:
+        msg = bytes.fromhex(msg_hex)
+    except Exception:
+        return jsonify({"ok": False, "error": "bad message_hex"}), 400
+    if cls is None or not sk or not msg:
+        return jsonify({"ok": False, "error": "bad request"}), 400
+    try:
+        sig = crypto.sign(cls, sk, msg)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"sign failed: {e}"}), 400
+    return jsonify({"ok": True, "signature": sig})
 
 
 # ------------------------------------------------------------ admin
@@ -1048,7 +1167,7 @@ def admin_params():
 
 @bp.post("/admin/params")
 @auth.verify_token
-@auth.require_admin
+@auth.require_admin_mofn
 def admin_set_param():
     body = request.get_json(force=True)
     res = admin.set_param(_db(), g.uid, body.get("key"), body.get("value"))
@@ -1072,9 +1191,22 @@ def admin_audit():
     return jsonify({"ok": True, "audit": rows})
 
 
+@bp.get("/audit")
+def public_audit():
+    """Public, read-only admin audit log — transparency is the point:
+    anyone can verify what admins changed and when. No auth required;
+    entries contain no secrets (params, addresses, txids only)."""
+    if not _rate_limit(f"audit:{_client_ip()}", 60, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    rows = _db().query(
+        "SELECT id,admin_uid,action,detail,ts FROM admin_audit "
+        "ORDER BY id DESC LIMIT 200")
+    return jsonify({"ok": True, "audit": rows})
+
+
 @bp.post("/admin/freeze")
 @auth.verify_token
-@auth.require_admin
+@auth.require_admin_mofn
 def admin_freeze():
     body = request.get_json(force=True)
     addr = body.get("address", "")
@@ -1091,7 +1223,7 @@ def admin_freeze():
 
 @bp.post("/admin/btc_treasury")
 @auth.verify_token
-@auth.require_admin
+@auth.require_admin_mofn
 def admin_btc_treasury():
     body = request.get_json(force=True)
     return jsonify(btc_rails.set_treasury(
@@ -1100,7 +1232,7 @@ def admin_btc_treasury():
 
 @bp.post("/admin/send")
 @auth.verify_token
-@auth.require_admin
+@auth.require_admin_mofn
 def admin_send_route():
     """Move funds from a genesis wallet (Creator/Treasury/Pool/Qatoshi).
     body: {from: 'Treasury', to: 'PQB...', amount: <base units>, asset?}"""
@@ -1121,7 +1253,7 @@ def admin_send_route():
 
 @bp.post("/admin/payout")
 @auth.verify_token
-@auth.require_admin
+@auth.require_admin_mofn
 def admin_payout_route():
     """Legacy alias: pays out of the Treasury wallet via a real signed tx."""
     body = request.get_json(force=True)
@@ -1142,6 +1274,30 @@ def admin_payout_route():
     if res.get("ok"):
         admin.audit(_db(), g.uid, "manual_payout",
                     {"body": body, "txid": res.get("txid")})
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.post("/admin/vault_multisig")
+@auth.verify_token
+@auth.require_admin_mofn
+def admin_vault_multisig():
+    """Convert a genesis vault wallet (Treasury/Pool/Creator/Qatoshi)
+    into an M-of-N spend IN PLACE — consensus then requires `threshold`
+    distinct signer keys on every spend from its address. Member B
+    prefers env seed PQBIT_<WALLET>_B_SEED so its secret stays off disk."""
+    body = request.get_json(force=True, silent=True) or {}
+    name = str(body.get("wallet", "")).strip()
+    if not name:
+        return jsonify({"ok": False, "error": "wallet required"}), 400
+    try:
+        threshold = int(body.get("threshold", 2))
+    except (TypeError, ValueError):
+        threshold = 2
+    res = admin_send.register_vault_multisig(_db(), name, threshold)
+    if res.get("ok") and not res.get("already"):
+        admin.audit(_db(), g.uid, "vault_multisig",
+                    {"wallet": name, "threshold": res.get("threshold"),
+                     "member": res.get("member")})
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
@@ -1177,7 +1333,7 @@ def admin_writers_list():
 
 @bp.post("/admin/writers/generate")
 @auth.verify_token
-@auth.require_admin
+@auth.require_admin_mofn
 def admin_writers_generate():
     """Generate a new block-writer keypair, store it in the vault's
     'writers' map. It can only sign once its pubkey is in the authorized

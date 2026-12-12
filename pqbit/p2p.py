@@ -16,7 +16,7 @@ import time
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 
-from . import config
+from . import config, crypto
 from .mesh import NODE_ID, mesh
 
 bp = Blueprint("pqbit_p2p", __name__, url_prefix="/api/pqbit/p2p")
@@ -89,14 +89,42 @@ def p2p_state():
     db = _db()
     tip = c.tip()
     shares, tip_hash = _tip_block_info()
+    epoch = c.current_epoch()
+    mesh.note_epoch(epoch)
     peer_urls = ([u for u in mesh.all_urls() if u != mesh.self_url]
                  if config.MESH else config.PEERS)
+    # Writer-lease eligibility advertisement: which authorized writer
+    # pubkeys this node holds + a fresh ML-DSA proof of possession.
+    # Peers can't claim keys they don't hold — the lease only goes to
+    # nodes that can actually produce valid blocks.
+    writer_keys, writer_proof = [], None
+    if config.MESH:
+        try:
+            local = c._local_writer_keys()
+            writer_keys = sorted({str(w.get("public_key", "")).lower()
+                                  for w in local if w.get("public_key")})
+            for w in local:
+                cls = crypto.sigset_cls(w.get("sigset"))
+                if cls is None or not w.get("secret_key"):
+                    continue
+                writer_proof = {
+                    "e": epoch,
+                    "sigset": w.get("sigset"),
+                    "pubkey": w["public_key"],
+                    "sig": crypto.sign(cls, w["secret_key"],
+                                       crypto.canonical(
+                                           {"node": NODE_ID, "e": epoch}))}
+                break
+        except Exception:
+            pass
     return jsonify({
         "ok": True,
         "role": config.ROLE,
         "chain": config.CHAIN_NAME,
         "node_id": NODE_ID,
-        "writer": mesh.writer_id() if config.MESH else NODE_ID,
+        "writer": mesh.writer_id(epoch) if config.MESH else NODE_ID,
+        "writer_keys": writer_keys,
+        "writer_proof": writer_proof,
         "height": int(db.get_meta("tip_height")),
         "tip_hash": tip["hash"] if tip else None,
         "tip_shares": shares,
@@ -254,7 +282,9 @@ def p2p_peers():
     return jsonify({"ok": True, "role": config.ROLE,
                     "node_id": NODE_ID,
                     "mesh": config.MESH,
-                    "writer": mesh.writer_id() if config.MESH else NODE_ID,
+                    "writer": mesh.writer_id(
+                        _chain().current_epoch()) if config.MESH
+                    else NODE_ID,
                     "peers": ([u for u in mesh.all_urls()
                                if u != mesh.self_url]
                               if config.MESH else config.PEERS)})
@@ -315,7 +345,10 @@ def p2p_tx():
             import requests
             if config.MESH:
                 try:
-                    w = mesh.writer_url()
+                    # mempool txs confirm in the NEXT unsettled epoch's
+                    # block — forward to that epoch's designated writer
+                    wepoch = int(_db().get_meta("epoch_cursor")) + 1
+                    w = mesh.writer_url(wepoch)
                     targets = [w] if w and w != mesh.self_url else []
                 except Exception:
                     targets = []

@@ -3,7 +3,13 @@
 Every admin mutation is recorded in admin_audit (who/what/when/detail).
 Editable consensus params live in the settings table so the chain can be
 tuned without redeploying — changes apply to FUTURE epochs only.
+
+Sensitive mutations additionally require M-of-N PQB admin-key signatures
+(see verify_admin_sigs) — a single Firebase claim or a single leaked
+credential is no longer sufficient to freeze addresses, move vault
+funds, or retune consensus params.
 """
+import os
 import time
 
 from . import config, crypto
@@ -83,6 +89,76 @@ def freeze_address(db, admin_uid: str, address: str, frozen: bool):
 
 def is_frozen(db, address: str) -> bool:
     return db.get_setting(f"frozen:{address}") == "1"
+
+
+# ------------------------------------------------------- admin M-of-N
+def admin_keys() -> list:
+    """Authorized admin signing keys from genesis_vault['admins'].
+    Entries may hold secret_key (vault file) or seed_env (off-disk,
+    like escrow members) — verification only needs pubkeys."""
+    try:
+        from . import admin_send
+        vault = admin_send.load_vault()
+        admins = vault.get("admins")
+        if isinstance(admins, dict) and admins:
+            return [w for w in admins.values()
+                    if isinstance(w, dict) and w.get("public_key")]
+    except Exception:
+        pass
+    return []
+
+
+def admin_threshold() -> int:
+    try:
+        return max(1, int(os.environ.get("PQBIT_ADMIN_THRESHOLD", "2")
+                          or 2))
+    except Exception:
+        return 2
+
+
+def verify_admin_sigs(method: str, path: str, body: dict,
+                      threshold: int = None):
+    """M-of-N admin authorization for a sensitive request.
+
+    The JSON body must carry `admin_sigs`: a list of
+    {sigset,pubkey,sig} — ML-DSA signatures over
+    canonical({'m':method,'p':path,'b':body-minus-admin_sigs}).
+    Returns (ok, error). Requires >=threshold DISTINCT authorized
+    admin pubkeys (vault['admins']) — one key's sig counts once."""
+    keys = admin_keys()
+    if not keys:
+        return False, "no admin keys configured"
+    need = threshold or admin_threshold()
+    if not isinstance(body, dict):
+        return False, "admin_sigs require a JSON object body"
+    sigs = body.get("admin_sigs")
+    if not isinstance(sigs, list) or not sigs:
+        return False, "missing admin_sigs"
+    auth_pks = {str(k.get("public_key", "")).lower() for k in keys}
+    payload = {k: v for k, v in body.items() if k != "admin_sigs"}
+    msg = crypto.canonical({"m": method, "p": path, "b": payload})
+    good = set()
+    for s in sigs[:16]:                     # bound verify cost
+        if not isinstance(s, dict):
+            continue
+        pk = str(s.get("pubkey", "")).lower()
+        if pk not in auth_pks or pk in good:
+            continue
+        cls = crypto.sigset_cls(s.get("sigset"))
+        if cls is None:
+            continue
+        try:
+            if crypto.verify(cls, s.get("pubkey"), msg,
+                             s.get("sig") or ""):
+                good.add(pk)
+        except Exception:
+            continue
+        if len(good) >= need:
+            break
+    if len(good) < need:
+        return False, f"admin authorization {len(good)}/{need} " \
+                      "valid signatures"
+    return True, ""
 
 
 def metrics(db):

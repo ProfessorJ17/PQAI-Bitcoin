@@ -5,7 +5,9 @@ Phase 2: point BTC_API_BASE at own node / BTCPay Server.
 
 PQB price floats with the marketplace VWAP (real P2P trades) once
 volume exists, hard-floored at the admin param pqb_usd_price; BTC
-price comes from CoinGecko, cached ORACLE_CACHE_SECONDS.
+price comes from a median-of-N oracle set (CoinGecko, mempool.space,
+Kraken, CoinCap, Blockchain.info, CoinPaprika) with outlier rejection,
+cached ORACLE_CACHE_SECONDS.
 """
 import os
 import time
@@ -14,20 +16,60 @@ import requests
 
 from . import admin, admin_send, config, crypto
 
-_cache = {"ts": 0, "btc_usd": None}
+_cache = {"ts": 0, "btc_usd": None, "sources": {}}
+
+# Fiat oracles: median-of-N with outlier rejection. A single compromised
+# or buggy price source can no longer move the BTC conversion rate —
+# sources must roughly agree or the median wins. All endpoints are free,
+# keyless, and return BTC/USD.
+def _btc_sources() -> dict:
+    """{source_name: usd_price} from every reachable oracle."""
+    out = {}
+    def get(url, parse, timeout=8):
+        try:
+            r = requests.get(url, timeout=timeout)
+            p = parse(r.json())
+            if p and p > 0:
+                out[url.split("/")[2]] = float(p)
+        except Exception:
+            pass
+    get("https://api.coingecko.com/api/v3/simple/price"
+        "?ids=bitcoin&vs_currencies=usd",
+        lambda j: j["bitcoin"]["usd"])
+    get("https://mempool.space/api/v1/prices",
+        lambda j: j.get("USD"))
+    get("https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
+        lambda j: list(j["result"].values())[0]["c"][0])
+    get("https://api.coincap.io/v2/assets/bitcoin",
+        lambda j: j["data"]["priceUsd"])
+    get("https://blockchain.info/ticker",
+        lambda j: j["USD"]["last"])
+    get("https://api.coinpaprika.com/v1/tickers/btc-bitcoin",
+        lambda j: j["quotes"]["USD"]["price"])
+    return out
 
 
 def btc_usd() -> float:
     if time.time() - _cache["ts"] < config.ORACLE_CACHE_SECONDS \
             and _cache["btc_usd"]:
         return _cache["btc_usd"]
-    try:
-        r = requests.get(config.FIAT_ORACLE_URL, timeout=10)
-        price = float(r.json()["bitcoin"]["usd"])
-        _cache.update(ts=time.time(), btc_usd=price)
+    srcs = _btc_sources()
+    price = None
+    if srcs:
+        vals = sorted(srcs.values())
+        med = vals[len(vals) // 2] if len(vals) % 2 \
+            else (vals[len(vals) // 2 - 1] + vals[len(vals) // 2]) / 2
+        # drop sources >8% from the median (likely wrong/stale), then
+        # take the median of the survivors — needs no trusted leader
+        good = [v for v in vals if abs(v - med) / med <= 0.08] or vals
+        good.sort()
+        price = good[len(good) // 2] if len(good) % 2 \
+            else (good[len(good) // 2 - 1] + good[len(good) // 2]) / 2
+    if price:
+        _cache.update(ts=time.time(), btc_usd=price, sources=srcs)
         return price
-    except Exception:
-        return _cache["btc_usd"] or 0.0
+    # every source failed — serve last-good rather than  halt rails
+    return _cache["btc_usd"] or 0.0
 
 
 def pqb_usd_info(db):
@@ -66,7 +108,8 @@ def set_treasury(db, admin_uid, addr):
 def rate(db) -> dict:
     b = btc_usd()
     p, src = pqb_usd_info(db)
-    return {"btc_usd": b, "pqb_usd": p, "pqb_usd_source": src,
+    return {"btc_usd": b, "btc_sources": _cache.get("sources") or {},
+            "pqb_usd": p, "pqb_usd_source": src,
             "pqb_per_btc": (b / p) if p else None,
             "btc_per_pqb": (p / b) if b else None,
             "treasury": treasury_address(db)}

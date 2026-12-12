@@ -597,30 +597,39 @@ class Chain:
 
     def settle_due(self):
         """Settle every epoch whose window has fully elapsed."""
-        # Mesh mode: only the writer lease holder (lowest live node_id)
-        # may settle/produce. Everyone else replicates via import_block.
-        # Non-writers return early — their epoch state arrives inside
-        # imported blocks' coinbase.meta, keeping economics identical.
+        # Mesh mode: the writer lease is per-EPOCH — argmin over eligible
+        # (writer-key-proven) alive nodes of SHA3(epoch|node_id). Only the
+        # designated writer for epoch e may settle e; everyone else waits
+        # for e's block via import_block. Non-writers return early —
+        # their epoch state arrives inside imported blocks' coinbase.meta,
+        # keeping economics identical.
+        mesh = None
         if config.MESH:
             try:
-                from .mesh import mesh
+                from .mesh import mesh as _mesh
+                mesh = _mesh
                 # wait for the first peer refresh before writing —
                 # otherwise a rebooting node sees an empty peer table,
                 # thinks it's alone, and forks the chain for ~2s
-                if mesh._last_refresh == 0 \
-                        or not mesh.is_writer():
+                if mesh._last_refresh == 0:
                     return int(self.db.get_meta("epoch_cursor"))
             except Exception:
-                pass  # mesh layer failure must not stall the chain —
-                # worst case is a fork, which canon_key resolves
+                mesh = None   # mesh layer failure must not stall the
+                              # chain — worst case is a fork, which
+                              # canon_key resolves
         now = int(time.time())
         # Fast-forward provably-empty epochs (no shares were ever submitted
         # for them): their only effect is carry += emission + a one-time
         # fee_pool flush — pure arithmetic, no per-epoch commits. Without
         # this, a node that was offline for days takes hours to catch up.
+        # Gate on being the writer for the NEXT unsettled epoch: the
+        # mempool check inside is local state, so non-writers must not run.
         try:
             target = (now - self._genesis_ts()) // config.EPOCH_SECONDS - 1
-            self.fast_forward(target)
+            cursor = int(self.db.get_meta("epoch_cursor"))
+            if mesh is None or mesh.writer_for_epoch(cursor + 1) \
+                    == mesh.NODE_ID:
+                self.fast_forward(target)
         except Exception:
             pass
         while True:
@@ -629,6 +638,14 @@ class Chain:
             end = self._genesis_ts() + (nxt + 1) * config.EPOCH_SECONDS
             if end > now:
                 return
+            if mesh is not None:
+                try:
+                    if mesh.writer_for_epoch(nxt) != mesh.NODE_ID:
+                        # another node owns this epoch — its settlement
+                        # arrives via block import; do NOT skip ahead
+                        return
+                except Exception:
+                    pass
             self.settle_epoch(nxt)
 
     def _epoch_has_shares(self, e: int) -> bool:

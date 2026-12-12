@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from . import config
+from . import config, crypto
 
 
 def _ip_blocked(ip) -> bool:
@@ -122,6 +122,9 @@ class Mesh:
         # prevents flap/reorg churn on flaky links and clock skew.
         self._alive_streak = {}
         self._refresh_count = 0
+        # current chain epoch, set by callers that know it (sync loop,
+        # /p2p/state) — used to bound writer-proof freshness
+        self._epoch_hint = 0
 
     # ---------------------------------------------------------- peers
     def all_urls(self):
@@ -143,11 +146,19 @@ class Mesh:
             if u not in self.peers:
                 self.peers[u] = {"state": None, "seen": 0.0, "fail": 0}
 
+    @property
     def self_url(self):
         return getattr(self, "_self_url", "")
 
     def set_self_url(self, url):
         self._self_url = url.rstrip("/") if url else ""
+
+    def note_epoch(self, epoch):
+        """Chain epoch hint for writer-proof freshness checks."""
+        try:
+            self._epoch_hint = int(epoch)
+        except (TypeError, ValueError):
+            pass
 
     # -------------------------------------------------------- refresh
     def refresh(self, timeout=4):
@@ -197,61 +208,129 @@ class Mesh:
         return (time.time() - rec["seen"]) <= config.MESH_ALIVE_SECONDS
 
     # ------------------------------------------------------ lease/elect
-    def _candidates(self):
-        """(node_id, url) for self + peers seen alive recently."""
-        out = [(NODE_ID, self.self_url)]
+    def _authorized_pubs(self):
+        return {p.lower() for p in config.WRITER_PUBKEYS}
+
+    def _self_writer_keys(self):
+        """Authorized writer pubkeys THIS node holds secrets for."""
+        auth = self._authorized_pubs()
+        if not auth:
+            return set()
+        try:
+            from . import admin_send
+            return {str(w.get("public_key", "")).lower()
+                    for w in admin_send.writer_keys()
+                    if str(w.get("public_key", "")).lower() in auth}
+        except Exception:
+            return set()
+
+    def _peer_writer_keys(self, rec):
+        st = rec.get("state") or {}
+        pks = st.get("writer_keys")
+        if not isinstance(pks, list):
+            return set()
+        return {str(p).lower() for p in pks} & self._authorized_pubs()
+
+    def _proof_ok(self, proof, nid):
+        """writer_proof = ML-DSA sig over canonical({'node','e'}) —
+        proves the advertiser actually holds an authorized writer key
+        (advertising a pubkey alone proves nothing). Freshness: the
+        embedded epoch must be near our epoch hint."""
+        if not isinstance(proof, dict):
+            return False
+        try:
+            e = int(proof.get("e"))
+        except (TypeError, ValueError):
+            return False
+        hint = self._epoch_hint
+        # epochs are ~3s — allow generous skew (30s) so NTP-drifted
+        # peers aren't locked out; alive() already bounds state age
+        if hint and abs(e - hint) > 10:
+            return False
+        pk = str(proof.get("pubkey", "")).lower()
+        if pk not in self._authorized_pubs():
+            return False
+        cls = crypto.sigset_cls(proof.get("sigset"))
+        if cls is None:
+            return False
+        msg = crypto.canonical({"node": nid, "e": e})
+        try:
+            return crypto.verify(cls, proof.get("pubkey"), msg,
+                                 proof.get("sig") or "")
+        except Exception:
+            return False
+
+    def _eligible_rec(self, rec):
+        """Peer may produce blocks: advertises >=1 authorized writer pubkey
+        AND proves possession with a fresh signature. When no writer set
+        is configured (dev mode), producer auth is off — everyone eligible."""
+        if not self._authorized_pubs():
+            return True
+        st = rec.get("state") or {}
+        if not self._peer_writer_keys(rec):
+            return False
+        return self._proof_ok(st.get("writer_proof"),
+                              st.get("node_id"))
+
+    def eligible_peer_urls(self):
+        """Alive peers allowed to win the writer lease — share-relay
+        targets so the designated writer always has the full share set."""
+        return [url for url, rec in self.peers.items()
+                if rec.get("state") and self.alive(rec)
+                and self._eligible_rec(rec)]
+
+    def _candidates(self, epoch):
+        """(score, node_id, url) for eligible self + alive peers.
+        Score = SHA3(canonical({'e':epoch,'n':node_id})) — depends ONLY
+        on the epoch index and node_id, both position-independent, so
+        every node computes the identical winner for epoch e no matter
+        where it is in the chain. (A peer-tip seed would make the winner
+        depend on local sync height — different nodes would disagree.)"""
+        out = []
+        if self._self_writer_keys() or not self._authorized_pubs():
+            nid = NODE_ID
+            out.append((crypto.h3(crypto.canonical(
+                {"e": epoch, "n": nid})), nid, self.self_url))
         for url, rec in self.peers.items():
-            if rec["state"] and self.alive(rec):
-                nid = (rec["state"].get("node_id")
-                       or rec["state"].get("nodeId"))
-                if isinstance(nid, str) and nid:
-                    out.append((nid, url))
+            if not (rec.get("state") and self.alive(rec)
+                    and self._eligible_rec(rec)):
+                continue
+            nid = rec["state"].get("node_id") \
+                or rec["state"].get("nodeId")
+            if isinstance(nid, str) and nid:
+                out.append((crypto.h3(crypto.canonical(
+                    {"e": epoch, "n": nid})), nid, url))
         return out
 
-    # consecutive refreshes a challenger must be alive before it can
-    # take the lease from an incumbent (~2 sync ticks by default)
-    LEASE_CHALLENGE_REFRESHES = 2
-
-    def writer_id(self):
-        """Writer lease with hysteresis.
-
-        Candidates = self + peers seen alive within MESH_ALIVE_SECONDS.
-        The lowest-id candidate normally wins — BUT an incumbent writer
-        keeps the lease until a lower-id challenger has been continuously
-        alive for LEASE_CHALLENGE_REFRESHES refreshes. This prevents
-        lease flap (and the reorg churn it causes) when liveness
-        flickers on a flaky link."""
-        cands = self._candidates()
+    def writer_for_epoch(self, epoch: int):
+        """Deterministic per-epoch writer: argmin score over eligible
+        alive candidates. All honest nodes with the same view compute
+        the same winner; divergent liveness views cause at worst a
+        small fork that canonical ordering resolves."""
+        cands = self._candidates(epoch)
         if not cands:
-            return NODE_ID
-        best = min(c[0] for c in cands)
-        # incumbent = lowest-id candidate that has EVER been seen as
-        # writer... simplest stable rule: if best == a node that was
-        # writer recently, keep it unless challenged
-        prev = getattr(self, "_last_writer", None)
-        streak = self._alive_streak
-        if prev and prev in {c[0] for c in cands}:
-            # incumbent alive — does anyone with lower id qualify?
-            challengers = [c[0] for c in cands
-                           if c[0] < prev
-                           and streak.get(c[0], 0)
-                           >= self.LEASE_CHALLENGE_REFRESHES]
-            if challengers:
-                self._last_writer = min(challengers)
-            else:
-                self._last_writer = prev
-            return self._last_writer
-        self._last_writer = best
-        return best
+            return ""
+        return min(cands, key=lambda c: c[0])[1]
 
-    def is_writer(self):
-        return self.writer_id() == NODE_ID
+    def writer_id(self, epoch=None):
+        """Writer for `epoch` (defaults to epoch hint — display only)."""
+        return self.writer_for_epoch(epoch if epoch is not None
+                                     else self._epoch_hint)
 
-    def writer_url(self):
-        wid = self.writer_id()
+    def is_writer(self, epoch=None):
+        return bool(self.writer_for_epoch(
+            epoch if epoch is not None else self._epoch_hint)) \
+            and self.writer_for_epoch(
+                epoch if epoch is not None else self._epoch_hint) \
+            == NODE_ID
+
+    def writer_url(self, epoch=None):
+        wid = self.writer_for_epoch(epoch if epoch is not None
+                                    else self._epoch_hint)
         if wid == NODE_ID:
             return self.self_url
-        for nid, url in self._candidates():
+        for _s, nid, url in self._candidates(
+                epoch if epoch is not None else self._epoch_hint):
             if nid == wid:
                 return url
         return ""

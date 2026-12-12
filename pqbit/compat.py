@@ -33,6 +33,9 @@ def _db():
 
 def _user_addrs(uid):
     db = _db()
+    # 'pqk:' key-only sessions: the uid embeds the address itself
+    if uid and uid.startswith("pqk:"):
+        return {uid[4:]}
     out = set()
     a = db.get_setting(f"user_addr:{uid}")
     if a:
@@ -60,6 +63,8 @@ def _coin(base_units):
 
 
 def _registered_addr(uid):
+    if uid and uid.startswith("pqk:"):
+        return uid[4:]
     return _db().get_setting(f"user_addr:{uid}")
 
 

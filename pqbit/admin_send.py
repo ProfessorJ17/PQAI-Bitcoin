@@ -163,15 +163,41 @@ def send(db, chain, from_name: str, to: str, amount: int,
                      for u in sel],
           "outputs": outputs}
     sans = {k: v for k, v in tx.items() if k not in ("signatures", "txid")}
-    sname = w.get("sigset", "ML-DSA-87")
-    cls = crypto.sigset_cls(sname)
-    if cls is None:
-        return {"ok": False, "error": f"unknown sigset {sname!r}"}
+    # Multisig-aware signing: if this wallet's address is registered in
+    # multisig_scripts (see register_vault_multisig), consensus requires
+    # `threshold` distinct signer signatures per input — gather enough
+    # resolvable member keys or fail honestly.
+    ms = db.query_one(
+        "SELECT * FROM multisig_scripts WHERE address=?",
+        (w["address"],))
+    signers = _script_signers(w, ms)
+    need = int(ms["threshold"]) if ms is not None else 1
+    if len(signers) < need:
+        return {"ok": False,
+                "error": f"multisig needs {need} keys, only "
+                         f"{len(signers)} resolvable on this node "
+                         "(check env seed / vault members)"}
+    signers = signers[:need]
+    for s in signers:
+        if crypto.sigset_cls(s.get("sigset", "ML-DSA-87")) is None:
+            return {"ok": False, "error": "bad member sigset"}
     sigs = []
     for i in range(len(sel)):
         msg = crypto.canonical({"tx": sans, "i": i})
-        sigs.append({"sigset": sname, "pubkey": w["public_key"],
-                     "sig": crypto.sign(cls, w["secret_key"], msg)})
+        entries = []
+        for s in signers:
+            cls = crypto.sigset_cls(s.get("sigset", "ML-DSA-87"))
+            entries.append({
+                "sigset": s.get("sigset", "ML-DSA-87"),
+                "pubkey": s["public_key"],
+                "sig": crypto.sign(cls, s["_sk"], msg)})
+        if len(entries) == 1:
+            sigs.append(entries[0])
+        else:
+            sigs.append({"sigset": entries[0]["sigset"],
+                         "pubkey": entries[0]["pubkey"],
+                         "sig": entries[0]["sig"],
+                         "cosigners": entries[1:]})
     tx["signatures"] = sigs
     return chain.accept_tx(tx)
 
@@ -333,6 +359,121 @@ def _resolve_member_sk(m: dict) -> str:
     if pk != m.get("public_key"):
         raise ValueError(f"escrow seed {env} does not match pubkey")
     return sk2
+
+
+# ------------------------------------------------- vault-wallet multisig
+# A genesis wallet (Treasury/Pool/...) can be converted into an M-of-N
+# spend IN PLACE: multisig_scripts is keyed by the wallet's existing
+# address, so every UTXO it already owns now requires `threshold`
+# distinct signer signatures — no migration, no address change.
+# Member A is the wallet's own key; extra members live under
+# vault['multisig_members'] and resolve via _resolve_member_sk (stored
+# key or env seed — an env-seeded member's secret never touches disk,
+# so a vault-file leak alone can't move the funds).
+
+def register_vault_multisig(db, wallet_name: str, threshold: int = 2) -> dict:
+    """Register `wallet_name`'s address as a threshold-M multisig.
+    Idempotent. Member B prefers env seed PQBIT_<WALLET>_B_SEED (secret
+    stays off disk); without it a vault-stored key is used — same-file
+    compromise risk, documented tradeoff."""
+    w = vault_wallet(wallet_name)
+    if not w or not w.get("address") or not w.get("public_key"):
+        return {"ok": False, "error": f"no vault wallet '{wallet_name}'"}
+    existing = db.query_one(
+        "SELECT threshold FROM multisig_scripts WHERE address=?",
+        (w["address"],))
+    if existing:
+        return {"ok": True, "already": True, "address": w["address"],
+                "threshold": int(existing["threshold"])}
+    if threshold != 2:
+        # only two members are registered (wallet key + member B) —
+        # threshold>2 would make every UTXO at this address
+        # permanently unspendable; threshold<2 defeats the purpose
+        return {"ok": False,
+                "error": "vault multisig is 2-of-2 only "
+                         "(add members before raising threshold)"}
+    vault = load_vault()
+    members_vault = vault.setdefault("multisig_members", {})
+    member_name = f"{wallet_name}B"
+    env = f"PQBIT_{wallet_name.upper()}_B_SEED"
+    seed = os.environ.get(env, "").strip().lower()
+    cur = members_vault.get(member_name)
+    if seed and len(seed) == 64:
+        _a, pk, _sk = crypto.keygen_seeded(crypto.VAULT_SIG, seed)
+        if isinstance(cur, dict) and cur.get("public_key") \
+                and cur["public_key"] != pk:
+            return {"ok": False,
+                    "error": f"{env} changed — member pubkey mismatch; "
+                             "refusing to rotate a live multisig member"}
+        m = {"public_key": pk, "sigset": "ML-DSA-87",
+             "role": "Multisig", "name": member_name, "seed_env": env}
+    elif isinstance(cur, dict) and cur.get("public_key") \
+            and (cur.get("secret_key") or cur.get("seed_env")):
+        m = dict(cur)
+        m["name"] = member_name
+    else:
+        addr, pk, sk = crypto.keygen(crypto.VAULT_SIG)
+        m = {"address": addr, "public_key": pk, "secret_key": sk,
+             "sigset": "ML-DSA-87", "role": "Multisig", "name": member_name}
+    members_vault[member_name] = m
+    save_vault(vault)
+    member_addr = crypto.address_from_pubkey(
+        bytes.fromhex(m["public_key"]))
+    # NOTE: threshold>2 needs more members — register additional
+    # <wallet>C, <wallet>D... entries and raise threshold accordingly.
+    db.execute(
+        "INSERT INTO multisig_scripts"
+        "(address,threshold,pubkeys,signer_addrs,created_ts)"
+        " VALUES(?,?,?,?,?)",
+        (w["address"], threshold,
+         json.dumps([w["public_key"], m["public_key"]]),
+         json.dumps(sorted({w["address"], member_addr})),
+         int(time.time())))
+    admin.audit(db, "system", "vault_multisig_register",
+                {"wallet": wallet_name, "address": w["address"],
+                 "threshold": threshold, "member": member_name})
+    return {"ok": True, "address": w["address"], "threshold": threshold,
+            "member": member_name,
+            "member_off_disk": bool(seed and len(seed) == 64)}
+
+
+def _script_signers(w: dict, ms) -> list:
+    """Ordered signer dicts (with resolved '_sk') for a spend from vault
+    wallet w. ms=None -> single-sig [w]. Multisig -> w plus vault
+    multisig_members whose pubkey is in the script; unresolvable members
+    (missing env seed) are skipped — caller checks the count."""
+    if ms is None:
+        return [dict(w, _sk=w.get("secret_key"))] \
+            if w.get("secret_key") else []
+    try:
+        allowed_pks = {str(p).lower()
+                       for p in json.loads(ms["pubkeys"])}
+    except Exception:
+        allowed_pks = set()
+    signers = []
+    if w.get("secret_key") \
+            and str(w.get("public_key", "")).lower() in allowed_pks:
+        signers.append(dict(w, _sk=w["secret_key"]))
+    vault = load_vault()
+    for m in (vault.get("multisig_members") or {}).values():
+        if not isinstance(m, dict) \
+                or str(m.get("public_key", "")).lower() not in allowed_pks:
+            continue
+        try:
+            sk = _resolve_member_sk(m)
+        except Exception:
+            continue
+        signers.append({"public_key": m["public_key"],
+                        "sigset": m.get("sigset", "ML-DSA-87"),
+                        "_sk": sk})
+    # dedup by pubkey, stable order
+    seen, out = set(), []
+    for s in signers:
+        pk = str(s.get("public_key", "")).lower()
+        if pk and pk not in seen:
+            seen.add(pk)
+            out.append(s)
+    return out
 
 
 def escrow_script(db=None) -> dict:

@@ -395,6 +395,7 @@ def _sync_loop(app, chain, db):
         try:
             if config.MESH:
                 mesh.refresh()
+                mesh.note_epoch(chain.current_epoch())
                 best_url, _key = mesh.best_peer()
                 peer_list = [best_url] if best_url else []
                 states = [(u, r["state"]) for u, r in mesh.peers.items()
