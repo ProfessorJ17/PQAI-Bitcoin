@@ -112,12 +112,15 @@ def scan_deposits(db, chain):
     credited = 0
     req_confs = _required_confs(db)
     reorg_checked = set()
+    # one tip-height fetch per scan — calling _tip_height() per tx would
+    # hammer the Esplora API once per transaction (rate-limit/ban risk)
+    tip_h = _tip_height()
     for tx in txs:
         txid = tx.get("txid")
         status = tx.get("status", {})
         confs = status.get("confirmed") and \
             (status.get("block_height") and
-             _tip_height() - status["block_height"] + 1 or 0) or 0
+             tip_h - status["block_height"] + 1 or 0) or 0
         for vout in tx.get("vout", []):
             if vout.get("scriptpubkey_address") != addr:
                 continue

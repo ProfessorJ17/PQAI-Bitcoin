@@ -79,17 +79,19 @@ _RATE_LOCK = __import__("threading").Lock()
 
 def _direct_peer_trusted() -> bool:
     """True when the TCP peer is a local reverse proxy (cloudflared) or
-    a private-network host — only then are CF-Connecting-IP / XFF
-    headers meaningful. A direct public client can forge them, which
-    would defeat every IP-keyed limit (rate limits, per-IP miner cap)."""
+    an explicitly configured trusted proxy — only then are
+    CF-Connecting-IP / XFF headers meaningful. A direct client can forge
+    them, which would defeat every IP-keyed limit (rate limits, per-IP
+    miner cap). NOTE: do NOT blanket-trust private IPs — any host on the
+    LAN could then spoof headers; list extra proxies in
+    PQBIT_TRUSTED_PROXIES (comma-separated IPs) if a LAN proxy exists."""
     ra = request.remote_addr or ""
     if ra in ("127.0.0.1", "::1"):
         return True
-    try:
-        import ipaddress
-        return ipaddress.ip_address(ra).is_private
-    except ValueError:
-        return False
+    for p in os.environ.get("PQBIT_TRUSTED_PROXIES", "").split(","):
+        if p.strip() and ra == p.strip():
+            return True
+    return False
 
 
 def _client_ip() -> str:

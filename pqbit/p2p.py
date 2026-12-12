@@ -47,15 +47,14 @@ def _tip_block_info():
 
 def _client_ip() -> str:
     # same trust rule as api._client_ip: forwarding headers only count
-    # when the direct peer is a local/private proxy (e.g. cloudflared)
+    # from loopback or PQBIT_TRUSTED_PROXIES entries — never blanket-
+    # trust private IPs (any LAN host could forge XFF/CF headers)
     ra = request.remote_addr or ""
     trusted = ra in ("127.0.0.1", "::1")
     if not trusted:
-        try:
-            import ipaddress
-            trusted = ipaddress.ip_address(ra).is_private
-        except ValueError:
-            trusted = False
+        trusted = ra in [p.strip() for p in
+                         os.environ.get("PQBIT_TRUSTED_PROXIES", "")
+                         .split(",") if p.strip()]
     if trusted:
         cf = (request.headers.get("CF-Connecting-IP") or "").strip()
         if cf:

@@ -256,6 +256,12 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
         return {"ok": False, "error": f"invalid asset '{asset}' — must be PQB or RHD"}
     if amount_units <= 0:
         return {"ok": False, "error": "amount must be positive"}
+    # amounts land in SQLite INTEGER columns — an absurd listing would
+    # pass balance checks then fail settlement forever (webhook retry
+    # loop, buyer paid, no coins). Cap at the same bound consensus uses.
+    if amount_units > config.DB_SAFE_MAX:
+        return {"ok": False,
+                "error": "amount exceeds per-output safety bound"}
 
     price = Decimal(str(price_usd))
     if not price.is_finite():
