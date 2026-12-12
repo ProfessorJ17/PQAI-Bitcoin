@@ -31,3 +31,4 @@ build/
 geminikey.txt
 *.asc
 pqbit_node.env
+firebase-adminsdk.json

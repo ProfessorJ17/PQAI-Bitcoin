@@ -72,51 +72,6 @@ def create_rhd_checkout(uid: str, email: str, quantity: int = 1):
         return {"ok": False, "error": str(e)}
 
 
-def create_marketplace_checkout(buyer_uid: str, buyer_email: str,
-                                buyer_addr: str, listing_id: str,
-                                price_usd: float, asset: str,
-                                amount_coin: float) -> dict:
-    """Stripe checkout for a P2P listing purchase.
-
-    buyer pays the full (gross) price_usd.
-    Tax split is applied server-side in handle_webhook on confirmation.
-    """
-    _init()
-    if not stripe.api_key:
-        return {"ok": False, "error": "stripe not configured"}
-    if price_usd < 0.50:
-        return {"ok": False, "error": "listing price too low for Stripe ($0.50 min)"}
-
-    asset_label = "PQB" if asset == "PQB" else "RHD"
-    description = (
-        f"{amount_coin:,.6f} {asset_label}  "
-        f"(P2P listing {listing_id[:8]}…)  "
-        f"— 33.01 % platform tax included"
-    )
-    try:
-        sess = stripe.checkout.Session.create(
-            mode="payment",
-            customer_email=buyer_email,
-            line_items=[{"price_data": {
-                "currency": "usd",
-                "unit_amount": int(round(price_usd * 100)),
-                "product_data": {"name": description}},
-                "quantity": 1}],
-            metadata={
-                "kind":        "marketplace_buy",
-                "buyer_uid":   buyer_uid,
-                "buyer_addr":  buyer_addr,
-                "listing_id":  listing_id,
-                "price_usd":   str(price_usd),
-            },
-            success_url=f"{_app_url()}/?paid=mkt&lid={listing_id}",
-            cancel_url =f"{_app_url()}/?cancel=mkt&lid={listing_id}",
-        )
-        return {"ok": True, "checkoutUrl": sess.url, "session": sess.id}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-
-
 def create_pqb_checkout(uid: str, email: str, usd_amount: float,
                         credit_cents: int = 0):
     """Buy PQB directly with card. PQB amount fixed at purchase-time oracle.

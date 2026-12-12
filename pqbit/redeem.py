@@ -96,6 +96,29 @@ def restore_credit_cents(db, uid: str, cents: int):
         add_credit_cents(db, uid, cents)
 
 
+def _input_owner_asset(db, inp: dict):
+    """(owner, asset) for a tx input's prevout — UTXO row first, then the
+    confirmed prev tx's outputs (survives spent-UTXO pruning)."""
+    ut = db.query_one(
+        "SELECT owner,asset FROM utxos WHERE txid=? AND vout=?",
+        (inp.get("txid"), inp.get("vout")))
+    if ut:
+        return ut["owner"], ut["asset"]
+    prev = db.query_one("SELECT data_json FROM txs WHERE txid=?",
+                        (inp.get("txid"),))
+    if prev:
+        try:
+            ptx = json.loads(prev["data_json"])
+            vout = int(inp.get("vout"))
+            outs = ptx.get("outputs") or []
+            if 0 <= vout < len(outs):
+                o = outs[vout]
+                return o.get("owner"), o.get("asset", config.ASSET_PQB)
+        except Exception:
+            pass
+    return None, None
+
+
 def _treasury_pqb_usd(db, chain) -> float:
     """USD value of Treasury's spendable PQB at the admin-set price."""
     w = admin_send.vault_wallet("Treasury")
@@ -135,15 +158,14 @@ def handle_redeem(db, chain, uid: str, txid: str) -> dict:
         return {"ok": False, "error": "tx does not burn RHD to burn address"}
 
     # every RHD input must belong to the caller — stops redeeming
-    # someone else's burn
+    # someone else's burn. UTXO rows can be pruned (PRUNE_SPENT_UTXOS),
+    # so fall back to the prev tx's recorded outputs for ownership.
     mine = _user_addresses(db, uid)
     for inp in tx.get("inputs", []):
-        ut = db.query_one(
-            "SELECT owner,asset FROM utxos WHERE txid=? AND vout=?",
-            (inp["txid"], inp["vout"]))
-        if not ut:
+        owner, asset = _input_owner_asset(db, inp)
+        if owner is None:
             return {"ok": False, "error": "input utxo not found"}
-        if ut["asset"] == config.ASSET_RHD and ut["owner"] not in mine:
+        if asset == config.ASSET_RHD and owner not in mine:
             return {"ok": False, "error": "burn tx spends another user's RHD"}
 
     qty = Decimal(rhd_burned) / Decimal(config.COIN)      # whole+frac RHD
@@ -169,36 +191,46 @@ def handle_redeem(db, chain, uid: str, txid: str) -> dict:
     admin.audit(db, uid, "rhd_burn_seen",
                 {"txid": txid, "rhd_base": rhd_burned, "usd": usd})
 
-    if config.RHD_ONCHAIN_REDEEM:
-        # --- Option B: Treasury pays PQB worth $usd at spot ---
-        reserve_need = usd * config.RHD_RESERVE_MULTIPLE
-        if _treasury_pqb_usd(db, chain) < reserve_need:
-            _release_claim()
-            admin.audit(db, "system", "rhd_redeem_blocked_reserve",
-                        {"txid": txid, "need_usd": reserve_need})
-            return {"ok": False,
-                    "error": "treasury reserve below required multiple; "
-                             "redemption paused (try credit mode)"}
-        pqb_units = int((Decimal(str(usd))
-                          / Decimal(str(stripe_pay.pqb_usd_price())))
-                         * Decimal(config.COIN))
-        to_addr = db.get_setting(f"user_addr:{uid}")
-        if not to_addr:
-            _release_claim()
-            return {"ok": False, "error": "no registered PQB address"}
-        res = admin_send.send(db, chain, "Treasury", to_addr,
-                              pqb_units, config.ASSET_PQB)
-        if not res.get("ok"):
-            _release_claim()
-            return {"ok": False,
-                    "error": f"treasury payout failed: {res.get('error')}"}
-        mode = "onchain"
-        payout = {"txid": res.get("txid"), "pqb": pqb_units}
-    else:
-        # --- Option A (default): USD credit toward next PQB purchase ---
-        add_credit_cents(db, uid, cents)
-        mode = "credit"
-        payout = {"credit_cents": cents}
+    try:
+        if config.RHD_ONCHAIN_REDEEM:
+            # --- Option B: Treasury pays PQB worth $usd at spot ---
+            reserve_need = usd * config.RHD_RESERVE_MULTIPLE
+            if _treasury_pqb_usd(db, chain) < reserve_need:
+                _release_claim()
+                admin.audit(db, "system", "rhd_redeem_blocked_reserve",
+                            {"txid": txid, "need_usd": reserve_need})
+                return {"ok": False,
+                        "error": "treasury reserve below required "
+                                 "multiple; redemption paused "
+                                 "(try credit mode)"}
+            pqb_units = int((Decimal(str(usd))
+                              / Decimal(str(stripe_pay.pqb_usd_price())))
+                             * Decimal(config.COIN))
+            to_addr = db.get_setting(f"user_addr:{uid}")
+            if not to_addr:
+                _release_claim()
+                return {"ok": False, "error": "no registered PQB address"}
+            res = admin_send.send(db, chain, "Treasury", to_addr,
+                                  pqb_units, config.ASSET_PQB)
+            if not res.get("ok"):
+                _release_claim()
+                return {"ok": False,
+                        "error": f"treasury payout failed: "
+                                 f"{res.get('error')}"}
+            mode = "onchain"
+            payout = {"txid": res.get("txid"), "pqb": pqb_units}
+        else:
+            # --- Option A (default): USD credit toward next purchase ---
+            add_credit_cents(db, uid, cents)
+            mode = "credit"
+            payout = {"credit_cents": cents}
+    except Exception as e:
+        # an unexpected failure must NOT strand the claim — that would
+        # permanently block this txid from ever redeeming
+        _release_claim()
+        admin.audit(db, "system", "rhd_redeem_error",
+                    {"txid": txid, "err": str(e)[:500]})
+        return {"ok": False, "error": f"redemption error: {e}"}
 
     db.execute(
         "INSERT INTO events(kind,ref,amount,ts) VALUES('rhd_redeem',?,?,?)",

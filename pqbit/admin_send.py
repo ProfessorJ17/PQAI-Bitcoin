@@ -20,6 +20,68 @@ def vault_wallet(name: str):
         return None
 
 
+def load_vault() -> dict:
+    try:
+        if os.path.exists(config.VAULT_PATH):
+            return json.load(open(config.VAULT_PATH))
+    except Exception:
+        pass
+    return {}
+
+
+def save_vault(vault: dict):
+    tmp = config.VAULT_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(vault, f, indent=2)
+    os.replace(tmp, config.VAULT_PATH)
+
+
+def writer_keys() -> list:
+    """Local block-writer signing keys: every entry under vault['writers']
+    plus the 'Node' wallet as a fallback when no writers map exists.
+    Callers MUST still filter against config.WRITER_PUBKEYS — holding a
+    key is not authorization; the env-configured set is consensus."""
+    vault = load_vault()
+    writers = vault.get("writers")
+    if isinstance(writers, dict) and writers:
+        return [w for w in writers.values()
+                if isinstance(w, dict) and w.get("secret_key")
+                and w.get("public_key")]
+    node = vault.get("Node")
+    return [node] if isinstance(node, dict) and node.get("secret_key") \
+        and node.get("public_key") else []
+
+
+def add_writer_key(name: str, wallet: dict):
+    """Store an extra block-writer key under vault['writers'][name].
+    The key only becomes usable once its pubkey is added to
+    PQBIT_WRITER_PUBKEYS on every node (consensus config, restart)."""
+    vault = load_vault()
+    writers = vault.setdefault("writers", {})
+    if name in writers:
+        return {"ok": False, "error": f"writer '{name}' exists"}
+    writers[name] = {
+        "address": wallet.get("address"),
+        "public_key": wallet["public_key"],
+        "secret_key": wallet["secret_key"],
+        "sigset": wallet.get("sigset", "ML-DSA-87"),
+        "role": "Writer",
+    }
+    save_vault(vault)
+    return {"ok": True, "name": name,
+            "public_key": wallet["public_key"]}
+
+
+def remove_writer_key(name: str):
+    vault = load_vault()
+    writers = vault.get("writers") or {}
+    if name not in writers:
+        return {"ok": False, "error": f"writer '{name}' not found"}
+    del writers[name]
+    save_vault(vault)
+    return {"ok": True}
+
+
 def ensure_node_wallet() -> dict:
     """The 'Node' vault wallet signs every produced block (writer auth).
     Created once on first run; its pubkey goes into PQBIT_WRITER_PUBKEY

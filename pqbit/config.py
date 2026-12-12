@@ -128,6 +128,22 @@ WRITER_PUBKEY_HEX = os.environ.get(
     "PQBIT_WRITER_PUBKEY", "").strip().lower()
 WRITER_SIGSET = os.environ.get("PQBIT_WRITER_SIGSET", "ML-DSA-87")
 WRITER_SIG_FROM = int(os.environ.get("PQBIT_WRITER_SIG_FROM", "0") or 0)
+# M-of-N writer threshold: PQBIT_WRITER_PUBKEYS is a comma-separated set
+# of authorized writer pubkeys (defaults to {PQBIT_WRITER_PUBKEY});
+# PQBIT_WRITER_THRESHOLD requires that many DISTINCT keys' signatures on
+# every block >= WRITER_SIG_FROM. 1-of-1 = today's behavior; raising it
+# (e.g. 2-of-3) is a consensus change — set the same env on ALL nodes.
+# Keys live in genesis_vault.json under "writers" (or the "Node" wallet
+# as a one-key fallback); only keys in the authorized set may sign.
+WRITER_PUBKEYS = {p.strip().lower() for p in os.environ.get(
+    "PQBIT_WRITER_PUBKEYS", "").split(",") if p.strip()}
+if not WRITER_PUBKEYS and WRITER_PUBKEY_HEX:
+    WRITER_PUBKEYS = {WRITER_PUBKEY_HEX}
+try:
+    WRITER_THRESHOLD = max(1, int(os.environ.get(
+        "PQBIT_WRITER_THRESHOLD", "1") or 1))
+except Exception:
+    WRITER_THRESHOLD = 1
 
 # --- Assets ---
 ASSET_PQB = "PQB"

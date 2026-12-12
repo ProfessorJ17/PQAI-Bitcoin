@@ -150,16 +150,23 @@ def create_app(db_path=None):
 
     # ---- BTC deposit scanner + marketplace escrow matcher (every 30s) ----
     from pqbit import marketplace as _mkt_sync
+    _btc_fail_ts = [0.0]
     def _btc_loop():
         while True:
             try:
                 btc_rails.scan_deposits(db, chain)
-            except Exception:
-                pass
+            except Exception as e:
+                # silent failure = deposits stop crediting invisibly;
+                # log throttled to one line per 5 min
+                if time.time() - _btc_fail_ts[0] > 300:
+                    _btc_fail_ts[0] = time.time()
+                    app.logger.warning("btc scan failed: %s", e)
             try:
                 _mkt_sync.sync_escrow(db)
-            except Exception:
-                pass
+            except Exception as e:
+                if time.time() - _btc_fail_ts[0] > 300:
+                    _btc_fail_ts[0] = time.time()
+                    app.logger.warning("escrow sync failed: %s", e)
             time.sleep(30)
     threading.Thread(target=_btc_loop, daemon=True).start()
 
@@ -295,12 +302,35 @@ def _follower_bootstrap(db_path):
     if has_blocks or not config.PEERS:
         return
     import requests
+    pin = os.environ.get("PQBIT_GENESIS_HASH", "").strip().lower()
     for peer in config.PEERS:
         try:
             r = requests.get(peer + "/api/pqbit/p2p/snapshot",
                              headers={"X-Node-Token": config.NODE_TOKEN},
                              timeout=60)
             if r.ok and len(r.content) > 1000:
+                # A snapshot is a raw DB — a malicious/compromised peer
+                # could serve a self-consistent FORK. When a genesis pin
+                # is configured, verify block 0 before trusting ANY of it.
+                if pin:
+                    try:
+                        import sqlite3 as _sq
+                        tmp = db_path + ".verify"
+                        with open(tmp, "wb") as f:
+                            f.write(r.content)
+                        vc = _sq.connect(tmp)
+                        ghash = vc.execute(
+                            "SELECT hash FROM blocks WHERE height=0"
+                        ).fetchone()
+                        vc.close()
+                        os.remove(tmp)
+                        if not ghash or str(ghash[0]).lower() != pin:
+                            print(f"[p2p] snapshot from {peer} failed "
+                                  "genesis pin check — rejected")
+                            continue
+                    except Exception as e:
+                        print(f"[p2p] snapshot verify error: {e}")
+                        continue
                 with open(db_path, "wb") as f:
                     f.write(r.content)
                 print(f"[p2p] follower bootstrapped from {peer} "

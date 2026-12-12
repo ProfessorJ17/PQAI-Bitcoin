@@ -91,6 +91,8 @@ def scan_deposits(db, chain):
         (int(time.time()) - 600,))
 
     credited = 0
+    req_confs = _required_confs(db)
+    reorg_checked = set()
     for tx in txs:
         txid = tx.get("txid")
         status = tx.get("status", {})
@@ -100,15 +102,36 @@ def scan_deposits(db, chain):
         for vout in tx.get("vout", []):
             if vout.get("scriptpubkey_address") != addr:
                 continue
-            key = (txid, vout.get("n", 0))
+            n = vout.get("n")
+            if n is None:
+                continue
+            try:
+                sat = int(vout.get("value") or 0)
+            except Exception:
+                continue
+            if sat <= 0:
+                continue
+            key = (txid, n)
             existing = db.query_one(
                 "SELECT status FROM btc_deposits WHERE txid=? AND vout=?",
                 key)
             if existing and existing["status"] == "credited":
+                # Reorg watch: if this tx's confirmations dropped below
+                # the required count AFTER we paid out, the BTC may be
+                # gone while the PQB is gone too — flag for admin review.
+                # (confs only decrease via a reorg; tip height is monotonic)
+                if confs < req_confs and txid not in reorg_checked:
+                    reorg_checked.add(txid)
+                    db.execute(
+                        "UPDATE btc_deposits SET status='reorg_suspect' "
+                        "WHERE txid=? AND status='credited'",
+                        (txid,))
+                    admin.audit(db, "system", "btc_reorg_suspect",
+                                {"txid": txid, "confs": confs,
+                                 "required": req_confs})
                 continue
-            sat = vout.get("value", 0)
             # credit only after required confirmations
-            if confs < _required_confs(db):
+            if confs < req_confs:
                 db.execute(
                     "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
                     "ts) VALUES(?,?,?,'seen',?) "

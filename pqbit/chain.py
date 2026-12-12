@@ -921,43 +921,116 @@ class Chain:
             self.db.conn.commit()
         return block
 
-    def _sign_block(self, block: dict):
-        """Producer authentication: ML-DSA signature over the block hash
-        using the 'Node' genesis-vault key. Returns the producer field
-        or None when no node wallet exists (dev/single-node)."""
+    def _local_writer_keys(self):
+        """This node's block-signing keys, filtered to the authorized
+        writer set. Empty set = dev mode (no producer auth)."""
         try:
             from . import admin_send
-            w = admin_send.vault_wallet("Node")
-            if not w or not w.get("secret_key"):
-                return None
-            cls = crypto.sigset_cls(w.get("sigset", "ML-DSA-87"))
-            if cls is None:
+            auth = config.WRITER_PUBKEYS
+            if not auth:
+                return []
+            return [w for w in admin_send.writer_keys()
+                    if str(w.get("public_key", "")).lower() in auth]
+        except Exception:
+            return []
+
+    def _sign_block(self, block: dict):
+        """Producer authentication: ML-DSA signature(s) over the block
+        hash from local writer keys in genesis_vault.json.
+
+        Format: legacy {sigset,pubkey,sig} when this node holds exactly
+        one authorized key and threshold==1 (byte-identical to the
+        original scheme); otherwise {scheme:'m-of-n', sigs:[...]} carrying
+        one signature per local writer key. Returns None when no writer
+        key exists (dev/single-node)."""
+        try:
+            keys = self._local_writer_keys()
+            if not keys:
                 return None
             msg = bytes.fromhex(block["hash"])
-            return {"sigset": w.get("sigset", "ML-DSA-87"),
-                    "pubkey": w["public_key"],
-                    "sig": crypto.sign(cls, w["secret_key"], msg)}
+            sigs = []
+            for w in keys:
+                sname = w.get("sigset", "ML-DSA-87")
+                cls = crypto.sigset_cls(sname)
+                if cls is None or not w.get("secret_key"):
+                    continue
+                sigs.append({"sigset": sname,
+                             "pubkey": w["public_key"],
+                             "sig": crypto.sign(cls, w["secret_key"], msg)})
+            if not sigs:
+                return None
+            if len(sigs) == 1 and config.WRITER_THRESHOLD <= 1:
+                s = sigs[0]
+                return {"sigset": s["sigset"], "pubkey": s["pubkey"],
+                        "sig": s["sig"]}
+            return {"scheme": "m-of-n", "sigs": sigs}
         except Exception:
             return None
 
-    def _verify_block_producer(self, block: dict):
-        """Check a block's producer signature against the configured
-        writer pubkey. Only enforced at heights >= WRITER_SIG_FROM when
-        WRITER_PUBKEY_HEX is set — earlier blocks predate the feature."""
+    def _valid_writer_sig_count(self, prod: dict, msg: bytes) -> int:
+        """Count DISTINCT authorized writer keys with a valid signature
+        in an m-of-n producer field. Dedup by pubkey — one key's sig can
+        never count twice toward the threshold."""
+        sigs = prod.get("sigs")
+        if not isinstance(sigs, list):
+            return 0
+        auth = config.WRITER_PUBKEYS
+        seen = set()
+        good = 0
+        for s in sigs[:32]:                # bound verify cost
+            if not isinstance(s, dict):
+                continue
+            pk = str(s.get("pubkey", "")).lower()
+            if pk not in auth or pk in seen:
+                continue
+            cls = crypto.sigset_cls(s.get("sigset"))
+            if cls is None:
+                continue
+            try:
+                if crypto.verify(cls, s.get("pubkey"), msg,
+                                 s.get("sig") or ""):
+                    seen.add(pk)
+                    good += 1
+            except Exception:
+                continue
+        return good
+
+    def _verify_block_producer(self, block: dict, height: int = 0):
+        """Check a block's producer authentication against the configured
+        writer set/threshold. Only enforced at heights >= WRITER_SIG_FROM
+        when an authorized writer pubkey is configured — earlier blocks
+        predate the feature.
+
+        threshold<=1: legacy single-sig OR m-of-n with >=1 valid sig.
+        threshold>1 : m-of-n REQUIRED with >=threshold distinct valid
+        signatures (a single-key compromise can no longer forge blocks)."""
+        if not config.WRITER_PUBKEYS or height < config.WRITER_SIG_FROM:
+            return None
         prod = block.get("producer")
         if not isinstance(prod, dict):
             return "missing producer signature"
-        if str(prod.get("pubkey", "")).lower() != config.WRITER_PUBKEY_HEX:
+        try:
+            msg = bytes.fromhex(block["hash"])
+        except Exception:
+            return "bad block hash"
+        if prod.get("scheme") == "m-of-n" or "sigs" in prod:
+            need = config.WRITER_THRESHOLD
+            good = self._valid_writer_sig_count(prod, msg)
+            if good < need:
+                return (f"producer sigs {good}/{need} below "
+                        f"threshold {need}")
+            return None
+        # legacy single-signer format
+        if config.WRITER_THRESHOLD > 1:
+            return "m-of-n producer signatures required"
+        if str(prod.get("pubkey", "")).lower() \
+                not in config.WRITER_PUBKEYS:
             return "producer key mismatch"
         if prod.get("sigset") != config.WRITER_SIGSET:
             return "producer sigset mismatch"
         cls = crypto.sigset_cls(prod.get("sigset"))
         if cls is None:
             return "bad producer sigset"
-        try:
-            msg = bytes.fromhex(block["hash"])
-        except Exception:
-            return "bad block hash"
         if not crypto.verify(cls, prod.get("pubkey"), msg,
                              prod.get("sig") or ""):
             return "bad producer signature"
@@ -1164,9 +1237,9 @@ class Chain:
                 # be signed by the configured node key — PoP shares are
                 # not PoW, so this is what stops a peer feeding a forged
                 # (but structurally valid) chain to followers
-                if config.WRITER_PUBKEY_HEX \
+                if config.WRITER_PUBKEYS and h > 0 \
                         and h >= config.WRITER_SIG_FROM:
-                    perr = self._verify_block_producer(block)
+                    perr = self._verify_block_producer(block, h)
                     if perr:
                         return {"ok": False, "error": perr}
                 # genesis pin: once known (local genesis, snapshot meta,

@@ -11,12 +11,18 @@ same backup phrase always reproduces the same PQ address.
 """
 import hashlib
 import os
+import threading
 
 from mnemonic import Mnemonic
 
 from . import crypto
 
 MN = Mnemonic("english")
+# ML-DSA's DRBG is process-global: two concurrent derive_keys calls could
+# interleave set_drbg_seed/keygen and derive the WRONG key from a
+# mnemonic (funds sent to an address the user can't reproduce). The
+# Flask server is threaded, so serialize the whole seed->keygen window.
+_DRBG_LOCK = threading.Lock()
 
 
 def generate_mnemonic(words: int = 24) -> str:
@@ -42,13 +48,14 @@ def derive_keys(mnemonic: str, passphrase: str = "", account: int = 0,
     -> (address, pubkey_hex, secretkey_hex, sigset_name)"""
     sig = sig or crypto.VAULT_SIG
     seed64 = mnemonic_to_seed(mnemonic, passphrase)
-    sig.set_drbg_seed(_drbg_seed(seed64, account, "ML-DSA"))
-    try:
-        pk, sk = sig.keygen()
-    finally:
-        # restore forward-secret DRBG — never leave a known seed in the
-        # global DRBG state or later keygens become predictable
-        sig.set_drbg_seed(os.urandom(48))
+    with _DRBG_LOCK:
+        sig.set_drbg_seed(_drbg_seed(seed64, account, "ML-DSA"))
+        try:
+            pk, sk = sig.keygen()
+        finally:
+            # restore forward-secret DRBG — never leave a known seed in
+            # the global DRBG state or later keygens become predictable
+            sig.set_drbg_seed(os.urandom(48))
     name = {id(crypto.SIG44): "ML-DSA-44",
             id(crypto.SIG65): "ML-DSA-65",
             id(crypto.SIG87): "ML-DSA-87"}[id(sig)]

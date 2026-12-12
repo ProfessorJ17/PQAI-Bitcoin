@@ -16,7 +16,10 @@ EDITABLE_PARAMS = {
     "rhd_price_usd": (0.01, 1_000_000, float),
     "pqb_usd_price": (0.000001, 10_000_000, float),
     "btc_confirmations": (1, 100, int),
-    "epoch_seconds": (1, 60, int),     # WARNING: changing re-anchors epochs
+    # NOTE: epoch_seconds is deliberately NOT editable — every epoch
+    # computation uses the config.EPOCH_SECONDS constant, so a runtime
+    # param would be either a no-op or a consensus split. Changing epoch
+    # length requires a coordinated chain upgrade, not a settings write.
     "tail_emission_per_epoch": (0, 100 * config.COIN, int),
     "payout_threshold": (0, 100 * config.COIN, int),
     "prune_keep_blocks": (0, 10_000_000, int),

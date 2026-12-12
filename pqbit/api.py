@@ -4,6 +4,7 @@ Auth: Firebase ID token on user routes; admin claim/role on /admin/*.
 Ledger: chain object from app.config['pqb_chain']; db from app.config['pqb_db'].
 """
 import json
+import os
 import time
 from decimal import Decimal
 
@@ -515,8 +516,11 @@ def mining_stats():
         "SELECT COALESCE(SUM(amount),0) s FROM pending_payouts"
         " WHERE asset=?", (config.ASSET_PQB,))["s"]
     return jsonify({"ok": True, "epoch": e, "miners_now": miners,
-                    "recent": recent, "epoch_seconds": config.EPOCH_SECONDS,
-                    "target_bits": config.SHARE_TARGET_BITS,
+                    "recent": recent,
+                    "epoch_seconds": config.EPOCH_SECONDS,
+                    "target_bits": admin.get_int_param(
+                        _db(), "share_target_bits")
+                    or config.SHARE_TARGET_BITS,
                     "pool_balance": pool_pending / config.COIN})
 
 
@@ -1060,4 +1064,65 @@ def admin_payout():
     if res.get("ok"):
         admin.audit(_db(), g.uid, "manual_payout",
                     {"body": body, "txid": res.get("txid")})
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+# ------------------------------------------------------------ writer keys
+@bp.get("/admin/writers")
+@auth.verify_token
+@auth.require_admin
+def admin_writers_list():
+    """Writer-set status: authorized pubkeys (consensus config) vs the
+    keys THIS node actually holds. Secrets are never returned."""
+    vault = admin_send.load_vault()
+    local = []
+    for name, w in (vault.get("writers") or {}).items():
+        local.append({"name": name, "public_key": w.get("public_key"),
+                      "sigset": w.get("sigset"),
+                      "authorized": str(w.get("public_key", "")).lower()
+                      in config.WRITER_PUBKEYS})
+    node = vault.get("Node") or {}
+    if node.get("public_key"):
+        local.append({"name": "Node", "public_key": node["public_key"],
+                      "sigset": node.get("sigset"),
+                      "authorized": str(node["public_key"]).lower()
+                      in config.WRITER_PUBKEYS})
+    return jsonify({"ok": True,
+                    "threshold": config.WRITER_THRESHOLD,
+                    "sig_from_height": config.WRITER_SIG_FROM,
+                    "authorized": sorted(config.WRITER_PUBKEYS),
+                    "local_keys": local,
+                    "note": "add pubkeys to PQBIT_WRITER_PUBKEYS + raise "
+                            "PQBIT_WRITER_THRESHOLD on ALL nodes to "
+                            "activate M-of-N"})
+
+
+@bp.post("/admin/writers/generate")
+@auth.verify_token
+@auth.require_admin
+def admin_writers_generate():
+    """Generate a new block-writer keypair, store it in the vault's
+    'writers' map. It can only sign once its pubkey is in the authorized
+    set — generating alone changes nothing consensus-wise."""
+    body = request.get_json(force=True, silent=True) or {}
+    name = str(body.get("name", "")).strip()
+    if not name or len(name) > 40 or not name.replace("_", "").isalnum():
+        return jsonify({"ok": False,
+                        "error": "name required (alnum/underscore, <=40)"}), 400
+    sname = body.get("sigset", config.WRITER_SIGSET)
+    cls = crypto.sigset_cls(sname)
+    if cls is None:
+        return jsonify({"ok": False, "error": "unknown sigset"}), 400
+    try:
+        # seeded derive — avoids the sigset's global DRBG entirely
+        addr, pk_hex, sk_hex = crypto.keygen_seeded(
+            cls, os.urandom(32).hex())
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"keygen failed: {e}"}), 500
+    res = admin_send.add_writer_key(name, {
+        "address": addr, "public_key": pk_hex,
+        "secret_key": sk_hex, "sigset": sname})
+    if res.get("ok"):
+        admin.audit(_db(), g.uid, "writer_key_add",
+                    {"name": name, "pubkey": pk_hex[:16] + "…"})
     return jsonify(res), (200 if res.get("ok") else 400)
