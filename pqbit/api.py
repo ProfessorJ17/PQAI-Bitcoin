@@ -445,8 +445,13 @@ def mining_stats():
         "SUM(share_count) shares FROM epoch_shares "
         "WHERE epoch_index>=? GROUP BY epoch_index ORDER BY epoch_index DESC "
         "LIMIT 20", (max(0, e - 20),))
+    pool_pending = _db().query_one(
+        "SELECT COALESCE(SUM(amount),0) s FROM pending_payouts"
+        " WHERE asset=?", (config.ASSET_PQB,))["s"]
     return jsonify({"ok": True, "epoch": e, "miners_now": miners,
-                    "recent": recent, "epoch_seconds": config.EPOCH_SECONDS})
+                    "recent": recent, "epoch_seconds": config.EPOCH_SECONDS,
+                    "target_bits": config.SHARE_TARGET_BITS,
+                    "pool_balance": pool_pending / config.COIN})
 
 
 # ------------------------------------------------------------ economy

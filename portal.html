@@ -1330,6 +1330,13 @@ window.addEventListener('DOMContentLoaded',()=>{
 
   // Always run ticker (public)
   refreshTicker();setInterval(refreshTicker,10000);
+  // Live epoch console: re-render mining tab every 3s while it's visible
+  let _miningBusy=false;
+  setInterval(async()=>{
+    const p=$('pane-mining');
+    if(!p||!p.classList.contains('active')||_miningBusy)return;
+    _miningBusy=true;try{await loadMining();}finally{_miningBusy=false;}
+  },3000);
   loadCaps();
 
   // Auth state: restore session only if user was ALREADY signed in
@@ -1837,7 +1844,7 @@ async function loadMining(){
     if($('mineEpochLen'))$('mineEpochLen').textContent=len?len+'s':'—';
     if($('mineTargetBits'))$('mineTargetBits').textContent=epoch?`2^${epoch.target_bits||mstats.targetBits||'—'}`:'—';
     if($('mineEmptyRule'))$('mineEmptyRule').textContent='Pot carries to next epoch';
-    if($('minePoolBal'))$('minePoolBal').textContent=mstats?mstats.poolBalance+' PQB pending':'—';
+    if($('minePoolBal'))$('minePoolBal').textContent=(mstats&&mstats.pool_balance!=null)?mstats.pool_balance+' PQB pending':'—';
 
     // epoch history from mining stats if available
     if(mstats&&mstats.recent&&mstats.recent.length){

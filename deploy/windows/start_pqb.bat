@@ -11,5 +11,5 @@ if exist pqbit_node.env (
         set "%%A=%%B"
     )
 )
-start "PQB-Node" /min pythonw pqbit_watchdog.py --miner PQB35MBpSytSrL8ufbznr5R2fK2KSqodGmrJ --threads 4
+start "PQB-Node" /min pythonw pqbit_watchdog.py --miner PQBP9RNDTspDx7iDrgYc91z3dgBiM6SQeqmx --threads 1
 echo PQB watchdog launched (minimized window). Check data\*.pid for PIDs.
