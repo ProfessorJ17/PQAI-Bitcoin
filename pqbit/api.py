@@ -1056,7 +1056,7 @@ def admin_btc_treasury():
 @bp.post("/admin/send")
 @auth.verify_token
 @auth.require_admin
-def admin_send():
+def admin_send_route():
     """Move funds from a genesis wallet (Creator/Treasury/Pool/Qatoshi).
     body: {from: 'Treasury', to: 'PQB...', amount: <base units>, asset?}"""
     body = request.get_json(force=True)
@@ -1077,7 +1077,7 @@ def admin_send():
 @bp.post("/admin/payout")
 @auth.verify_token
 @auth.require_admin
-def admin_payout():
+def admin_payout_route():
     """Legacy alias: pays out of the Treasury wallet via a real signed tx."""
     body = request.get_json(force=True)
     try:
