@@ -140,6 +140,15 @@ def rate(db) -> dict:
             "treasury": treasury_address(db)}
 
 
+def usd_to_satoshis(usd: float) -> int:
+    """USD -> satoshis at the BTC oracle. Returns 0 when the oracle is
+    unavailable (caller must refuse rather than guess a rate)."""
+    b = btc_usd()
+    if not b or usd <= 0:
+        return 0
+    return int(round(usd / b * 1e8))
+
+
 def quote_btc_to_pqb(db, satoshis: int) -> dict:
     """Quote a BTC payment -> PQB credit (before confirmations)."""
     b = btc_usd()
@@ -182,13 +191,15 @@ def _scan_deposits_locked(db, chain):
     # 'processing' forever — recycle anything stale (>10 min) back to
     # 'payout_failed' so the claim below retries it next pass
     for stale in db.query(
-            "SELECT txid,vout,credit_addr,pqb_amount FROM btc_deposits"
+            "SELECT txid,vout,credit_addr,pqb_amount,asset"
+            " FROM btc_deposits"
             " WHERE status='processing' AND ts<?",
             (int(time.time()) - 600,)):
         if stale.get("credit_addr") and stale.get("pqb_amount"):
             landed_txid = _payout_landed(
                 db, chain, stale["credit_addr"],
-                int(stale["pqb_amount"]), int(stale.get("ts") or 0))
+                int(stale["pqb_amount"]), int(stale.get("ts") or 0),
+                asset=stale.get("asset") or "PQB")
             # a landed tx can only satisfy ONE deposit — without the
             # attribution check a same-batch repeat deposit (same addr,
             # same oracle-priced amount) would false-match the FIRST
@@ -275,7 +286,7 @@ def _scan_deposits_locked(db, chain):
             # satoshi amount.  Ambiguous (0 or >1 open intents) -> the
             # deposit is marked 'ignored' for admin review.
             credit_addr = None
-            intent_id = None
+            intent_row = None
             memo = _op_return_memo(tx)
             if memo and memo.startswith("pqbc:") and \
                     crypto.is_address(memo[5:]):
@@ -284,7 +295,7 @@ def _scan_deposits_locked(db, chain):
                 it = _match_intent(db, sat)
                 if it:
                     credit_addr = it["pqb_addr"]
-                    intent_id = it["id"]
+                    intent_row = it
             if not credit_addr:
                 db.execute(
                     "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
@@ -309,61 +320,109 @@ def _scan_deposits_locked(db, chain):
                      int(time.time())))
             if claimed.rowcount == 0:
                 continue                      # already claimed/credited
-            q = quote_btc_to_pqb(db, sat)
-            if not q.get("ok"):
+            kind = (intent_row or {}).get("kind") or "topup"
+            payout_asset = "PQB"
+            payout_txid = None
+            if kind == "market":
+                # BTC paid for a marketplace listing: settle the escrow
+                # sale directly (escrow vault -> buyer, tax/seller-net
+                # recorded identically to a Stripe-funded sale). The BTC
+                # stays in the treasury as the payment — no PQB payout.
+                ref_id = intent_row.get("ref_id")
+                try:
+                    from . import marketplace
+                    sres = marketplace.settle_sale(
+                        db, chain, ref_id,
+                        session_id="btc:" + intent_row["id"])
+                except Exception as e:
+                    sres = {"ok": False, "error": str(e)}
+                if not sres.get("ok"):
+                    db.execute(
+                        "UPDATE btc_deposits SET status='payout_failed' "
+                        "WHERE txid=? AND vout=?", (txid, vout["n"]))
+                    admin.audit(db, "system", "btc_market_settle_failed",
+                                {"txid": txid, "vout": vout["n"],
+                                 "listing": ref_id,
+                                 "error": sres.get("error")})
+                    continue
+                payout_txid = sres.get("buyer_txid")
+                payout_asset = sres.get("asset") or "PQB"
+            else:
+                if kind == "rhd":
+                    # fixed-denomination voucher: qty * 1 RHD, priced in
+                    # BTC when the intent was created — no oracle needed
+                    # at settle time.
+                    try:
+                        units = int(intent_row.get("qty") or 0) * config.COIN
+                    except (TypeError, ValueError):
+                        units = 0
+                    payout_asset = "RHD"
+                    if units <= 0:
+                        db.execute(
+                            "UPDATE btc_deposits SET status='payout_failed'"
+                            " WHERE txid=? AND vout=?", (txid, vout["n"]))
+                        continue
+                else:
+                    q = quote_btc_to_pqb(db, sat)
+                    if not q.get("ok"):
+                        db.execute(
+                            "UPDATE btc_deposits SET status='payout_failed' "
+                            "WHERE txid=? AND vout=?", (txid, vout["n"]))
+                        continue
+                    units = q["pqb_units"]
+                # Oversize guard: the credit lands in a SQLite INTEGER
+                # UTXO — above DB_SAFE_MAX the send can never succeed and
+                # 'payout_failed' would retry forever every scan. Park it
+                # in a terminal 'too_large' state for manual handling
+                # instead (the BTC is safely in the treasury; only the
+                # credit fails).
+                if units > config.DB_SAFE_MAX:
+                    db.execute(
+                        "UPDATE btc_deposits SET status='too_large' "
+                        "WHERE txid=? AND vout=?", (txid, vout["n"]))
+                    admin.audit(db, "system", "btc_deposit_too_large",
+                                {"txid": txid, "vout": vout["n"],
+                                 "sat": sat, "units": units})
+                    continue
+                # persist the intended payout BEFORE sending — the stale-
+                # claim recovery uses (credit_addr, amount, asset) to
+                # verify on chain whether a crashed send actually landed
                 db.execute(
-                    "UPDATE btc_deposits SET status='payout_failed' "
-                    "WHERE txid=? AND vout=?", (txid, vout["n"]))
-                continue
-            # Oversize guard: the PQB credit lands in a SQLite INTEGER
-            # UTXO — above DB_SAFE_MAX the send can never succeed and
-            # 'payout_failed' would retry forever every scan. Park it in
-            # a terminal 'too_large' state for manual handling instead
-            # (the BTC is safely in the treasury; only the credit fails).
-            if q["pqb_units"] > config.DB_SAFE_MAX:
-                db.execute(
-                    "UPDATE btc_deposits SET status='too_large' "
-                    "WHERE txid=? AND vout=?", (txid, vout["n"]))
-                admin.audit(db, "system", "btc_deposit_too_large",
-                            {"txid": txid, "vout": vout["n"],
-                             "sat": sat, "pqb_units": q["pqb_units"]})
-                continue
-            # persist the intended payout BEFORE sending — the stale-
-            # claim recovery uses (credit_addr, pqb_amount) to verify on
-            # chain whether a crashed send actually landed
-            db.execute(
-                "UPDATE btc_deposits SET pqb_amount=? "
-                "WHERE txid=? AND vout=?",
-                (q["pqb_units"], txid, vout["n"]))
-            # Real payout: signed on-chain tx from the payout vault —
-            # never mints unbacked UTXOs.  Vault is admin-tunable via the
-            # 'btc_payout_vault' param (default Treasury; set to 'Creator'
-            # if that vault is the preferred source).
-            payout = admin_send.send(db, chain, _payout_vault(db),
-                                     credit_addr, q["pqb_units"], "PQB")
-            if not payout.get("ok"):
-                db.execute(
-                    "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
-                    "ts) VALUES(?,?,?,'payout_failed',?) "
-                    "ON CONFLICT(txid,vout) DO UPDATE SET status='payout_failed'",
-                    (txid, vout["n"], sat, int(time.time())))
-                continue
+                    "UPDATE btc_deposits SET pqb_amount=?, asset=? "
+                    "WHERE txid=? AND vout=?",
+                    (units, payout_asset, txid, vout["n"]))
+                # Real payout: signed on-chain tx from the payout vault —
+                # never mints unbacked UTXOs.  Vault is admin-tunable via
+                # the 'btc_payout_vault' param (default Treasury).
+                payout = admin_send.send(db, chain, _payout_vault(db),
+                                         credit_addr, units, payout_asset)
+                if not payout.get("ok"):
+                    db.execute(
+                        "INSERT INTO btc_deposits(txid,vout,amount_sat,"
+                        "status,ts) VALUES(?,?,?,'payout_failed',?) "
+                        "ON CONFLICT(txid,vout) DO UPDATE SET "
+                        "status='payout_failed'",
+                        (txid, vout["n"], sat, int(time.time())))
+                    continue
+                payout_txid = payout.get("txid")
             db.execute(
                 "UPDATE btc_deposits SET status='credited',"
-                " credit_addr=?, pqb_amount=?, payout_txid=?"
+                " credit_addr=?, pqb_amount=?, payout_txid=?, asset=?"
                 " WHERE txid=? AND vout=?",
-                (credit_addr, q["pqb_units"],
-                 payout.get("txid"), txid, vout["n"]))
+                (credit_addr,
+                 units if kind != "market" else None,
+                 payout_txid, payout_asset, txid, vout["n"]))
             db.execute(
                 "INSERT INTO events(kind,ref,amount,ts) VALUES('btc_deposit',"
                 "?,?,?)",
-                (f"{txid}:{vout['n']}->pqbit:{payout.get('txid')}",
+                (f"{txid}:{vout['n']}->{payout_asset}:"
+                 f"{payout_txid or 'settled'}",
                  sat, int(time.time())))
-            if intent_id:
+            if intent_row:
                 db.execute(
                     "UPDATE btc_intents SET status='matched',"
                     " matched_txid=?, matched_vout=? WHERE id=?",
-                    (txid, vout["n"], intent_id))
+                    (txid, vout["n"], intent_row["id"]))
             credited += 1
     return {"ok": True, "credited": credited, "treasury_sats": funded}
 
@@ -399,7 +458,7 @@ def _input_owner(db, inp) -> str | None:
 
 
 def _payout_landed(db, chain, credit_addr: str, pqb_units: int,
-                   since_ts: int = 0) -> str:
+                   since_ts: int = 0, asset: str = "PQB") -> str:
     """-> txid of a vault-funded PQB payout of exactly `pqb_units` to
     `credit_addr` created at/after `since_ts`, else "". Used to dedupe
     crashed 'processing' deposit claims — matching on (all-vault
@@ -439,7 +498,7 @@ def _payout_landed(db, chain, credit_addr: str, pqb_units: int,
             for o in outs:
                 try:
                     if o.get("owner") == credit_addr \
-                            and o.get("asset", "PQB") == "PQB" \
+                            and o.get("asset", "PQB") == asset \
                             and int(o.get("amount") or 0) == pqb_units:
                         hit = True
                         break
@@ -464,15 +523,42 @@ INTENT_MAX_OPEN    = 5             # per-user cap on simultaneous intents
 
 
 def _expire_intents(db):
+    expired = db.query(
+        "SELECT id,kind,ref_id FROM btc_intents"
+        " WHERE status='open' AND expires_ts<?",
+        (int(time.time()),))
     db.execute("UPDATE btc_intents SET status='expired'"
                " WHERE status='open' AND expires_ts<?",
                (int(time.time()),))
+    # A lapsed marketplace intent must release its listing reservation —
+    # otherwise the row sits 'reserved' forever with no payment coming.
+    # release_reservation -> 'expired' keeps the same settle semantics as
+    # an expired Stripe session (late payment can still complete it).
+    for it in expired:
+        if it["kind"] == "market" and it["ref_id"]:
+            try:
+                from . import marketplace
+                marketplace.release_reservation(
+                    db, it["ref_id"], "btc:" + it["id"])
+            except Exception:
+                pass
 
 
-def create_intent(db, uid: str, addr: str, satoshis: int) -> dict:
+def create_intent(db, uid: str, addr: str, satoshis: int,
+                  kind: str = "topup", ref_id: str = None,
+                  qty: int = None) -> dict:
     """Register 'I'm about to send `satoshis` to the BTC treasury'.
     The scanner matches a confirmed deposit with the exact same vout
-    value to `addr` — only when exactly ONE open intent matches."""
+    value to `addr` — only when exactly ONE open intent matches.
+
+    kind: 'topup' (PQB credit, default) | 'rhd' (qty vouchers -> RHD) |
+          'market' (ref_id = listing id; settles the escrow sale)."""
+    if kind not in ("topup", "rhd", "market"):
+        return {"ok": False, "error": "bad intent kind"}
+    if kind == "market" and not ref_id:
+        return {"ok": False, "error": "market intent needs ref_id"}
+    if kind == "rhd" and not (qty and qty > 0):
+        return {"ok": False, "error": "rhd intent needs qty"}
     if not crypto.is_address(addr):
         return {"ok": False, "error": "bad PQB address"}
     if satoshis <= 0 or satoshis > 21_000_000 * 100_000_000:
@@ -495,9 +581,11 @@ def create_intent(db, uid: str, addr: str, satoshis: int) -> dict:
     # the user is told to send the adjusted amount (memo path unaffected).
     target = satoshis + secrets.randbelow(997) + 1
     db.execute(
-        "INSERT INTO btc_intents(id,uid,pqb_addr,satoshis,status,"
-        "created_ts,expires_ts) VALUES(?,?,?,'open',?,?)",
-        (iid, uid, addr, target, now, now + INTENT_TTL_SECONDS))
+        "INSERT INTO btc_intents(id,uid,pqb_addr,satoshis,status,kind,"
+        "ref_id,qty,created_ts,expires_ts)"
+        " VALUES(?,?,?,?,'open',?,?,?,?,?)",
+        (iid, uid, addr, target, kind, ref_id, qty, now,
+         now + INTENT_TTL_SECONDS))
     return {"ok": True, "id": iid, "satoshis": target,
             "requested_satoshis": satoshis,
             "expires_in": INTENT_TTL_SECONDS,
@@ -517,7 +605,7 @@ def _match_intent(db, satoshis: int):
     Never guesses: 0 or >1 candidates -> None (deposit stays ignored)."""
     _expire_intents(db)
     rows = db.query(
-        "SELECT id,pqb_addr,satoshis FROM btc_intents"
+        "SELECT * FROM btc_intents"
         " WHERE status='open' AND satoshis=? AND expires_ts>?"
         " ORDER BY created_ts LIMIT 2",
         (satoshis, int(time.time())))

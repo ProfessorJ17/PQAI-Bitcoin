@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS btc_deposits (
     credit_addr TEXT,
     pqb_amount INTEGER,
     payout_txid TEXT,                      -- on-chain payout attribution
+    asset TEXT NOT NULL DEFAULT 'PQB',     -- payout asset (PQB|RHD)
     ts INTEGER NOT NULL,
     PRIMARY KEY (txid, vout)
 );
@@ -138,6 +139,9 @@ CREATE TABLE IF NOT EXISTS btc_intents (
     pqb_addr    TEXT NOT NULL,               -- credit destination
     satoshis    INTEGER NOT NULL,            -- exact expected vout value
     status      TEXT NOT NULL DEFAULT 'open',-- open|matched|expired|cancelled
+    kind        TEXT NOT NULL DEFAULT 'topup',-- topup|rhd|market
+    ref_id      TEXT,                        -- market listing id when kind='market'
+    qty         INTEGER,                     -- RHD voucher count when kind='rhd'
     matched_txid TEXT,
     matched_vout INTEGER,
     created_ts  INTEGER NOT NULL,
@@ -227,9 +231,19 @@ class DB:
                         f"ALTER TABLE market_listings ADD COLUMN {col} {ddl}")
             dep_cols = {r[1] for r in self.conn.execute(
                 "PRAGMA table_info(btc_deposits)")}
-            if "payout_txid" not in dep_cols:
-                self.conn.execute(
-                    "ALTER TABLE btc_deposits ADD COLUMN payout_txid TEXT")
+            for col, ddl in (("payout_txid", "TEXT"),
+                             ("asset", "TEXT NOT NULL DEFAULT 'PQB'")):
+                if col not in dep_cols:
+                    self.conn.execute(
+                        f"ALTER TABLE btc_deposits ADD COLUMN {col} {ddl}")
+            int_cols = {r[1] for r in self.conn.execute(
+                "PRAGMA table_info(btc_intents)")}
+            for col, ddl in (("kind", "TEXT NOT NULL DEFAULT 'topup'"),
+                             ("ref_id", "TEXT"),
+                             ("qty", "INTEGER")):
+                if col not in int_cols:
+                    self.conn.execute(
+                        f"ALTER TABLE btc_intents ADD COLUMN {col} {ddl}")
             wp_cols = {r[1] for r in self.conn.execute(
                 "PRAGMA table_info(webhook_processed)")}
             if "status" not in wp_cols:

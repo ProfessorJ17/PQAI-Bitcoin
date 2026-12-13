@@ -1297,6 +1297,92 @@ def btc_intents():
                     "intents": btc_rails.list_my_intents(_db(), g.uid)})
 
 
+@bp.post("/rhd/btc-intent")
+@auth.verify_token
+def rhd_btc_intent():
+    """Buy RHD vouchers with BTC.
+    body: {quantity: int} — creates a deposit intent priced in BTC at the
+    live oracle; the scanner pays out RHD (not PQB) when the exact-sat
+    treasury deposit confirms."""
+    if not _rate_limit(f"rhdbtc:{g.uid}", 10, 3600):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        qty = int(body.get("quantity", 1))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "bad quantity"}), 400
+    if qty < 1 or qty > 100:
+        return jsonify({"ok": False, "error": "quantity must be 1-100"}), 400
+    usd = qty * stripe_pay.rhd_price_usd()
+    sat = btc_rails.usd_to_satoshis(usd)
+    if not sat:
+        return jsonify({"ok": False,
+                        "error": "BTC oracle unavailable — try again"}), 503
+    addr = _user_addr(_db(), g.uid)
+    if not addr:
+        return jsonify({"ok": False,
+                        "error": "register a wallet first"}), 400
+    res = btc_rails.create_intent(_db(), g.uid, addr, sat,
+                                  kind="rhd", qty=qty)
+    if res.get("ok"):
+        res["rhd"] = qty
+        res["usd"] = round(usd, 2)
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@bp.post("/market/buy-btc/<lid>")
+@auth.verify_token
+def market_buy_btc(lid):
+    """Buy a marketplace listing with BTC.
+    Reserves the listing and creates a deposit intent for the exact BTC
+    amount; when it confirms, the scanner settles the escrow sale
+    (escrow vault -> buyer) exactly like a Stripe-funded purchase."""
+    if not _rate_limit(f"mktbuybtc:{_client_ip()}:{g.uid}", 10, 60):
+        return jsonify({"ok": False, "error": "rate limited"}), 429
+    body = request.get_json(force=True, silent=True) or {}
+    buyer_addr = (body.get("buyer_addr") or "").strip() \
+        or _user_addr(_db(), g.uid) or ""
+    if not buyer_addr:
+        return jsonify({"ok": False,
+                        "error": "provide buyer_addr or register a wallet"}), 400
+    if not crypto.is_address(buyer_addr):
+        return jsonify({"ok": False, "error": "bad buyer address"}), 400
+
+    db = _db()
+    listing = _mkt.get_listing(db, lid)
+    if not listing:
+        return jsonify({"ok": False, "error": "listing not found"}), 404
+    if listing["status"] != "open":
+        return jsonify({"ok": False,
+                        "error": f"listing is {listing['status']} — unavailable"}), 409
+    if listing["seller_uid"] == g.uid:
+        return jsonify({"ok": False,
+                        "error": "you cannot buy your own listing"}), 400
+
+    sat = btc_rails.usd_to_satoshis(float(listing["price_usd"]))
+    if not sat:
+        return jsonify({"ok": False,
+                        "error": "BTC oracle unavailable — try again"}), 503
+    intent = btc_rails.create_intent(db, g.uid, buyer_addr, sat,
+                                     kind="market", ref_id=lid)
+    if not intent.get("ok"):
+        return jsonify(intent), 400
+    res = _mkt.reserve_listing(db, lid, g.uid, buyer_addr,
+                               "btc:" + intent["id"])
+    if not res.get("ok"):
+        db.execute("UPDATE btc_intents SET status='cancelled' WHERE id=?",
+                   (intent["id"],))
+        return jsonify(res), 409
+    return jsonify({"ok": True, "intent_id": intent["id"],
+                    "satoshis": intent["satoshis"],
+                    "treasury": intent["treasury"],
+                    "expires_in": intent["expires_in"],
+                    "listing_id": lid,
+                    "price_usd": listing["price_usd"],
+                    "asset": listing["asset"],
+                    "amount_coin": listing.get("amount_coin")})
+
+
 # ------------------------------------------------- key-only login
 # "Sign in with key": prove ownership of a PQB address via ML-DSA
 # challenge/response — no Firebase, no email. Issues a PQK1.* HMAC
