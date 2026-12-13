@@ -2608,7 +2608,7 @@ async function loadMyListings(){
       <td style="font-family:var(--font-m)">${esc(Number(l.amount_coin||0).toFixed(6))}${fundNote}</td>
       <td style="font-family:var(--font-m)">$${esc(Number(l.price_usd).toFixed(4))}</td>
       <td>${stBadge}</td>
-      <td>${(l.status==='funding'||l.status==='open')?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${jsq(l.id)}')">Cancel</button>`:'—'}</td></tr>`;
+      <td>${(l.status==='funding'||l.status==='open'||l.status==='expired')?`<button class="btn btn-danger btn-sm" style="padding:5px 10px;font-size:11px" onclick="cancelListing('${jsq(l.id)}')">Cancel</button>`:'—'}</td></tr>`;
     }).join('');
   }catch(e){}
 }

@@ -156,7 +156,7 @@ CREATE TABLE IF NOT EXISTS market_listings (
     asset       TEXT NOT NULL,               -- 'PQB' or 'RHD'
     amount      INTEGER NOT NULL,            -- base units of asset
     price_usd   REAL NOT NULL,               -- total ask price in USD
-    status      TEXT NOT NULL DEFAULT 'open',-- open|reserved|sold|cancelled
+    status      TEXT NOT NULL DEFAULT 'open',-- funding|open|reserved|expired|settling|sold|cancelled|settle_failed
     buyer_uid   TEXT,
     buyer_addr  TEXT,
     stripe_session TEXT,                     -- Stripe checkout session id
