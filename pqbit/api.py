@@ -720,7 +720,9 @@ def multisig_info(address):
 @bp.post("/rhodium/checkout")
 @auth.verify_token
 def rhd_checkout():
-    if not _rate_limit(f"rhdco:{g.uid}", 10, 60):
+    # IP+uid: uid-only keys are farmable (Firebase signup is open) —
+    # each new account would mint fresh Stripe checkout sessions
+    if not _rate_limit(f"rhdco:{_client_ip()}:{g.uid}", 10, 60):
         return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(silent=True) or {}
     try:
@@ -734,7 +736,7 @@ def rhd_checkout():
 @bp.post("/pqb/checkout")
 @auth.verify_token
 def pqb_checkout():
-    if not _rate_limit(f"pqbco:{g.uid}", 10, 60):
+    if not _rate_limit(f"pqbco:{_client_ip()}:{g.uid}", 10, 60):
         return jsonify({"ok": False, "error": "rate limited"}), 429
     body = request.get_json(silent=True) or {}
     try:
@@ -944,7 +946,7 @@ def market_buy(lid):
     platform-side on webhook confirmation).
     body: { buyer_addr: "PQB..." }  — address to receive the coins
     """
-    if not _rate_limit(f"mktbuy:{g.uid}", 10, 60):
+    if not _rate_limit(f"mktbuy:{_client_ip()}:{g.uid}", 10, 60):
         return jsonify({"ok": False, "error": "rate limited"}), 429
     body       = request.get_json(force=True, silent=True) or {}
     buyer_addr = body.get("buyer_addr", "").strip()
