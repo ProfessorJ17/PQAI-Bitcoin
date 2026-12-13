@@ -2736,9 +2736,11 @@ function _mineStep(){
     const addr=state.wallet&&state.wallet.address;
     if(!addr){_mineStep();return;}
     const chainId=(state.caps&&state.caps.chain_id)||'PQBITCOIN-MAINNET-1';
-    // Share preimage: SHA3-256(chain_id|epoch|miner|nonce)
-    const preimage=chainId+'|'+miner.epoch+'|'+addr+'|'+miner.nonce;
-    const hash=sha3_256(strToBytes(preimage));
+    // Share preimage MUST byte-match chain._share_preimage:
+    // canonical({"c":CHAIN_ID,"e":epoch,"m":miner,"n":nonce}) — the
+    // old pipe-delimited form never verified, so every share was dust.
+    const preimage=strToBytes(canonicalize({c:chainId,e:miner.epoch,m:addr,n:miner.nonce}));
+    const hash=sha3_256(preimage);
     // Check target: leading zero bits >= targetBits
     const target=miner.targetBits;
     let bits=0;
@@ -2748,12 +2750,11 @@ function _mineStep(){
       if(bits>=target)break;
     }
     if(bits>=target){
-      // Valid share found — submit
-      const nonceHex=miner.nonce.toString(16).padStart(8,'0');
-      const shareHash=bytesToHex(hash);
+      // Valid share found — submit (nonce as a JSON integer; the
+      // previous hex-string form failed server-side int parsing)
       try{
         const r=await api('/mining/share',{method:'POST',body:{
-          miner:addr,epoch:miner.epoch,nonce:nonceHex,hash:shareHash
+          miner:addr,nonce:miner.nonce
         }});
         if(r&&r.ok!==false){
           miner.sharesThisSession++;
