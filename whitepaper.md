@@ -1,6 +1,6 @@
 # ℚ PQB PostQuantumBitcoin — Whitepaper
 
-**Version 1.2**
+**Version 1.3** — adds settlement-atomicity and payment crash-recovery guarantees (audit rounds 19–27), light-client consensus pinning, and an explicit decentralization status section.
 
 ---
 
@@ -91,7 +91,7 @@ When a new primitive ships and passes self-tests, the admin rotates `preferred_s
 1. Each **3-second window** is an epoch with a fixed index
 2. During the window, miners submit **shares**: `SHA3-256(chain_id ‖ epoch_index ‖ miner_address ‖ nonce) < 2^(256 - target_bits)`
 3. The node validates and records `(epoch_index, miner_address, share_count)` in `epoch_shares`
-4. At epoch close, the **pot** = `genesis_reward + accrued_fees + carry` is split **equally** among all unique miners with ≥1 valid share in that epoch
+4. At epoch close, the **pot** = `epoch_emission + carry + fee_pool` is split **equally** among all unique miners with ≥1 valid share in that epoch. The entire settlement — payouts, `issued`, `carry`/`fee_pool` reset, and `epoch_cursor` advance — commits in **one SQLite transaction**, so a crash can neither strand fees nor re-settle an epoch into a double payout
 5. If no miner submitted a share (empty epoch), the pot **carries forward** to the next epoch — never burns; after the supply cap, a configurable `tail_emission_per_epoch` preserves mining incentives
 
 **Sybil & spam bounds.** Each epoch admits at most `MAX_EPOCH_MINERS` distinct miners and each client IP at most `MAX_MINERS_PER_IP_PER_EPOCH` addresses per epoch (in-memory sliding window, ~3-epoch TTL). Since the split is equal-per-miner, these caps bound UTXO/liability bloat without touching legitimate participation. Shares are rate-limited per IP (sustained ~4/s) because share validation is a single SHA3-256 — cheap, but not free at scale.
@@ -315,6 +315,12 @@ Mining shares are gossiped to **every** writer-eligible peer (HMAC-authenticated
 
 `GET /api/pqbit/p2p/verify` recomputes: `issued == unspent UTXOs + pending payouts + fee pool + mempool outputs`. This is a live, public, permissionless conservation check — anyone can run it against any node.
 
+### 7.4 Decentralization status
+
+The protocol is multi-writer capable today: mesh nodes discover each other by gossip, shares relay between all writer-eligible peers, and the epoch-derived lease (§7.2) rotates block production every ~3 seconds across any set of nodes holding authorized writer keys. The current public deployment is a single primary node — decentralization is therefore a *deployment* property, not yet a *network* property.
+
+The path to a decentralized network requires no protocol changes: additional operators run `pqbit_node.py` in mesh mode, writer keys are distributed across them (`WRITER_THRESHOLD` M-of-N), and the lease rotation assumes block production automatically. Honest caveat: PoP equal-split removes the hash-race incentive but does not replicate Bitcoin's economic finality — a coalition controlling the writer keys could halt production, so writer-key distribution across mutually distrustful operators is the critical decentralization step.
+
 ---
 
 ## 8. Payment Rails
@@ -356,6 +362,10 @@ Prices: BTC/USD is a **median of six independent oracles** (CoinGecko, mempool.s
 | Header-spoof resistance | Forwarding headers trusted only from loopback or `PQBIT_TRUSTED_PROXIES` — LAN clients cannot forge client IPs to evade rate limits |
 | Freeze capability | Admin freeze set blocks spends and receipts for sanctioned addresses |
 | DoS bounds | Per-IP/UID rate limits, tx input/output/byte caps, mempool cap, epoch miner caps, payout batching |
+| Settlement atomicity | Payouts + supply counters + epoch cursor commit in one transaction — crash-safe by construction |
+| Payment crash-recovery | Stripe mints, marketplace settlement, BTC payouts and voucher refunds claim-then-verify-on-chain before retry — no double-pay window |
+| Canonical addresses | Legacy `QBC`/`PQB` aliases resolve to one spelling at every ledger boundary — alias outputs cannot become unspendable |
+| Light-client integrity | Explorer SPV verification pins the writer consensus object (`LC_CONSENSUS_PIN`) — a hostile API node cannot bypass producer-signature checks |
 | Escrow custody | Marketplace deposits sit in a 2-of-2 ML-DSA multisig — no single key (or buggy path) can move escrowed funds |
 | Light-client verification | Headers + merkle proofs let clients verify chain linkage, producer ML-DSA signatures, and tx inclusion without trusting the node |
 

@@ -284,6 +284,10 @@ GCP/Linux alternative: `bash deploy/setup_vm.sh` → systemd `pqbit.service` + `
 
 ## Security notes
 
+- **Crash-atomic settlement** — epoch settlement commits payouts + `issued` + `carry` + `fee_pool` + `epoch_cursor` in one SQLite transaction. A crash mid-settle can neither strand fees nor re-settle an epoch into a double payout (verified: `conservation_diff = 0`).
+- **Crash-safe payments** — every money path (Stripe mints, marketplace settle, BTC deposits, expired-checkout refunds) claims work atomically, then **verifies the payout on-chain** before retrying — a crash between the chain commit and bookkeeping can never double-pay.
+- **Canonical addresses** — `QBC`/`PQB` legacy aliases resolve to one canonical spelling at every UTXO/freeze/balance boundary, so an alias output can never become unspendable.
+- **Light-client pin** — the explorer's SPV verifier hard-fails unless the node's asserted writer set matches a pinned `LC_CONSENSUS_PIN` hash — a malicious API node can't talk the verifier into skipping producer-signature checks.
 - **Client-side signing for seed wallets** — mnemonic-derived keys sign in-browser via WASM ML-DSA; the seed never leaves the device. Legacy wallets use server-assisted `/wallet/sign` over TLS (documented v1 tradeoff; the chain verifies every signature regardless).
 - **No classical crypto in the money path** — Firebase/Stripe/TLS are identity and payment plumbing only; they cannot forge ledger transactions.
 - **Writer authentication** — blocks above `WRITER_SIG_FROM` require ML-DSA signature(s) from the authorized writer set (`PQBIT_WRITER_PUBKEYS`, `WRITER_THRESHOLD` M-of-N). Genesis hash is pinned (`PQBIT_GENESIS_HASH`) so a malicious first peer can't mint a fake premine.
@@ -298,3 +302,25 @@ GCP/Linux alternative: `bash deploy/setup_vm.sh` → systemd `pqbit.service` + `
 - **Freeze set** — admin can freeze addresses; frozen owners can't spend or receive (`is_frozen` checked on inputs AND outputs).
 - **Secrets** live in `pqbit/.env`, `data/genesis_vault.json`, Firebase admin SDK JSON — all gitignored. Back up offline (`pqbit_backup.py` produces an AES-256-GCM archive).
 - **CORS:** `professorj17.github.io` and `pqb.caimeo-ai.online` allowlisted with preflight OPTIONS.
+
+---
+
+## Decentralization — current state & path
+
+**Today the network is functionally single-operator, by design of the current deployment:** one primary node (`pqb.caimeo-ai.online`) behind a Cloudflare Tunnel, one writer-key set, Stripe + Firebase as identity/payment plumbing. The *protocol* is already multi-writer capable — nothing in consensus requires a single node.
+
+**What is already decentralized in code:**
+
+- **Mesh mode** (`PQBIT_MESH=1`) — any number of nodes can join via `PQBIT_PEERS` seed gossip; peer discovery, share/tx relay (HMAC-authenticated), and state sync are all implemented and tested
+- **Epoch-derived writer lease** — the block producer for each ~3s epoch is `argmin SHA3(epoch‖node_id)` over nodes that *prove possession* of authorized writer keys (fresh ML-DSA sigs per key, threshold-aware). The lease rotates every epoch — there is no persistent writer to capture, and a dead writer is replaced automatically on the next epoch
+- **M-of-N writer keys** — `PQBIT_WRITER_PUBKEYS` + `WRITER_THRESHOLD` mean no single key compromise halts or forges the chain; blocks above `WRITER_SIG_FROM` need multiple distinct signatures
+- **Permissionless verification** — `/p2p/verify`, `Chain.verify_integrity`, SPV light-client verification (explorer), and full block/tx validation are all runnable by anyone against any node
+
+**The path to a genuinely decentralized network** (operator action, not code):
+
+1. Stand up additional mesh nodes (`pqbit_node.env.example` documents every knob) on separate infrastructure — different operators ideally
+2. Distribute writer keys across operators (`/admin/writers/generate` per node, raise `WRITER_THRESHOLD`)
+3. Point `PQBIT_PEERS` seeds at each other; the lease rotation takes over automatically
+4. Remaining trusted parties to reduce over time: Stripe (payments — replaceable with any processor), Firebase (optional — `PQK1` key sessions already work with zero Firebase), Cloudflare Tunnel (replaceable with any reverse proxy / direct ports)
+
+**Honest assessment:** the *cryptography* is ahead of Bitcoin's (post-quantum signatures/KEM/hashing, crypto-agile rotation). The *consensus security model* is weaker than Bitcoin's — PoP equal-split removes the 51% hash-race incentive but a coalition controlling the writer keys + mesh could still halt block production; liveness, not emission integrity, is the tradeoff. Decentralization is a deployment property, and today it is one node.
