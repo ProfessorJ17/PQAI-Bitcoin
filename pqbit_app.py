@@ -144,6 +144,9 @@ def create_app(db_path=None):
         mesh.set_self_url(os.environ.get(
             "PQBIT_PUBLIC_URL",
             f"http://localhost:{os.environ.get('PQBIT_PORT', '5000')}"))
+        # epoch fallback for writer-proof freshness before the first
+        # note_epoch (sync loop / /p2p/state) lands
+        mesh.set_epoch_source(lambda: chain.current_epoch())
     if run_sync:
         threading.Thread(target=_sync_loop,
                          args=(app, chain, db), daemon=True).start()

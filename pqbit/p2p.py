@@ -111,6 +111,10 @@ def p2p_state():
                 cls = crypto.sigset_cls(w.get("sigset"))
                 if cls is None or not w.get("secret_key"):
                     continue
+                # 'u' binds the proof to our canonical mesh URL: peers
+                # verify it against the URL they fetched us from, so a
+                # node cannot replay these proofs under a different
+                # endpoint to clone this node's lease identity
                 writer_proofs.append({
                     "e": epoch,
                     "sigset": w.get("sigset"),
@@ -119,7 +123,8 @@ def p2p_state():
                                        crypto.canonical(
                                            {"node": NODE_ID, "e": epoch,
                                             "pk": str(w["public_key"])
-                                                  .lower()}))})
+                                                  .lower(),
+                                            "u": mesh.self_url}))})
         except Exception:
             pass
     return jsonify({

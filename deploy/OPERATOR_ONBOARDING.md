@@ -48,7 +48,13 @@ Copy `pqbit/.env.example` → `pqbit/.env` (or create it) with:
 PQBIT_MESH=1
 PQBIT_PEERS=https://<primary-node-url>        # seed peer(s), comma-sep
 PQBIT_MESH_SECRET=<shared-secret-from-primary>
-PQBIT_PUBLIC_URL=https://<your-public-url>    # what peers dial
+PQBIT_PUBLIC_URL=https://<your-public-url>    # CANONICAL mesh URL —
+                                            # writer proofs are bound to
+                                            # this exact string; peers
+                                            # must dial this URL and it
+                                            # must be what you gossip.
+                                            # All nodes must run the
+                                            # url-bound-proof code (v1.8+)
 PQBIT_PORT=5000                               # or your port
 PQBIT_NODE_ID=                                # empty = auto-generate (recommended)
 PQBIT_DB_PATH=                                # default data/pqbit_chain.db

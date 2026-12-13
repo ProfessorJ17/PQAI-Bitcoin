@@ -125,6 +125,13 @@ class Mesh:
         # current chain epoch, set by callers that know it (sync loop,
         # /p2p/state) — used to bound writer-proof freshness
         self._epoch_hint = 0
+        # fallback epoch source (chain.current_epoch) so proof freshness
+        # is bounded even before the first note_epoch call
+        self._epoch_source = None
+        # url -> fingerprint -> (ts, proven_pks): ML-DSA verification is
+        # the expensive part of lease computation; peer state only
+        # changes on refresh, so identical proof sets reuse the verdict
+        self._proof_cache = {}
 
     # ---------------------------------------------------------- peers
     def all_urls(self):
@@ -159,6 +166,20 @@ class Mesh:
             self._epoch_hint = int(epoch)
         except (TypeError, ValueError):
             pass
+
+    def set_epoch_source(self, fn):
+        """fn() -> current chain epoch, consulted when _epoch_hint is 0
+        (pre-bootstrap) so proof freshness is never unbounded."""
+        self._epoch_source = fn
+
+    def _cur_epoch(self):
+        if self._epoch_hint:
+            return self._epoch_hint
+        try:
+            return int(self._epoch_source()) if self._epoch_source \
+                else 0
+        except Exception:
+            return 0
 
     # -------------------------------------------------------- refresh
     def refresh(self, timeout=4):
@@ -245,20 +266,22 @@ class Mesh:
             need = 1
         return max(1, min(need, len(auth)))
 
-    def _proof_ok(self, proof, nid):
-        """writer_proof(s) = ML-DSA sig over canonical({'node','e','pk'})
-        — proves the advertiser actually holds THAT writer key
-        (advertising a pubkey alone proves nothing). Freshness: the
-        embedded epoch must be near our epoch hint. Accepts the legacy
-        singular `writer_proof` (message without 'pk') for rolling
-        upgrades. -> pubkey hex or None."""
+    def _proof_ok(self, proof, nid, url):
+        """writer_proof(s) = ML-DSA sig over canonical({'node','e','pk',
+        'u'}) — proves the advertiser actually holds THAT writer key
+        (advertising a pubkey alone proves nothing). 'u' binds the proof
+        to the endpoint URL we fetched it from: without it, proofs are
+        bearer tokens and any observer could replay a victim's proofs
+        under their own node_id/url to clone its lease identity.
+        Freshness: the embedded epoch must be near the current epoch.
+        -> pubkey hex or None."""
         if not isinstance(proof, dict):
             return None
         try:
             e = int(proof.get("e"))
         except (TypeError, ValueError):
             return None
-        hint = self._epoch_hint
+        hint = self._cur_epoch()
         # epochs are ~3s — allow generous skew (30s) so NTP-drifted
         # peers aren't locked out; alive() already bounds state age
         if hint and abs(e - hint) > 10:
@@ -269,21 +292,36 @@ class Mesh:
         cls = crypto.sigset_cls(proof.get("sigset"))
         if cls is None:
             return None
-        # try the pk-bound message first, then the legacy
-        # {'node','e'} form so pre-upgrade peers still verify
-        msgs = [crypto.canonical({"node": nid, "e": e, "pk": pk}),
-                crypto.canonical({"node": nid, "e": e})]
-        for msg in msgs:
-            try:
-                if crypto.verify(cls, proof.get("pubkey"), msg,
-                                 proof.get("sig") or ""):
-                    return pk
-            except Exception:
-                continue
+        try:
+            if crypto.verify(cls, proof.get("pubkey"),
+                             crypto.canonical({"node": nid, "e": e,
+                                               "pk": pk, "u": url}),
+                             proof.get("sig") or ""):
+                return pk
+        except Exception:
+            pass
         return None
 
-    def _valid_proof_pks(self, st):
-        """Set of authorized pubkeys this peer proved possession of."""
+    def _proof_fingerprint(self, st):
+        """Cheap identity of the proof-bearing fields — identical state
+        reuses the cached verification verdict instead of re-running
+        ML-DSA verifies on every lease computation."""
+        try:
+            return crypto.h3(crypto.canonical({
+                "nid": st.get("node_id"),
+                "wk": st.get("writer_keys"),
+                "wp": st.get("writer_proofs")
+                if st.get("writer_proofs") is not None
+                else st.get("writer_proof"),
+            })).hex()
+        except Exception:
+            return None
+
+    def _valid_proof_pks(self, url, st):
+        """Set of authorized pubkeys this peer proved possession of.
+        Verdicts cached per (url, state fingerprint) for 5s — long
+        enough to collapse the per-call/per-tx recomputation, short
+        enough that a rotated key set is re-verified within seconds."""
         nid = st.get("node_id")
         proofs = st.get("writer_proofs")
         if proofs is None:
@@ -291,14 +329,24 @@ class Mesh:
             proofs = [p] if isinstance(p, dict) else []
         elif not isinstance(proofs, list):
             proofs = []
+        fp = self._proof_fingerprint(st)
+        now = time.time()
+        if fp is not None:
+            hit = self._proof_cache.get((url, fp))
+            if hit and now - hit[0] < 5.0:
+                return set(hit[1])
         out = set()
         for p in proofs[:8]:                    # bound verify cost
-            pk = self._proof_ok(p, nid)
+            pk = self._proof_ok(p, nid, url)
             if pk:
                 out.add(pk)
+        if fp is not None:
+            if len(self._proof_cache) > 4096:
+                self._proof_cache.clear()
+            self._proof_cache[(url, fp)] = (now, frozenset(out))
         return out
 
-    def _eligible_rec(self, rec, proven_out=None):
+    def _eligible_rec(self, url, rec, proven_out=None):
         """Peer may produce blocks: advertises >=1 authorized writer pubkey
         AND proves possession of >=_required_proofs() DISTINCT keys —
         enough to satisfy WRITER_THRESHOLD, otherwise it could win the
@@ -313,7 +361,7 @@ class Mesh:
         advertised = self._peer_writer_keys(rec)
         if not advertised:
             return False
-        proven = self._valid_proof_pks(st) & advertised
+        proven = self._valid_proof_pks(url, st) & advertised
         if proven_out is not None:
             proven_out.update(proven)
         return len(proven) >= self._required_proofs()
@@ -323,7 +371,7 @@ class Mesh:
         targets so the designated writer always has the full share set."""
         return [url for url, rec in self.peers.items()
                 if rec.get("state") and self.alive(rec)
-                and self._eligible_rec(rec)]
+                and self._eligible_rec(url, rec)]
 
     def _candidates(self, epoch):
         """(score, node_id, url) for eligible self + alive peers.
@@ -357,7 +405,7 @@ class Mesh:
             if not (rec.get("state") and self.alive(rec)):
                 continue
             prov = set()
-            if not self._eligible_rec(rec, prov):
+            if not self._eligible_rec(url, rec, prov):
                 continue
             nid = rec["state"].get("node_id") \
                 or rec["state"].get("nodeId")
@@ -365,44 +413,40 @@ class Mesh:
                 out.append((_score(nid, prov), nid, url))
         return out
 
+    def _writer_candidate(self, epoch):
+        """The winning (score, node_id, url) tuple, or None."""
+        cands = self._candidates(epoch)
+        return min(cands) if cands else None
+
     def writer_for_epoch(self, epoch: int):
         """Deterministic per-epoch writer: argmin score over eligible
         alive candidates. All honest nodes with the same view compute
         the same winner; divergent liveness views cause at worst a
         small fork that canonical ordering resolves."""
-        cands = self._candidates(epoch)
-        if not cands:
-            return ""
         # full-tuple min: key-derived identities make score TIES
         # expected (same keyset -> same score), and key=c[0] alone
         # would resolve them by iteration order — self is always
         # appended first, so every node would pick ITSELF and the mesh
         # would fork every epoch. (score, node_id, url) is identical
         # on every node, so the tiebreak is deterministic.
-        return min(cands)[1]
+        c = self._writer_candidate(epoch)
+        return c[1] if c else ""
 
     def writer_id(self, epoch=None):
-        """Writer for `epoch` (defaults to epoch hint — display only)."""
-        return self.writer_for_epoch(epoch if epoch is not None
-                                     else self._epoch_hint)
+        """Writer for `epoch` (defaults to current epoch — display only)."""
+        return self.writer_for_epoch(
+            epoch if epoch is not None else self._cur_epoch())
 
     def is_writer(self, epoch=None):
-        return bool(self.writer_for_epoch(
-            epoch if epoch is not None else self._epoch_hint)) \
-            and self.writer_for_epoch(
-                epoch if epoch is not None else self._epoch_hint) \
-            == NODE_ID
+        ep = epoch if epoch is not None else self._cur_epoch()
+        return bool(ep) and self.writer_for_epoch(ep) == NODE_ID
 
     def writer_url(self, epoch=None):
-        wid = self.writer_for_epoch(epoch if epoch is not None
-                                    else self._epoch_hint)
-        if wid == NODE_ID:
-            return self.self_url
-        for _s, nid, url in self._candidates(
-                epoch if epoch is not None else self._epoch_hint):
-            if nid == wid:
-                return url
-        return ""
+        ep = epoch if epoch is not None else self._cur_epoch()
+        c = self._writer_candidate(ep)
+        # c[2] is the candidate's url — self's entry already carries
+        # self_url, so one lookup covers both cases
+        return c[2] if c else ""
 
     # --------------------------------------------------- best-chain pick
     def _tip_key(self, st):

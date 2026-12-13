@@ -59,17 +59,6 @@ external audit should still verify independently.**
 - Trusted third parties: Stripe, Firebase, Cloudflare Tunnel
 - No external audit yet — self-audit claims are labeled as such
 - `requirements.txt` unpinned versions (standard, reviewed set)
-- Mesh writer-proof replay: `/p2p/state` proofs are bearer tokens — a peer
-  can clone another node's (node_id, keyset, score) identity and win the
-  lease ~50% of epochs it contests. Impact is liveness-only: the clone
-  cannot produce valid blocks (no writer secrets), so contested epochs
-  simply carry forward. Requires running a mesh node; bounded by epoch
-  rotation. Fix would need url/endpoint binding in the lease identity.
-- `/p2p/state` and `mesh.writer_url()` re-verify all peer ML-DSA proofs on
-  every call — O(peers × proofs) signature verifications per request.
-  Fine at current scale (0–2 peers); cache per-epoch before mesh grows.
-- `mesh._epoch_hint == 0` (pre-bootstrap) disables writer-proof freshness
-  window — replayed proofs of any epoch accepted until first epoch known.
 
 ## Environment / reproduction
 
