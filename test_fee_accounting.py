@@ -182,11 +182,47 @@ def test_confirmed_fee_consumed_once():
         os.unlink(tmp.name)
 
 
+def test_reorg_fee_restored():
+    """A tx confirmed in a block that gets rolled back re-enters the
+    mempool — its fee must re-enter fee_pool, or the next settle
+    consumes credit that was never deposited."""
+    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    tmp.close()
+    chain = Chain(tmp.name, start_scheduler=False)
+    db = chain.db
+    try:
+        owner, pk, sk = crypto.keygen()
+        to, _, _ = crypto.keygen()
+        utxo = _fund_utxo(db, owner)
+        tx = _make_tx(utxo, sk, pk, to, 10**12 - FEE)
+        res = chain.accept_tx(tx)
+        assert res["ok"], res
+        chain._settle_one(1)          # confirms tx into block 1
+        assert _fee_pool(chain) == 0
+        assert _mempool_count(chain) == 0
+
+        # roll the whole chain back to genesis — tx returns to mempool
+        r = chain.reorg_to(0)
+        assert r["ok"], r
+        assert _mempool_count(chain) == 1, "rolled-back tx not re-queued"
+        assert _fee_pool(chain) == FEE, \
+            f"fee_pool={_fee_pool(chain)} after reorg, want {FEE}"
+
+        # and it settles cleanly exactly once on the new fork
+        chain._settle_one(1)
+        assert _fee_pool(chain) == 0, _fee_pool(chain)
+        assert _mempool_count(chain) == 0
+    finally:
+        chain.db.close()
+        os.unlink(tmp.name)
+
+
 def main():
     for name, fn in [
         ("evicted_fee_destroyed", test_evicted_fee_destroyed),
         ("deferred_fee_retained", test_deferred_fee_retained),
         ("confirmed_fee_consumed_once", test_confirmed_fee_consumed_once),
+        ("reorg_fee_restored", test_reorg_fee_restored),
     ]:
         fn()
         print(f"  {name}: PASS")

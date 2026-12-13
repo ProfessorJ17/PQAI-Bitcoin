@@ -1687,6 +1687,28 @@ class Chain:
                         "INSERT OR IGNORE INTO mempool(txid,data_json,ts) "
                         "VALUES(?,?,?)",
                         (r["txid"], r["data_json"], int(time.time())))
+                # ...and their fees must re-enter fee_pool: the restored
+                # snapshot value only covers txs that were STILL pending
+                # at the fork point. Without this, the next settle would
+                # decrement fee_pool by confirmed fees that were never
+                # deposited — conservation drifts by the fee per tx.
+                reorg_fee = 0
+                for r in txrows:
+                    try:
+                        rt = json.loads(r["data_json"])
+                    except Exception:
+                        continue
+                    reorg_fee += self._evicted_tx_fee(r["txid"], rt)
+                if reorg_fee:
+                    cur = conn.execute(
+                        "SELECT value FROM meta WHERE key='fee_pool'"
+                    ).fetchone()
+                    conn.execute(
+                        "INSERT INTO meta(key,value) VALUES('fee_pool',?) "
+                        "ON CONFLICT(key) DO UPDATE SET "
+                        "value=excluded.value",
+                        (str((int(cur["value"]) if cur else 0)
+                             + reorg_fee),))
                 conn.commit()
             return {"ok": True, "rolled": tip_h - fork_height,
                     "tip_height": fork_height}
