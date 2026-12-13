@@ -29,8 +29,10 @@ KEM = ML_KEM_768
 # ships. `preferred` only controls what NEW wallets/transactions use — the
 # hot-swap path. When a new FIPS PQ primitive lands (new ML-DSA parameter
 # set, SLH-DSA hash-based fallback, a lattice+code hybrid, whatever comes
-# next), it is added HERE and advertised by /crypto/capabilities; clients
-# adopt it automatically while history keeps verifying.
+# next), it is added HERE by a reviewed software release — there is NO
+# automatic detection or adoption at the consensus layer — and the admin
+# rotates `preferred_sigset` via M-of-N before clients pick it up for new
+# keys; history keeps verifying either way.
 SIGSETS = {
     "ML-DSA-44": {"cls": ML_DSA_44, "role": "sign_message",
                   "security_bits": 128, "status": "active"},

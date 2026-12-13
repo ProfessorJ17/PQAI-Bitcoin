@@ -414,8 +414,10 @@ def crypto_capabilities():
                     "policy": {
                         "verify_never_deprecated": True,
                         "rotation_via": "admin param preferred_sigset",
-                        "notes": "add new primitives to crypto.SIGSETS; "
-                                 "clients adopt preferred automatically"},
+                        "notes": "add new primitives to crypto.SIGSETS "
+                                 "via software release only — no auto-"
+                                 "detection; clients adopt the "
+                                 "admin-preferred scheme for new keys"},
                     "coin": config.COIN,
                     "min_tx_fee": admin.get_int_param(_db(), "min_tx_fee")
                     or config.MIN_TX_FEE,

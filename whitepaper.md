@@ -75,6 +75,8 @@ Every signature on-chain carries a `sigset` tag (e.g. `"ML-DSA-65"`). The `/cryp
 
 When a new primitive ships and passes self-tests, the admin rotates `preferred_sigset`. Old wallets keep working forever — history never invalidates.
 
+There is **no automatic detection or adoption at the consensus layer**: the `SIGSETS`/`KEMSETS` registries change only via a software release (staging), and promotion to `preferred` is always a human-gated, M-of-N admin action (§11.3). "Automatic" applies only to *clients*, which pick up the admin-preferred scheme for newly generated keys — a buggy third-party primitive can never enter the money path without a reviewed release plus quorum sign-off.
+
 ---
 
 ## 3. Consensus — Proof-of-Participation (PoP)
