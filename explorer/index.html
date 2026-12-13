@@ -595,7 +595,7 @@ async function renderTx(txid) {
         ${o.spent ? `<span class="tag muted">SPENT${o.spent_by ? ' · ' + txLink(o.spent_by) : ''}</span>` : '<span class="tag pqb">UNSPENT</span>'}</span>
         <span class="amt">${coin(o.amount)} ${esc(o.asset || 'PQB')}</span></div>`).join('') || '<div class="empty" style="padding:14px">No outputs</div>';
     const sigsets = [...new Set(sigs.map(s => s.sigset).filter(Boolean))];
-    const conf = row.height ? 'confirmed' : 'pending';
+    const conf = row.height != null ? 'confirmed' : 'pending';
     el.innerHTML = `<div class="detail-nav">
         ${row.height ? `<a href="#/block/${row.height}">← Block ${fmt(row.height)}</a>` : ''}
         <a href="#/txs">All transactions</a>

@@ -232,8 +232,11 @@ def chain_blocks():
                                     for m in eminers
                                     if isinstance(m, dict))
             em = cb.get("epoch_miners")
-            b["epoch_miners"] = len(em) if isinstance(em, list) \
-                else int(em or 0)
+            try:
+                b["epoch_miners"] = len(em) if isinstance(em, list) \
+                    else int(em or 0)
+            except (TypeError, ValueError):
+                b["epoch_miners"] = 0
             b["epoch_pot"] = cb.get("epoch_pot")
             b["miner"] = cb.get("miner")
             pqb = sum(int(p.get("amount", 0)) for p in
@@ -632,6 +635,8 @@ def address_detail(address):
         "(SELECT txid FROM txs)", (addr,))
     for r in spent_rows:
         txids.add(r["txid"])
+    # SQLite caps bound variables (~999) — keep the IN() list well under
+    txids = set(list(txids)[:400])
     hist = []
     if txids:
         q = ",".join("?" for _ in txids)
