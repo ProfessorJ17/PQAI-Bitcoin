@@ -258,10 +258,26 @@ const LC_KEY = 'pqb_lc_v1';
 // prev_hash MUST equal this or sync fails, so a node can't feed a
 // fabricated chain from block 0.
 const LC_GENESIS = '590cf7b6bd7c40b63bd87125ab2b8375dc4151d0bad05b680dfb43b4c1787b38';
+// Pinned consensus (writer set) — SHA3-256 of the canonical consensus
+// object served by /chain/headers. The writer set is env-config, NOT
+// committed on-chain, so without this pin a malicious node could claim
+// its own writer keys (or an empty set => 'skip' all sig checks) and
+// feed a fabricated post-genesis chain that still "verifies". If the
+// operator rotates PQBIT_WRITER_* they MUST update this pin too.
+const LC_CONSENSUS_PIN = 'c9d3a955cd53499f91ce6d7c2849eab05b26afc3b8d9047d48392a49a8a8569f';
 let _lcMldsa = null, _lcConsensus = null;
 const lcState = () => { try { return JSON.parse(localStorage.getItem(LC_KEY)) || { height: 0, last_hash: '' }; } catch (e) { return { height: 0, last_hash: '' }; } };
 const lcSave = s => localStorage.setItem(LC_KEY, JSON.stringify(s));
 async function lcMldsaLib() { if (!_lcMldsa) _lcMldsa = (await import('../assets/mldsa.mjs')).default; return _lcMldsa; }
+// The consensus object is node-asserted — bind it to the pin before any
+// signature is trusted. canonical() is byte-identical to the backend's.
+function lcConsensusOk(cons) {
+  if (!cons || typeof cons !== 'object') return false;
+  try {
+    const h = PQCrypto.sha3_256_hex(PQCrypto.canonical(cons));
+    return h === LC_CONSENSUS_PIN;
+  } catch (e) { return false; }
+}
 const lcLevel = s => ({ 'ML-DSA-44': 'ML_DSA_44', 'ML-DSA-65': 'ML_DSA_65', 'ML-DSA-87': 'ML_DSA_87' })[s] || 'ML_DSA_65';
 const lcH3 = hex => PQCrypto.bytesToHex(PQCrypto.sha3_256(PQCrypto.hexToBytes(hex)));
 const lcH3cat = (a, b) => PQCrypto.bytesToHex(PQCrypto.sha3_256(new Uint8Array([...PQCrypto.hexToBytes(a), ...PQCrypto.hexToBytes(b)])));
@@ -304,7 +320,11 @@ async function lcSync() {
     let since = st.height, lastHash = st.last_hash, done = 0, anchored = false;
     for (let round = 0; round < 40; round++) {
       const d = await j(BASE + '/chain/headers?since=' + since + '&count=500');
-      _lcConsensus = d.consensus || _lcConsensus;
+      if (d.consensus) {
+        if (!lcConsensusOk(d.consensus))
+          throw new Error('writer-set mismatch — node consensus does not match the pinned mainnet writer keys');
+        _lcConsensus = d.consensus;
+      }
       const hs = d.headers || [];
       if (!hs.length) break;
       for (const h of hs) {
@@ -349,7 +369,12 @@ async function lcVerifyTx() {
   out.innerHTML = '<div class="empty">Fetching proof…</div>';
   try {
     const M = await lcMldsaLib();
-    if (!_lcConsensus) { const hd = await j(BASE + '/chain/headers?since=0&count=1'); _lcConsensus = hd.consensus; }
+    if (!_lcConsensus) {
+      const hd = await j(BASE + '/chain/headers?since=0&count=1');
+      if (!lcConsensusOk(hd.consensus))
+        throw new Error('writer-set mismatch — refusing proof verification against unpinned consensus');
+      _lcConsensus = hd.consensus;
+    }
     const d = await j(BASE + '/tx/proof?txid=' + encodeURIComponent(txid.trim().toLowerCase()));
     const b = d.block, h = d.header;
     const steps = [];

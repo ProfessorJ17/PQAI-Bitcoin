@@ -43,7 +43,10 @@ def _user_addrs(uid):
     for r in db.query("SELECT key,value FROM settings WHERE key LIKE 'addr_owner:%'"):
         if r["value"] == uid:
             out.add(r["key"].split(":", 1)[1])
-    return out
+    # stored settings may carry legacy QBC spellings — canonicalize so
+    # they match the canonical owner strings on UTXOs/txs
+    from . import crypto as _c
+    return {(_c.canonical_address(a) or a) for a in out}
 
 
 def _amt(o):
@@ -64,8 +67,11 @@ def _coin(base_units):
 
 def _registered_addr(uid):
     if uid and uid.startswith("pqk:"):
-        return uid[4:]
-    return _db().get_setting(f"user_addr:{uid}")
+        addr = uid[4:]
+    else:
+        addr = _db().get_setting(f"user_addr:{uid}")
+    from . import crypto as _c
+    return _c.canonical_address(addr) or addr
 
 
 # ------------------------------------------------------------- wallets

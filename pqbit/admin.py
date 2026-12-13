@@ -81,6 +81,10 @@ def set_param(db, admin_uid: str, key: str, value) -> dict:
 
 
 def freeze_address(db, admin_uid: str, address: str, frozen: bool):
+    # store the canonical spelling — is_frozen() canonicalizes lookups,
+    # so a verbatim QBC alias would write a key nothing ever reads
+    from . import crypto as _c
+    address = _c.canonical_address(address) or address
     db.set_setting(f"frozen:{address}", "1" if frozen else "0")
     audit(db, admin_uid, "freeze" if frozen else "unfreeze",
           {"address": address})
