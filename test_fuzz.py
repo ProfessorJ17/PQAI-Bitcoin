@@ -29,7 +29,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from pqbit import crypto
+from pqbit import config, crypto
 from pqbit.chain import Chain
 
 
@@ -135,6 +135,152 @@ def fuzz_accept_tx(rng, iters, chain):
         f"chain inconsistent after fuzz: {v}"
 
 
+# ------------------------------------------------------- valid-tx fuzzing
+
+def _fund_utxo(db, owner, amount=10**12):
+    """Insert a synthetic unspent UTXO owned by `owner` (scratch DB only)."""
+    txid = crypto.h3(os.urandom(32)).hex()
+    db.execute(
+        "INSERT INTO utxos(txid,vout,owner,amount,asset,height,spent)"
+        " VALUES(?,?,?,?,'PQB',0,0)",
+        (txid, 0, owner, amount))
+    return txid
+
+
+def _make_tx(utxo_txid, sk, pk, to_addr, amount):
+    """A genuinely valid ML-DSA-signed spend of one synthetic UTXO."""
+    tx = {"version": 1, "chain": config.CHAIN_ID,
+          "inputs": [{"txid": utxo_txid, "vout": 0}],
+          "outputs": [{"owner": to_addr, "amount": amount,
+                       "asset": "PQB"}]}
+    sans = {k: v for k, v in tx.items()
+            if k not in ("signatures", "txid")}
+    cls = crypto.sigset_cls("ML-DSA-65")
+    tx["signatures"] = [{
+        "sigset": "ML-DSA-65", "pubkey": pk,
+        "sig": crypto.sign(cls, sk,
+                           crypto.canonical({"tx": sans, "i": 0}))}]
+    return tx
+
+
+def fuzz_valid_txs(rng, iters, chain):
+    """Mutate REAL signed txs — the cases malformed-input fuzz can't
+    reach: sigset confusion, amount-encoding tricks, malleability,
+    double-spend via re-encoding, frozen owners, asset mixing."""
+    db = chain.db
+    cases = []
+
+    def case(name, expect_ok, mutate):
+        cases.append((name, expect_ok, mutate))
+
+    # --- positive control: the unmutated tx must be accepted
+    case("valid", True, lambda t: t)
+    # --- amount encoding: canonical string rules
+    case("amount_leading_zeros", False,
+         lambda t: t["outputs"][0].__setitem__("amount", "0100")
+         or t)
+    case("amount_plus_sign", False,
+         lambda t: t["outputs"][0].__setitem__("amount", "+100") or t)
+    case("amount_float", False,
+         lambda t: t["outputs"][0].__setitem__("amount", 1.5) or t)
+    case("amount_bool", False,
+         lambda t: t["outputs"][0].__setitem__("amount", True) or t)
+    case("amount_over_max", False,
+         lambda t: t["outputs"][0].__setitem__(
+             "amount", config.DB_SAFE_MAX + 1) or t)
+    # --- sigset confusion / unknown tags
+    case("sigset_lie_44", False,
+         lambda t: t["signatures"][0].__setitem__("sigset", "ML-DSA-44")
+         or t)
+    case("sigset_lie_87", False,
+         lambda t: t["signatures"][0].__setitem__("sigset", "ML-DSA-87")
+         or t)
+    case("sigset_unknown", False,
+         lambda t: t["signatures"][0].__setitem__("sigset", "ML-DSA-99")
+         or t)
+    case("sigset_empty", False,
+         lambda t: t["signatures"][0].__setitem__("sigset", "") or t)
+    # --- signature malleability: any bit-flip must break verification
+    case("sig_bitflip", False, lambda t: t["signatures"][0].__setitem__(
+        "sig", ("0" if t["signatures"][0]["sig"][0] != "0" else "1")
+        + t["signatures"][0]["sig"][1:]) or t)
+    case("pubkey_corrupt", False,
+         lambda t: t["signatures"][0].__setitem__("pubkey", "ff" * 32)
+         or t)
+    # --- structural attacks
+    case("txid_mismatch", False,
+         lambda t: t.__setitem__("txid", "ab" * 32) or t)
+    case("dup_input", False, lambda t: (
+        t["inputs"].append(dict(t["inputs"][0])),
+        t["signatures"].append(dict(t["signatures"][0])), t)[-1])
+    case("sig_count_mismatch", False,
+         lambda t: t["signatures"].pop() or t)
+    case("overspend", False,
+         lambda t: t["outputs"][0].__setitem__("amount", 10**13) or t)
+    case("bad_owner", False,
+         lambda t: t["outputs"][0].__setitem__("owner", "notanaddress")
+         or t)
+    case("cosigner_injection", False,
+         lambda t: t["signatures"][0].__setitem__(
+             "cosigners", [{"sigset": "ML-DSA-65", "pubkey": "00",
+                            "sig": "00"}]) or t)
+    case("asset_confusion", False,
+         lambda t: t["outputs"][0].__setitem__("asset", "RHD") or t)
+    case("wrong_chain", False,
+         lambda t: t.__setitem__("chain", "PQBITCOIN-TESTNET-1") or t)
+    # 'chain' is inside the signed payload — removing it breaks the sig
+    case("chain_removed", False,
+         lambda t: t.pop("chain", None) or t)
+
+    to_pool = []   # reuse one recipient to save keygen time
+    for i in range(iters):
+        if not to_pool or rng.random() < 0.2:
+            to_pool.append(crypto.keygen()[0])
+        owner, pk, sk = crypto.keygen()
+        utxo_txid = _fund_utxo(db, owner)
+        tx = _make_tx(utxo_txid, sk, pk, to_pool[-1], 10**12 - 5000)
+        name, expect_ok, mutate = rng.choice(cases)
+        tx = mutate(tx)
+        try:
+            res = chain.accept_tx(tx)
+        except Exception as e:
+            raise AssertionError(
+                f"[{name}] accept_tx RAISED on iter {i}: {e}") from e
+        assert isinstance(res, dict) and "ok" in res
+        if expect_ok:
+            assert res["ok"], f"[{name}] valid tx rejected: {res}"
+        else:
+            assert not res["ok"], \
+                f"[{name}] INVALID tx ACCEPTED: {res}"
+        # keep mempool under cap — scratch chain, safe to clear;
+        # spent marks on synthetic UTXOs don't matter
+        if i % 64 == 63:
+            db.execute("DELETE FROM mempool")
+            db.execute("UPDATE utxos SET spent=0, spent_by=NULL")
+
+    # frozen-owner case: freeze the owner, a correctly-signed tx must
+    # now be rejected at the frozen check
+    from pqbit import admin
+    o2, pk2, sk2 = crypto.keygen()
+    admin.freeze_address(db, "fuzz", o2, True)
+    try:
+        utxo_txid = _fund_utxo(db, o2)
+        tx = _make_tx(utxo_txid, sk2, pk2, to_pool[-1], 10**12 - 5000)
+        res = chain.accept_tx(tx)
+        assert not res["ok"], f"frozen-owner tx accepted: {res}"
+    finally:
+        admin.freeze_address(db, "fuzz", o2, False)
+
+    v = chain.verify_integrity()
+    chk = v.get("checks", v)
+    # conservation_ok intentionally NOT asserted: synthetic funding
+    # UTXOs aren't part of `issued`, so the ledger diverges by design.
+    # Structural integrity (tip linkage, epoch cursor, block hashes)
+    # must still hold after the fuzz storm.
+    assert chk.get("tip_ok") and chk.get("epoch_ok"), \
+        f"chain structurally inconsistent after valid-tx fuzz: {v}"
+
+
 def fuzz_merkle(rng, iters):
     """merkle_proof must handle degenerate inputs without raising."""
     for _ in range(iters):
@@ -167,6 +313,7 @@ def main():
             ("canonical", lambda: fuzz_canonical(rng, args.iters)),
             ("addresses", lambda: fuzz_addresses(rng, args.iters)),
             ("accept_tx", lambda: fuzz_accept_tx(rng, args.iters, chain)),
+            ("valid_tx", lambda: fuzz_valid_txs(rng, args.iters, chain)),
             ("merkle", lambda: fuzz_merkle(rng, args.iters)),
         ]
         for name, fn in suites:
