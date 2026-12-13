@@ -761,8 +761,12 @@ class Chain:
         carry = int(self.db.get_meta("carry"))
         fees = int(self.db.get_meta("fee_pool"))
         pot = emission + carry + fees
-        self.db.set_meta("carry", "0")
-        self.db.set_meta("fee_pool", "0")
+        # carry/fee_pool are NOT zeroed here: the reset must commit in
+        # the SAME transaction as the payouts/carry-write/epoch_cursor
+        # advance below. Zeroing up-front meant a crash (watchdog
+        # restart) stranded fees+carry in limbo — conservation diff —
+        # and advancing the cursor late meant a crash after the payout
+        # commit re-settled the epoch into a DOUBLE payout.
 
         # ORDER BY: the remainder unit goes to active[0] — without a
         # deterministic order, competing mesh writers could split the
@@ -825,15 +829,31 @@ class Chain:
 
         if not active:
             # nobody showed up: the whole pot (emission+carry+fees) rolls on
-            self.db.set_meta("carry", str(pot))
             # ...but checkpoint/mempool epochs still produce a block so the
             # ledger visibly advances and replicas receive fresh settlement
             # meta even when no miner showed up (spec: §4.3)
+            # ONE commit for carry+fee_pool+cursor: a crash between the
+            # old separate set_meta calls re-settled this epoch and
+            # double-counted its emission into carry (inflation).
+            with self.db._lock:
+                for k, v in (("carry", str(pot)),
+                             ("epoch_cursor", str(e))):
+                    self.db.conn.execute(
+                        "INSERT INTO meta(key,value) VALUES(?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (k, v))
+                # fee_pool: decrement by the snapshot, not zero — a fee
+                # admitted after our read belongs to the next epoch
+                cur_fees = int(self.db.get_meta("fee_pool"))
+                self.db.conn.execute(
+                    "INSERT INTO meta(key,value) VALUES('fee_pool',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(max(0, cur_fees - fees)),))
+                self.db.conn.commit()
             if mempool or checkpoint:
                 self._produce_block(
                     e, [], mempool,
                     {"epoch_pot": pot, "epoch_miners": 0})
-            self.db.set_meta("epoch_cursor", str(e))
             return
 
         # ---- equal split among THIS epoch's miners -> pending_payouts ----
@@ -848,8 +868,6 @@ class Chain:
         pay_pool = min(pot, max(0, config.MAX_MONEY - issued),
                        config.DB_SAFE_MAX)
         leftover = pot - pay_pool
-        if leftover > 0:
-            self.db.set_meta("carry", str(leftover))
         each = pay_pool // len(active)
         rem = pay_pool - each * len(active)
         with self.db._lock:
@@ -869,7 +887,20 @@ class Chain:
             # emission+carry (genuinely new value) grows supply, or
             # conservation drifts upward by the cumulative fee volume.
             recycled = min(fees, pay_pool)
-            self.db.set_meta("issued", str(issued + pay_pool - recycled))
+            # ALL settlement state in ONE commit: payouts, issued, the
+            # carry/fee_pool reset AND epoch_cursor. Previously the
+            # cursor advanced only after _produce_block — a crash in
+            # that window re-settled the epoch and paid every miner a
+            # SECOND time (pending_payouts accumulate on conflict).
+            cur_fees = int(self.db.get_meta("fee_pool"))
+            for k, v in (("issued", str(issued + pay_pool - recycled)),
+                         ("carry", str(leftover)),
+                         ("fee_pool", str(max(0, cur_fees - fees))),
+                         ("epoch_cursor", str(e))):
+                self.db.conn.execute(
+                    "INSERT INTO meta(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (k, v))
             self.db.conn.commit()
 
         # ---- flush: threshold or batch epoch -> real UTXOs ----
@@ -878,7 +909,6 @@ class Chain:
                   "asset": r["asset"]} for r in pending_rows]
         produce = bool(flush) or bool(mempool) or checkpoint
         if not produce:
-            self.db.set_meta("epoch_cursor", str(e))
             return
         self._produce_block(e, flush, mempool,
                             {"epoch_pot": pot, "epoch_miners": len(active)},
@@ -891,7 +921,6 @@ class Chain:
             self.db.execute(
                 "DELETE FROM epoch_shares WHERE epoch_index<?",
                 (max(0, e - 5000),))
-        self.db.set_meta("epoch_cursor", str(e))
 
     def prune_blocks(self, keep=None):
         """State-pruning: nodes only need the UTXO set + pending liabilities;
