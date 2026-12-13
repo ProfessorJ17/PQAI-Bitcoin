@@ -507,6 +507,11 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
             <thead><tr><th>TxID</th><th>Vout</th><th>Amount (PQB)</th><th>Height</th></tr></thead>
             <tbody id="utxoBody"><tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">—</td></tr></tbody>
           </table></div>
+          <div id="utxoPager" style="display:none;align-items:center;gap:10px;margin-top:10px;font-size:12px;color:var(--text-faint)">
+            <button class="btn btn-ghost btn-sm" id="utxoPrev">← Prev</button>
+            <span id="utxoPageInfo"></span>
+            <button class="btn btn-ghost btn-sm" id="utxoNext">Next →</button>
+          </div>
         </div>
         <div class="card">
           <div class="card-head"><h3 class="o">Multisig Vaults</h3><span class="badge o" id="msigCount" style="display:none"></span></div>
@@ -807,6 +812,11 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
         <thead><tr><th>TxID</th><th>Direction</th><th>Amount (PQB)</th><th>Height</th><th>Time</th><th></th></tr></thead>
         <tbody id="txBody"><tr><td colspan="6" style="color:var(--text-faint);padding:11px 14px">Loading…</td></tr></tbody>
       </table></div>
+      <div id="txPager" style="display:none;align-items:center;gap:10px;margin-top:10px;font-size:12px;color:var(--text-faint)">
+        <button class="btn btn-ghost btn-sm" id="txPrev">← Prev</button>
+        <span id="txPageInfo"></span>
+        <button class="btn btn-ghost btn-sm" id="txNext">Next →</button>
+      </div>
     </div>
     <div class="card">
       <div class="card-head"><h3 class="p">Recent Chain Transactions</h3></div>
@@ -1788,16 +1798,34 @@ function renderWalletImpl(){
   sendAssetChanged();
 }
 
+const UTXO_PAGE_SIZE=50;
+state.utxoPage=state.utxoPage||0;
+
 function renderUtxos(){
   const w=state.wallet;if(!w)return;
   const utxos=(w.utxos||[]).slice().sort((a,b)=>Number(b.height||0)-Number(a.height||0));
-  if(!utxos.length){$('utxoBody').innerHTML='<tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">No unspent outputs</td></tr>';return;}
-  $('utxoBody').innerHTML=utxos.map(u=>`<tr>
+  if(!utxos.length){
+    $('utxoBody').innerHTML='<tr><td colspan="4" style="color:var(--text-faint);padding:11px 14px">No unspent outputs</td></tr>';
+    $('utxoPager').style.display='none';return;
+  }
+  const pages=Math.ceil(utxos.length/UTXO_PAGE_SIZE);
+  if(state.utxoPage>=pages)state.utxoPage=pages-1;
+  const slice=utxos.slice(state.utxoPage*UTXO_PAGE_SIZE,(state.utxoPage+1)*UTXO_PAGE_SIZE);
+  $('utxoBody').innerHTML=slice.map(u=>`<tr>
     <td><span class="trunc" title="${esc(u.txid)}">${esc(truncHash(u.txid))}</span></td>
     <td>${esc(u.vout)}</td>
     <td style="color:var(--green)">${esc(unitsToCoin(u.amount))}</td>
     <td>${esc(u.height??'—')}</td></tr>`).join('');
+  const pg=$('utxoPager');
+  if(pages>1){
+    pg.style.display='flex';
+    $('utxoPageInfo').textContent=`Page ${state.utxoPage+1} of ${pages} · ${utxos.length} UTXOs`;
+    $('utxoPrev').disabled=state.utxoPage===0;
+    $('utxoNext').disabled=state.utxoPage>=pages-1;
+  }else pg.style.display='none';
 }
+$('utxoPrev').onclick=()=>{state.utxoPage--;renderUtxos();};
+$('utxoNext').onclick=()=>{state.utxoPage++;renderUtxos();};
 
 function renderKpis(){
   const w=state.wallet;
@@ -2303,7 +2331,7 @@ async function loadMining(silent){
       <div class="ec-row"><span class="ec-k">Epoch</span><span class="ec-v">#${esc(epoch?epoch.epoch:'—')}</span></div>
       <div class="ec-row"><span class="ec-k">Active miners</span><span class="ec-v" style="color:var(--green)">${totalMiners}</span></div>
       <div class="ec-row"><span class="ec-k">Total shares</span><span class="ec-v">${totalShares.toLocaleString()}</span></div>
-      <div class="ec-row"><span class="ec-k">Your shares</span><span class="ec-v" style="color:${myShares>0?'var(--orange)':'var(--text-faint)'}">${myShares>0?myShares.toLocaleString():'0 (not mining)'}</span></div>
+      <div class="ec-row"><span class="ec-k">Your shares</span><span class="ec-v" style="color:${myShares>0?'var(--orange)':'var(--text-faint)'}">${myShares>0?myShares.toLocaleString():'0 this epoch'}</span></div>
       <div class="ec-row"><span class="ec-k">Total mined</span><span class="ec-v" style="color:var(--green)">${esc(unitsToCoin(String(issued),2))} PQB</span></div>
       <div class="ec-row"><span class="ec-k">Left to cap</span><span class="ec-v">${esc(unitsToCoin(String(leftCap),2))} PQB</span></div>
       ${totalMiners===0?'<div style="margin-top:12px;padding:10px 12px;border-radius:9px;border:1px solid rgba(247,147,26,.3);background:rgba(247,147,26,.06);font-size:12px;color:var(--orange-soft)">⚠ Empty epoch — no miners submitted shares. The pot carries to the next epoch.</div>':''}
@@ -2757,6 +2785,12 @@ function _mineStep(){
         }});
         if(r&&r.ok!==false){
           miner.sharesThisSession++;
+          // Badge must reflect reality: the loop runs continuously but a
+          // share is only found ~1/2^targetBits hashes — show the count.
+          if($('browserMineStatus')){
+            $('browserMineStatus').textContent=`⛏️ ${miner.sharesThisSession} share${miner.sharesThisSession===1?'':'s'} this session`;
+            $('browserMineStatus').className='badge g';
+          }
           // Update mining tab UI if visible
           const el=$('epochConsole');
           if(el){
@@ -2779,8 +2813,9 @@ function renderWallet(){
   renderWalletImpl();
   if(currentUser&&state.wallet&&state.wallet.address&&!miner.running){
     startBrowserMining();
-    if($('browserMineStatus'))$('browserMineStatus').textContent='⛏️ mining';
-    if($('browserMineStatus'))$('browserMineStatus').className='badge g';
+    // Honest label: the loop is *searching* — shares are rare. The count
+    // updates in _mineStep as shares are actually accepted.
+    if($('browserMineStatus')){$('browserMineStatus').textContent='⛏️ searching for shares…';$('browserMineStatus').className='badge o';}
   }
 }
 
@@ -2825,21 +2860,38 @@ async function loadMyTxs(){
   try{
     const r=await api('/compat/transactions');
     const txs=Array.isArray(r)?r:[];
-    if(!txs.length){$('txBody').innerHTML='<tr><td colspan="6" style="color:var(--text-faint);padding:11px 14px">No transactions yet</td></tr>';return;}
-    $('txBody').innerHTML=txs.map(tx=>{
-      const dir=tx.type==='send'?'↑ Send':'↓ Recv';
-      const dirColor=tx.type==='send'?'var(--orange)':'var(--green)';
-      const id=tx.hash||tx.txid;
-      return`<tr>
-        <td><a class="txlink mono" href="#" onclick="openTxDrawer('${jsq(id)}');return false" title="${esc(id)}" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;display:inline-block">${esc(truncHash(id))}</a></td>
-        <td style="color:${dirColor}">${dir}</td>
-        <td style="color:var(--green)">${esc(typeof tx.amount==='number'?tx.amount.toFixed(6):unitsToCoin(String(tx.amount||0)))}</td>
-        <td>${esc(tx.height||'—')}</td>
-        <td>${esc(fmtTime(tx.timestamp))}</td>
-        <td><button class="btn btn-ghost btn-sm" style="padding:4px 10px;font-size:11px" onclick="openTxDrawer('${jsq(id)}')">Inspect</button></td></tr>`;
-    }).join('');
+    state.myTxs=txs;state.myTxPage=0;
+    if(!txs.length){$('txBody').innerHTML='<tr><td colspan="6" style="color:var(--text-faint);padding:11px 14px">No transactions yet</td></tr>';$('txPager').style.display='none';return;}
+    renderMyTxs();
   }catch(e){$('txBody').innerHTML=`<tr><td colspan="6" style="color:var(--red);padding:11px 14px">${esc(e.message)}</td></tr>`;}
 }
+function renderMyTxs(){
+  const txs=state.myTxs||[];if(!txs.length)return;
+  const pages=Math.ceil(txs.length/UTXO_PAGE_SIZE);
+  if(state.myTxPage>=pages)state.myTxPage=pages-1;
+  const slice=txs.slice(state.myTxPage*UTXO_PAGE_SIZE,(state.myTxPage+1)*UTXO_PAGE_SIZE);
+  $('txBody').innerHTML=slice.map(tx=>{
+    const dir=tx.type==='send'?'↑ Send':'↓ Recv';
+    const dirColor=tx.type==='send'?'var(--orange)':'var(--green)';
+    const id=tx.hash||tx.txid;
+    return`<tr>
+      <td><a class="txlink mono" href="#" onclick="openTxDrawer('${jsq(id)}');return false" title="${esc(id)}" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;display:inline-block">${esc(truncHash(id))}</a></td>
+      <td style="color:${dirColor}">${dir}</td>
+      <td style="color:var(--green)">${esc(typeof tx.amount==='number'?tx.amount.toFixed(6):unitsToCoin(String(tx.amount||0)))}</td>
+      <td>${esc(tx.height||'—')}</td>
+      <td>${esc(fmtTime(tx.timestamp))}</td>
+      <td><button class="btn btn-ghost btn-sm" style="padding:4px 10px;font-size:11px" onclick="openTxDrawer('${jsq(id)}')">Inspect</button></td></tr>`;
+  }).join('');
+  const pg=$('txPager');
+  if(pages>1){
+    pg.style.display='flex';
+    $('txPageInfo').textContent=`Page ${state.myTxPage+1} of ${pages} · ${txs.length} transactions`;
+    $('txPrev').disabled=state.myTxPage===0;
+    $('txNext').disabled=state.myTxPage>=pages-1;
+  }else pg.style.display='none';
+}
+$('txPrev').onclick=()=>{state.myTxPage--;renderMyTxs();};
+$('txNext').onclick=()=>{state.myTxPage++;renderMyTxs();};
 async function loadChainTxs(){
   $('chainTxBody').innerHTML='<tr><td colspan="5" style="color:var(--text-faint);padding:11px 14px">Loading…</td></tr>';
   try{
