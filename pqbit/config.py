@@ -88,6 +88,10 @@ BTC_CONFIRMATIONS_REQUIRED = 2
 BTC_API_BASE = "https://mempool.space/api"   # Esplora-compatible; swap for own node later
 FIAT_ORACLE_URL = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd"
 ORACLE_CACHE_SECONDS = 30
+# Last-good BTC price may be served for at most this long when every
+# source fails — beyond it btc_usd() returns 0 (rails quote unavailable)
+# rather than converting deposits at a stale rate.
+ORACLE_MAX_STALE_SECONDS = 24 * 3600
 RHD_PRICE_USD = 5.00                        # Rhodium token price (Stripe)
 
 # --- RHD redemption ("$5 of PQB, anytime" voucher) ---

@@ -88,8 +88,13 @@ def btc_usd() -> float:
     if price:
         _cache.update(ts=time.time(), btc_usd=price, sources=srcs)
         return price
-    # every source failed — serve last-good rather than  halt rails
-    return _cache["btc_usd"] or 0.0
+    # serve last-good only up to ORACLE_MAX_STALE_SECONDS old — past
+    # that, refuse to convert at a stale rate (mispriced deposits).
+    if _cache["btc_usd"] \
+            and time.time() - _cache["ts"] \
+            < config.ORACLE_MAX_STALE_SECONDS:
+        return _cache["btc_usd"]
+    return 0.0
 
 
 def pqb_usd_info(db):

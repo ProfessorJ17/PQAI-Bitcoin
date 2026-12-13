@@ -298,13 +298,14 @@ class Mesh:
                 out.add(pk)
         return out
 
-    def _eligible_rec(self, rec):
+    def _eligible_rec(self, rec, proven_out=None):
         """Peer may produce blocks: advertises >=1 authorized writer pubkey
         AND proves possession of >=_required_proofs() DISTINCT keys —
         enough to satisfy WRITER_THRESHOLD, otherwise it could win the
         lease yet emit blocks every node rejects (chain stall).
         When no writer set is configured (dev mode), producer auth is
-        off — everyone eligible."""
+        off — everyone eligible. `proven_out`, if given, collects the
+        proven authorized pubkeys (used for lease identity)."""
         auth = self._authorized_pubs()
         if not auth:
             return True
@@ -313,6 +314,8 @@ class Mesh:
         if not advertised:
             return False
         proven = self._valid_proof_pks(st) & advertised
+        if proven_out is not None:
+            proven_out.update(proven)
         return len(proven) >= self._required_proofs()
 
     def eligible_peer_urls(self):
@@ -324,30 +327,44 @@ class Mesh:
 
     def _candidates(self, epoch):
         """(score, node_id, url) for eligible self + alive peers.
-        Score = SHA3(canonical({'e':epoch,'n':node_id})) — depends ONLY
-        on the epoch index and node_id, both position-independent, so
-        every node computes the identical winner for epoch e no matter
-        where it is in the chain. (A peer-tip seed would make the winner
-        depend on local sync height — different nodes would disagree.)"""
+        Score = SHA3(canonical({'e':epoch,'k':key_id})) where key_id is
+        derived from the candidate's PROVEN authorized writer keys —
+        NOT the operator-chosen node_id. An operator running many nodes
+        holding the same keys gets ONE lease identity (identical score
+        -> a single argmin winner), so node_id grinding cannot multiply
+        lease wins; with distinct per-operator keys, rotation is
+        ungameable. (No writer auth configured = dev mode: fall back to
+        node_id scoring, where grinding is meaningless anyway.)"""
         out = []
+        auth = self._authorized_pubs()
+
+        def _score(nid, keyset):
+            if auth:
+                kid = crypto.h3(crypto.canonical(
+                    {"k": sorted(keyset)})).hex()
+                return crypto.h3(crypto.canonical(
+                    {"e": epoch, "k": kid}))
+            return crypto.h3(crypto.canonical({"e": epoch, "n": nid}))
+
         # self is a candidate only if it could actually produce a valid
         # block: enough LOCAL writer secrets to meet WRITER_THRESHOLD
         # (same bar peers must prove via writer_proofs)
-        if (not self._authorized_pubs()
+        if (not auth
                 or len(self._self_writer_keys())
                 >= self._required_proofs()):
             nid = NODE_ID
-            out.append((crypto.h3(crypto.canonical(
-                {"e": epoch, "n": nid})), nid, self.self_url))
+            out.append((_score(nid, self._self_writer_keys()),
+                        nid, self.self_url))
         for url, rec in self.peers.items():
-            if not (rec.get("state") and self.alive(rec)
-                    and self._eligible_rec(rec)):
+            if not (rec.get("state") and self.alive(rec)):
+                continue
+            prov = set()
+            if not self._eligible_rec(rec, prov):
                 continue
             nid = rec["state"].get("node_id") \
                 or rec["state"].get("nodeId")
             if isinstance(nid, str) and nid:
-                out.append((crypto.h3(crypto.canonical(
-                    {"e": epoch, "n": nid})), nid, url))
+                out.append((_score(nid, prov), nid, url))
         return out
 
     def writer_for_epoch(self, epoch: int):

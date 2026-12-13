@@ -1,6 +1,6 @@
 # ℚ PQB PostQuantumBitcoin — Whitepaper
 
-**Version 1.6** — institutional-grade block explorer (paginated directories, drill-downs, conservation audit, SPV verifier), read-API enrichment (`/richlist`, `/address`, spent-annotated txs), settlement-atomicity and payment crash-recovery guarantees, light-client consensus pinning, and an explicit decentralization status section. The codebase has been through 30+ rounds of line-by-line security audit covering every file.
+**Version 1.7** — reviewer-driven corrections: honest sybil-resistance wording (§3.1), key-derived writer-lease identity replacing grindable node_id ranking (§7.2), bounded oracle last-good fallback (§8.2), self-attributed audit claim. Prior: v1.6 institutional-grade block explorer (paginated directories, drill-downs, conservation audit, SPV verifier), read-API enrichment (`/richlist`, `/address`, spent-annotated txs), settlement-atomicity and payment crash-recovery guarantees, light-client consensus pinning, and an explicit decentralization status section. The codebase has been self-audited — 30+ rounds of line-by-line review covering every file (AI-assisted; no external audit yet).
 
 ---
 
@@ -82,7 +82,7 @@ When a new primitive ships and passes self-tests, the admin rotates `preferred_s
 ### 3.1 Design goals
 
 - **Deterministic auditability** — anyone can verify who earned what in any epoch
-- **Sybil resistance** — equal-split economics make 1,000 fake identities no better than 1
+- **Sybil bounding** — `MAX_EPOCH_MINERS` caps distinct miner identities admitted per epoch and per-IP share limits rate-limit identity farming; equal split means each *admitted* identity earns an equal share — a rate limit on identity creation, not proof of uniqueness
 - **Zero energy waste** — no hash races; a share is one ML-DSA sign + one SHA3 hash (microseconds)
 - **No 51%/selfish-mining vector on emission** — the equal split removes the incentive to withhold blocks
 
@@ -305,7 +305,7 @@ buyer pays gross USD via Stripe
 
 ### 7.2 Mesh failover — epoch-derived writer lease
 
-In mesh mode, exactly one node holds the **writer lease** per epoch. The writer for epoch `e` is the `argmin` over eligible alive nodes of `SHA3-256(canonical({"e": e, "n": node_id}))` — a deterministic function of shared chain state, so every honest node computes the same winner regardless of peer-table ordering. The lease **rotates every epoch** (~3s); there is no persistent holder to capture.
+In mesh mode, exactly one node holds the **writer lease** per epoch. The writer for epoch `e` is the `argmin` over eligible alive nodes of `SHA3-256(canonical({"e": e, "k": key_id}))`, where `key_id = SHA3-256(canonical({"k": sorted(proven authorized writer pubkeys)}))` — derived from **proven key material, not the operator-chosen `node_id`**. An operator running many nodes holding the same keys collapses to a single lease identity (identical score → one argmin winner), so `node_id` grinding cannot multiply lease wins; with distinct per-operator keys the ranking is ungameable. (Candidates proving identical key sets tie and resolve by `node_id` — harmless, since identical keys imply the same trust domain.) The score depends only on shared chain state, so every honest node computes the same winner regardless of peer-table ordering. The lease **rotates every epoch** (~3s); there is no persistent holder to capture.
 
 Eligibility is not claimed — it is **proven**. A node enters the candidate set only if it (a) advertises authorized writer pubkeys in `/p2p/state` and (b) attaches a fresh ML-DSA proof-of-possession per key (signature over `{"node", "e", "pk"}`). Because `WRITER_THRESHOLD` may require multiple signatures per block, a candidate must prove enough *distinct* keys to satisfy the threshold — a node that cannot produce a valid block can never win the lease and stall the chain. Liveness views may legitimately diverge; any resulting fork resolves by the deterministic canon ordering (height → epoch shares → block hash).
 
@@ -336,7 +336,7 @@ Two deposit modes credit PQB at the `pqb_usd_price / btc_usd` oracle rate after 
 - **Memo mode** — send BTC to the Treasury address with `OP_RETURN: pqbc:<your-PQB-address>`
 - **Intent mode (memo-less)** — `POST /btc/intent {satoshis}` registers an exact-satoshis match bound to the caller's registered wallet. To prevent amount-sniping (an observer front-running a same-amount deposit), the matcher nudges each incoming output by a random +1..997-satoshi dust offset; only the registered exact amount matches. Intents expire after 1 hour.
 
-Prices: BTC/USD is a **median of six independent oracles** (CoinGecko, mempool.space, Kraken, CoinCap, Blockchain.info, CoinPaprika) with 8% outlier rejection and last-good fallback (cached 30s) — no single compromised or buggy feed can move the conversion rate. PQB/USD is the marketplace VWAP hard-floored at the admin oracle. Deposit scanning is reorg-aware — credits roll back if the funding transaction is reorganized out.
+Prices: BTC/USD is a **median of six independent oracles** (CoinGecko, mempool.space, Kraken, CoinCap, Blockchain.info, CoinPaprika) with 8% outlier rejection and last-good fallback (cached 30s, **max staleness 24h** — beyond that the feed reports unavailable rather than pricing deposits at a stale rate) — no single compromised or buggy feed can move the conversion rate. PQB/USD is the marketplace VWAP hard-floored at the admin oracle. Deposit scanning is reorg-aware — credits roll back if the funding transaction is reorganized out.
 
 ---
 
@@ -382,6 +382,7 @@ Prices: BTC/USD is a **median of six independent oracles** (CoinGecko, mempool.s
 | ✅ v1.4 | SPV light clients: `/chain/headers` + `/tx/proof` merkle inclusion proofs; explorer "Light Client" tab verifies header linkage, ML-DSA producer signatures, and tx_root inclusion entirely in-browser (SHA3-256 + ML-DSA WASM) |
 | ✅ v1.5 | Decentralization hardening: epoch-derived writer lease with proof-of-possession eligibility; key-only login (`PQK1.*` sessions, Firebase optional); admin M-of-N authorization; Treasury/Pool vault multisig; median-of-N BTC oracle; public admin audit log |
 | ✅ v1.6 | Institutional explorer: KPI strip with live epoch countdown, paginated Blocks/Transactions/Epochs & PoP/Rich List/Conservation/Light-Client tabs, hash-routed drill-downs (block, tx flow with UTXO spend states, address), one-click copy, conservation pill; read API gained `/richlist`, `/address/<addr>`, enriched `/chain/blocks`, and spent-annotated `/tx/<txid>`; Flask now serves `/explorer/` identically to GitHub Pages |
+| ✅ v1.7 | External-review corrections: §3.1 sybil claim replaced with accurate bounding description (miner cap + per-IP limits); writer-lease ranking now derives identity from proven writer keys instead of grindable `node_id`; BTC oracle last-good fallback capped at 24h staleness; audit claim self-attributed |
 
 ---
 
