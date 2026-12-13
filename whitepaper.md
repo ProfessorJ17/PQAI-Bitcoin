@@ -317,6 +317,8 @@ Mining shares are gossiped to **every** writer-eligible peer (HMAC-authenticated
 
 `GET /api/pqbit/p2p/verify` recomputes: `issued == unspent UTXOs + pending payouts + fee pool + mempool outputs`. This is a live, public, permissionless conservation check — anyone can run it against any node.
 
+> **Known historical drift:** the live chain currently reports `conservation_diff = 3,600` base units (0.000000000003 PQB — less than one-millionth of a cent). This is dust stranded by a settlement crash window that existed *before* the settlement-atomicity fix (v1.6 era): a restart between the carry/fee-pool reset and the payout commit left fee value counted nowhere. Post-fix code commits payouts + `issued` + carry + fee-pool + epoch cursor in a single transaction, so the diff cannot grow; it is a fixed historical artifact, not an active leak. Treat any *increase* in `conservation_diff` as a critical bug.
+
 ### 7.4 Decentralization status
 
 The protocol is multi-writer capable today: mesh nodes discover each other by gossip, shares relay between all writer-eligible peers, and the epoch-derived lease (§7.2) rotates block production every ~3 seconds across any set of nodes holding authorized writer keys. The current public deployment is a single primary node — decentralization is therefore a *deployment* property, not yet a *network* property.
