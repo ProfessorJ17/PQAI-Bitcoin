@@ -1,6 +1,6 @@
 # ℚ PQB PostQuantumBitcoin — Whitepaper
 
-**Version 1.3** — adds settlement-atomicity and payment crash-recovery guarantees (audit rounds 19–27), light-client consensus pinning, and an explicit decentralization status section.
+**Version 1.6** — institutional-grade block explorer (paginated directories, drill-downs, conservation audit, SPV verifier), read-API enrichment (`/richlist`, `/address`, spent-annotated txs), settlement-atomicity and payment crash-recovery guarantees, light-client consensus pinning, and an explicit decentralization status section. The codebase has been through 30+ rounds of line-by-line security audit covering every file.
 
 ---
 
@@ -381,6 +381,7 @@ Prices: BTC/USD is a **median of six independent oracles** (CoinGecko, mempool.s
 | ✅ v1.3 | On-chain ML-DSA escrow: 2-of-2 multisig vault (EscrowA+EscrowB) locks listing deposits; settlement spends vault → buyer, cancel refunds seller; legacy vault deposits still settle |
 | ✅ v1.4 | SPV light clients: `/chain/headers` + `/tx/proof` merkle inclusion proofs; explorer "Light Client" tab verifies header linkage, ML-DSA producer signatures, and tx_root inclusion entirely in-browser (SHA3-256 + ML-DSA WASM) |
 | ✅ v1.5 | Decentralization hardening: epoch-derived writer lease with proof-of-possession eligibility; key-only login (`PQK1.*` sessions, Firebase optional); admin M-of-N authorization; Treasury/Pool vault multisig; median-of-N BTC oracle; public admin audit log |
+| ✅ v1.6 | Institutional explorer: KPI strip with live epoch countdown, paginated Blocks/Transactions/Epochs & PoP/Rich List/Conservation/Light-Client tabs, hash-routed drill-downs (block, tx flow with UTXO spend states, address), one-click copy, conservation pill; read API gained `/richlist`, `/address/<addr>`, enriched `/chain/blocks`, and spent-annotated `/tx/<txid>`; Flask now serves `/explorer/` identically to GitHub Pages |
 
 ---
 
@@ -400,7 +401,7 @@ All admin routes require a Firebase `admin` custom claim or `role` (Firestore fa
 
 ### 11.4 Deployment
 
-Production runs on a Windows node exposed via **Cloudflare Tunnel** (`cloudflared` service, locally-managed config `~/.cloudflared/pqb-config.yml`) — no inbound ports. The portal/explorer ship to GitHub Pages; CI byte-compiles all Python and syntax-checks all JS on every push. A hardened Linux path exists (`deploy/pqbit.service` systemd unit + `deploy/nginx-pqb.conf` + `deploy/setup_vm.sh`).
+Production runs on a Windows node exposed via **Cloudflare Tunnel** (`cloudflared` service, locally-managed config `~/.cloudflared/pqb-config.yml`) — no inbound ports. The portal/explorer ship to GitHub Pages (and the node itself serves `/explorer/` + `/assets/*` identically); CI byte-compiles all Python and syntax-checks all JS on every push. A hardened Linux path exists (`deploy/pqbit.service` systemd unit + `deploy/nginx-pqb.conf` + `deploy/setup_vm.sh`).
 
 ---
 

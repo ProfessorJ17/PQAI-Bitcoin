@@ -100,7 +100,7 @@ Users can sell PQB or RHD to each other directly in the portal:
 | ⛏️ Mining | Live epoch console (30s silent refresh), browser miner, PQBMiner.exe download |
 | 🏪 Marketplace | Buy from Treasury, P2P listings board, create/cancel listings, sales stats |
 | 💸 Transactions | Personal ledger, chain txs, TX inspector |
-| 🔎 Explorer | Universal search (tx/address), blocks table, P2P conservation verify |
+| 🔎 Explorer | Full block explorer — KPI strip, paginated Blocks/Transactions/Epochs/Rich List, conservation audit, SPV light client, drill-downs for blocks/txs/addresses |
 
 **Login:** two options — **"Sign in with Google"** (Firebase; the portal never auto-logs you in on cold load) or **"Sign in with PQB key"** (challenge/response ML-DSA over a server nonce → 7-day `PQK1.*` session token — no Firebase, no email; the wallet address *is* the identity). Firebase Local persistence restores sessions only after a prior explicit sign-in.
 
@@ -134,7 +134,7 @@ pqbit/
 
 portal.html           # single-file portal SPA (GitHub Pages index)
 newbitcoin/           # legacy SPA (app/wallet/marketplace/mining + pqcrypto.js, mldsa.mjs)
-explorer/             # block explorer (GitHub Pages /explorer/)
+explorer/             # institutional block explorer — tabs, pagination, drill-downs, SPV verifier
 pqbit_app.py          # Flask factory — API + SPA + CORS + schedulers
 pqbit_node.py         # node CLI (--follower/--peer/--verify/--watch)
 pqbit_watchdog.py     # process supervisor: crash-loop guard, PID files
@@ -155,10 +155,12 @@ install-pqb-tunnel.bat# Cloudflare Tunnel service installer (Windows)
 | GET | `/health` | Deep health: height, epoch, settlement lag |
 | GET | `/chain/stats` | Height, epoch, supply, mempool, issued |
 | GET | `/chain/tip` | Latest sealed block |
-| GET | `/chain/blocks` | Recent blocks (`?limit=N`) |
+| GET | `/chain/blocks` | Paginated block directory (`?limit=&offset=`) — height, hash, epoch, pot, miners, shares, reward, tx count, sigset |
 | GET | `/chain/headers` | SPV headers + writer consensus params (`?since=&count=`) |
 | GET | `/chain/block/<height>` | Full block payload |
-| GET | `/tx/<txid>` | Transaction detail |
+| GET | `/richlist` | Top addresses by unspent balance (`?asset=PQB\|RHD&limit=`), 15s cached |
+| GET | `/address/<address>` | Balance, UTXO set, multisig registration, bounded tx history |
+| GET | `/tx/<txid>` | Transaction detail (outputs annotated with spent/spent_by) |
 | GET | `/tx/proof?txid=` | Merkle inclusion proof + block (SPV light clients) |
 | GET | `/mempool` | Pending txids |
 | GET | `/epochs/current` | Current epoch, active + recent miners, share totals, target bits |
@@ -301,6 +303,7 @@ GCP/Linux alternative: `bash deploy/setup_vm.sh` → systemd `pqbit.service` + `
 - **Rate limits** — in-memory per-IP/per-UID sliding windows on shares, txs, sign, register, checkouts, redeems, BTC scans.
 - **Freeze set** — admin can freeze addresses; frozen owners can't spend or receive (`is_frozen` checked on inputs AND outputs).
 - **Secrets** live in `pqbit/.env`, `data/genesis_vault.json`, Firebase admin SDK JSON — all gitignored. Back up offline (`pqbit_backup.py` produces an AES-256-GCM archive).
+- **Explorer read surface is bounded** — `/chain/blocks`, `/richlist`, `/address/<addr>`, `/tx/<txid>` are read-only, paginated (limit ≤100, offset capped), cached where expensive (richlist 15s), and every dynamic value is client-escaped; the SPV verifier pins genesis + writer-set hashes so a hostile node can't feed it a fabricated chain.
 - **CORS:** `professorj17.github.io` and `pqb.caimeo-ai.online` allowlisted with preflight OPTIONS.
 
 ---
