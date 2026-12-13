@@ -109,7 +109,10 @@ CREATE TABLE IF NOT EXISTS btc_deposits (
 CREATE TABLE IF NOT EXISTS webhook_processed (
     event_id TEXT PRIMARY KEY,          -- Stripe session id; claim-before-credit
     kind TEXT,
-    ts INTEGER NOT NULL
+    ts INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'done' -- 'processing' until credit lands;
+                                       -- a crash mid-webhook leaves a stale
+                                       -- claim a later retry can reclaim
 );
 
 CREATE TABLE IF NOT EXISTS admin_audit (
@@ -220,6 +223,12 @@ class DB:
                 if col not in cols:
                     self.conn.execute(
                         f"ALTER TABLE market_listings ADD COLUMN {col} {ddl}")
+            wp_cols = {r[1] for r in self.conn.execute(
+                "PRAGMA table_info(webhook_processed)")}
+            if "status" not in wp_cols:
+                self.conn.execute(
+                    "ALTER TABLE webhook_processed ADD COLUMN status "
+                    "TEXT NOT NULL DEFAULT 'done'")
             self.conn.commit()
 
     # -- helpers ---------------------------------------------------------

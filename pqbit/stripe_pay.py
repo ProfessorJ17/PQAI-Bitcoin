@@ -51,6 +51,11 @@ def pqb_sale_price() -> float:
 
 _DB = None
 
+# A 'processing' webhook claim older than this is presumed crashed and
+# may be reclaimed by a Stripe retry. Generous vs. credit latency
+# (admin_send tx build is sub-second) but short vs. Stripe's retry gap.
+CLAIM_STALE_S = 600
+
 
 def bind(db):
     global _DB
@@ -207,17 +212,41 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
         return {"ok": False, "error": "no uid in metadata"}, 400
 
     # Idempotency: Stripe retries webhook deliveries, and a session must
-    # credit EXACTLY once. Claim the session id before crediting; release
-    # the claim on any failure so a legitimate retry can reprocess.
+    # credit EXACTLY once. Two-phase claim: INSERT as 'processing', mark
+    # 'done' only after the credit lands. A process crash between claim
+    # and credit leaves a stale 'processing' row that a later retry can
+    # reclaim — the old claim-then-lose design permanently dropped paid
+    # purchases on any restart mid-webhook.
+    now = int(time.time())
     claim = db.execute(
-        "INSERT OR IGNORE INTO webhook_processed(event_id,kind,ts)"
-        " VALUES(?,?,?)", (sess["id"], kind, int(time.time())))
+        "INSERT OR IGNORE INTO webhook_processed(event_id,kind,ts,status)"
+        " VALUES(?,?,?,'processing')", (sess["id"], kind, now))
     if claim.rowcount == 0:
-        return {"ok": True, "duplicate": True}, 200
+        row = db.query_one(
+            "SELECT status,ts FROM webhook_processed WHERE event_id=?",
+            (sess["id"],))
+        if not row or row["status"] == "done":
+            return {"ok": True, "duplicate": True}, 200
+        # 'processing': either a concurrent delivery is mid-credit, or a
+        # crashed one left it stale. Reclaim only after CLAIM_STALE_S.
+        if now - int(row["ts"]) < CLAIM_STALE_S:
+            # non-2xx -> Stripe retries later; by then the winner has
+            # either finished ('done') or gone stale and been reclaimed
+            return {"ok": False, "error": "credit in progress"}, 409
+        reclaim = db.execute(
+            "UPDATE webhook_processed SET ts=?,kind=? "
+            "WHERE event_id=? AND status='processing'",
+            (now, kind, sess["id"]))
+        if reclaim.rowcount == 0:
+            return {"ok": True, "duplicate": True}, 200
 
     def _release():
         db.execute("DELETE FROM webhook_processed WHERE event_id=?",
                    (sess["id"],))
+
+    def _done():
+        db.execute("UPDATE webhook_processed SET status='done' "
+                   "WHERE event_id=?", (sess["id"],))
 
     # resolve user's PQB address (registered wallet) — not needed for marketplace_buy
     # (buyer_addr comes from checkout metadata)
@@ -234,6 +263,16 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
         except Exception:
             _release()
             return {"ok": False, "error": "bad qty"}, 400
+        # reclaim-after-crash dedupe: if the first attempt already paid
+        # out (rhodiate_mints/events row exists for this session) but
+        # died before marking the claim done, re-minting would DOUBLE-PAY.
+        if db.query_one(
+                "SELECT 1 x FROM rhodium_mints WHERE ref=?",
+                (sess["id"],)):
+            admin.audit(db, "stripe", "rhd_credit_recovered",
+                        {"uid": uid, "session": sess["id"]})
+            _done()
+            return {"ok": True, "credited": "already"}, 200
         res = _mint_rhd(chain, db, addr, qty, ref=sess["id"])
         if not res.get("ok"):
             _release()
@@ -246,6 +285,7 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
             (sess["id"], qty, int(time.time())))
         admin.audit(db, "stripe", "rhd_credit",
                     {"uid": uid, "qty": qty, "session": sess["id"]})
+        _done()
         return {"ok": True, "credited": {"rhd": qty}}, 200
 
     if kind == "pqb":
@@ -254,6 +294,15 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
         except Exception:
             _release()
             return {"ok": False, "error": "bad pqb_amount"}, 400
+        # same reclaim dedupe as rhd: a completed-then-crashed attempt
+        # already wrote its 'trade' event — don't pay twice.
+        if db.query_one(
+                "SELECT 1 x FROM events WHERE kind='trade' AND ref=?",
+                (sess["id"],)):
+            admin.audit(db, "stripe", "pqb_credit_recovered",
+                        {"uid": uid, "session": sess["id"]})
+            _done()
+            return {"ok": True, "credited": "already"}, 200
         res = _mint_pqb(chain, db, addr, amount, ref=sess["id"])
         if not res.get("ok"):
             _release()
@@ -266,6 +315,7 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
             (sess["id"], amount, int(time.time())))
         admin.audit(db, "stripe", "pqb_credit",
                     {"uid": uid, "pqb": amount, "session": sess["id"]})
+        _done()
         return {"ok": True, "credited": {"pqb": amount}}, 200
 
     if kind == "marketplace_buy":
@@ -279,6 +329,22 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
         res = _mkt.settle_sale(db, chain, listing_id,
                                session_id=sess.get("id"))
         if not res.get("ok"):
+            # reclaim-after-crash edge: the first attempt may have
+            # settled on-chain then died before marking the claim done.
+            # If the listing is already 'settled' against THIS session,
+            # the sale is complete — don't release the claim into an
+            # endless settle-fail/retry loop.
+            lrow = db.query_one(
+                "SELECT status,stripe_session FROM market_listings "
+                "WHERE id=?", (listing_id,))
+            if lrow and lrow["status"] == "settled" \
+                    and (not lrow["stripe_session"]
+                         or lrow["stripe_session"] == sess.get("id")):
+                admin.audit(db, "stripe", "mkt_sale_recovered",
+                            {"listing_id": listing_id,
+                             "session": sess["id"]})
+                _done()
+                return {"ok": True, "settled": "already"}, 200
             _release()
             admin.audit(db, "stripe", "mkt_settle_failed",
                         {"listing_id": listing_id, "err": res.get("error")})
@@ -289,6 +355,7 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
                      "tax_usd": res.get("tax_usd"),
                      "seller_net": res.get("seller_net_usd"),
                      "session": sess["id"]})
+        _done()
         return {"ok": True, "settled": res}, 200
 
     _release()   # unreachable (kind pre-checked) — defensive
