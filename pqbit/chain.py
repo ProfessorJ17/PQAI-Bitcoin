@@ -788,6 +788,7 @@ class Chain:
         consumed = set()
         drop_ids = []
         evict_fee = 0
+        confirmed_fee = 0
         for row in mempool_rows:
             try:
                 t = json.loads(row["data_json"])
@@ -795,7 +796,7 @@ class Chain:
                 drop_ids.append(row["txid"])
                 evict_fee += self._evicted_tx_fee(row["txid"], None)
                 continue
-            txid, _res = self._validate_tx(t, import_mode=True)
+            txid, fee_res = self._validate_tx(t, import_mode=True)
             dup = txid is not None and any(
                 (i.get("txid"), i.get("vout")) in consumed
                 for i in t.get("inputs", []))
@@ -804,6 +805,7 @@ class Chain:
                 evict_fee += self._evicted_tx_fee(row["txid"], t)
                 continue
             mempool.append(t)
+            confirmed_fee += int(fee_res or 0)
             for i in t.get("inputs", []):
                 consumed.add((i.get("txid"), i.get("vout")))
         if drop_ids:
@@ -825,6 +827,14 @@ class Chain:
             # and conservation drifts by the fee amount per eviction
             pot -= evict_fee
             fees = max(0, fees - evict_fee)
+        # Deferred txs (mempool deeper than MEMPOOL_TX_PER_BLOCK) stay
+        # pending — their fees are still owed, not earned. Exclude them
+        # from this epoch's pot AND from the fee_pool decrement below,
+        # or they'd be paid now AND again next epoch (double-count).
+        deferred_fee = max(0, fees - confirmed_fee)
+        if deferred_fee:
+            pot -= deferred_fee
+            fees = confirmed_fee
         checkpoint = (e % config.CHECKPOINT_EVERY_EPOCHS == 0)
 
         if not active:
@@ -842,13 +852,16 @@ class Chain:
                         "INSERT INTO meta(key,value) VALUES(?,?) "
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (k, v))
-                # fee_pool: decrement by the snapshot, not zero — a fee
-                # admitted after our read belongs to the next epoch
+                # fee_pool: decrement by confirmed+evicted fees, not the
+                # whole snapshot — deferred txs keep their credit, and
+                # evicted fees are destroyed (unbacked after input
+                # restore). A fee admitted after our read belongs to the
+                # next epoch and is preserved by the cur_fees re-read.
                 cur_fees = int(self.db.get_meta("fee_pool"))
                 self.db.conn.execute(
                     "INSERT INTO meta(key,value) VALUES('fee_pool',?) "
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    (str(max(0, cur_fees - fees)),))
+                    (str(max(0, cur_fees - confirmed_fee - evict_fee)),))
                 self.db.conn.commit()
             if mempool or checkpoint:
                 self._produce_block(
@@ -895,7 +908,13 @@ class Chain:
             cur_fees = int(self.db.get_meta("fee_pool"))
             for k, v in (("issued", str(issued + pay_pool - recycled)),
                          ("carry", str(leftover)),
-                         ("fee_pool", str(max(0, cur_fees - fees))),
+                         # fee_pool loses exactly the fees of txs that
+                         # LEFT the mempool: confirmed (paid via pot)
+                         # and evicted (unbacked — inputs restored, fee
+                         # destroyed). Deferred txs keep their fee
+                         # credit for next epoch.
+                         ("fee_pool", str(max(
+                             0, cur_fees - confirmed_fee - evict_fee))),
                          ("epoch_cursor", str(e))):
                 self.db.conn.execute(
                     "INSERT INTO meta(key,value) VALUES(?,?) "
