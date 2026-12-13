@@ -642,7 +642,8 @@ def get_listings(db, asset: str = None, status: str = "open",
             "amount_units": r["amount"],
             "price_usd":    r["price_usd"],
             "unit_price_usd": round(unit, 8),
-            "official":     _is_official(r["seller_uid"]),
+            "official":     _is_official(r["seller_uid"])
+                            or r["seller_uid"] == OFFICIAL_UID,
             "tax_usd":      tax,
             "seller_net_usd": net,
             "tax_rate_pct": float(PLATFORM_TAX_RATE * 100),
@@ -893,6 +894,67 @@ def settle_sale(db, chain, listing_id: str,
         "seller_net_usd": float(net_usd),
         "tax_rate_pct":  float(PLATFORM_TAX_RATE * 100),
     }
+
+
+# ── Always-on treasury book ────────────────────────────────────────────
+# The protocol itself is always willing to sell: $5 per 1,000 PQB and
+# $5 per 1 RHD, payable by Stripe checkout OR BTC (market/buy-btc).
+# ensure_official_listings keeps exactly one buyable listing per SKU,
+# escrow-funded from the Treasury vault, and auto-replenishes after a
+# sale. RHD activates automatically once Treasury holds RHD inventory
+# (genesis supply is finite — currently sold out, so the RHD leg is
+# dormant until restocked).
+OFFICIAL_UID    = "official-treasury"
+OFFICIAL_SKUS   = (
+    (config.ASSET_PQB, 1_000 * config.COIN, 5.00),
+    (config.ASSET_RHD,         config.COIN, 5.00),
+)
+
+
+def ensure_official_listings(db, chain) -> dict:
+    """Keep the treasury book listed. Called from the 30s escrow loop —
+    cheap (two COUNT queries) unless a SKU needs (re)funding."""
+    from . import admin_send
+    w = admin_send.vault_wallet("Treasury") or {}
+    treasury_addr = w.get("address")
+    if not treasury_addr:
+        return {"ok": False, "error": "no Treasury vault"}
+    esc_addr = escrow_address(db)
+    out = {"created": [], "skipped": []}
+    for asset, units, price in OFFICIAL_SKUS:
+        # expire-then-recreate: an 'expired' official listing still holds
+        # its escrow — cancel it (auto-refunds to Treasury) so the SKU
+        # slot frees for a fresh buyable one.
+        for stale in db.query(
+                "SELECT id FROM market_listings WHERE seller_uid=?"
+                " AND asset=? AND amount=? AND status='expired'",
+                (OFFICIAL_UID, asset, units)):
+            cancel_listing(db, chain, OFFICIAL_UID, stale["id"])
+        live = db.query_one(
+            "SELECT COUNT(*) c FROM market_listings WHERE seller_uid=?"
+            " AND asset=? AND amount=? AND status IN"
+            " ('funding','open','reserved','settling')",
+            (OFFICIAL_UID, asset, units))["c"]
+        if live:
+            continue
+        if chain.balance(treasury_addr, asset) < units:
+            out["skipped"].append(asset)      # e.g. RHD sold out
+            continue
+        res = create_listing(db, chain, OFFICIAL_UID, treasury_addr,
+                             asset, units, price)
+        if not res.get("ok"):
+            out["skipped"].append(f"{asset}:{res.get('error')}")
+            continue
+        send = admin_send.send(db, chain, "Treasury", esc_addr,
+                               units, asset)
+        if not send.get("ok"):
+            # leave the 'funding' row — it can't match a deposit that
+            # never happened; cancel it so the next pass retries cleanly
+            cancel_listing(db, chain, OFFICIAL_UID, res["id"])
+            out["skipped"].append(f"{asset}:funding send failed")
+            continue
+        out["created"].append(res["id"])
+    return {"ok": True, **out}
 
 
 def release_reservation(db, listing_id: str, session_id: str) -> dict:

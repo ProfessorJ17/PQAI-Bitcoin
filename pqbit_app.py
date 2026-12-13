@@ -170,6 +170,15 @@ def create_app(db_path=None):
                 if time.time() - _btc_fail_ts[0] > 300:
                     _btc_fail_ts[0] = time.time()
                     app.logger.warning("escrow sync failed: %s", e)
+            try:
+                # keep the treasury book permanently listed ($5/1k PQB,
+                # $5/RHD — Stripe or BTC payable); self-skips when a SKU
+                # is already covered or the vault lacks inventory
+                _mkt_sync.ensure_official_listings(db, chain)
+            except Exception as e:
+                if time.time() - _btc_fail_ts[0] > 300:
+                    _btc_fail_ts[0] = time.time()
+                    app.logger.warning("official listings failed: %s", e)
             time.sleep(30)
     threading.Thread(target=_btc_loop, daemon=True).start()
 
