@@ -179,6 +179,7 @@ let lastTip = 0;               // for new-row flash
 let hideEmpty = false;         // blocks filter
 let richAsset = 'PQB';
 let richData = null;           // client-paginated rich list cache
+let epochWin = null;           // {s,e} epoch window for local countdown tick
 
 async function j(url) {
   const r = await fetch(url);
@@ -266,9 +267,11 @@ async function loadStats() {
     document.getElementById('k-tiphash').textContent = stats.tip_hash ? trunc(stats.tip_hash, 10, 6) : '';
     document.getElementById('k-epoch').textContent = fmt(epoch.epoch ?? stats.epoch);
     document.getElementById('k-epochsub').textContent = 'target ' + (epoch.target_bits ?? '—') + ' bits';
-    // live countdown bar across the 3s epoch window
+    // live countdown bar across the 3s epoch window — store the window so
+    // the 500ms ticker below can animate it without refetching
     if (epoch.window && epoch.window[1] > epoch.window[0]) {
-      const frac = Math.min(1, Math.max(0, (epoch.window[1] - Date.now() / 1000) / (epoch.window[1] - epoch.window[0])));
+      epochWin = { s: epoch.window[0], e: epoch.window[1] };
+      const frac = Math.min(1, Math.max(0, (epochWin.e - Date.now() / 1000) / (epochWin.e - epochWin.s)));
       document.getElementById('k-epochbar').style.width = (frac * 100).toFixed(1) + '%';
     }
     const miners = (epoch.recent_miners || []).length || stats.epoch_active_miners || 0;
@@ -301,7 +304,6 @@ async function loadStats() {
     document.getElementById('netlabel').textContent = 'API unreachable';
   }
 }
-setInterval(loadStats, 10000);
 
 // ── conservation pill ───────────────────────────────────
 async function loadConservation() {
@@ -321,7 +323,6 @@ async function loadConservation() {
     pill.textContent = 'audit unreachable';
   }
 }
-setInterval(loadConservation, 30000);
 
 // ── pagination bar ──────────────────────────────────────
 function pager(tabName, page, size, total, buildHref) {
@@ -386,7 +387,7 @@ async function loadTxs(pg) {
       page === 1 ? j(BASE + '/p2p/mempool').catch(() => ({ txs: [] })) : Promise.resolve({ txs: [] }),
       j(COMPAT + '/chain/stats').catch(() => ({}))]);
     const pending = (mp.txs || []).map(t => ({
-      hash: t.txid, pending: true, timestamp: t.ts ? t.ts / 1000 : null,
+      hash: t.txid, pending: true, timestamp: t.ts || null,   // mempool ts is epoch seconds
       height: null, amount: null }));
     const confirmed = (Array.isArray(conf) ? conf : (conf.txs || [])).map(t => ({
       hash: t.hash || t.txid, pending: false, timestamp: (t.timestamp || 0) / 1000,
@@ -526,7 +527,7 @@ async function renderBlock(height) {
       <div class="detail"><h3>Block ${fmt(height)}</h3>
         <div class="kv">
           <span class="k">Hash</span><span class="v">${esc(b.hash)} ${copyBtn(b.hash)}</span>
-          <span class="k">Prev hash</span><span class="v"><a href="#/block/${height-1}" class="mono">${esc(b.prev_hash)}</a></span>
+          <span class="k">Prev hash</span><span class="v">${height > 0 ? `<a href="#/block/${height-1}" class="mono">${esc(b.prev_hash)}</a>` : esc(b.prev_hash)}</span>
           <span class="k">Timestamp</span><span class="v">${esc(tsAbs(b.timestamp))} · ${timeAgo(b.timestamp)}</span>
           <span class="k">Epoch</span><span class="v num">${fmt(b.epoch_index ?? cb.epoch)}</span>
           <span class="k">Tx root (Merkle)</span><span class="v">${esc(b.tx_root || '—')}</span>
@@ -563,11 +564,13 @@ async function renderTx(txid) {
       const mp = await j(BASE + '/p2p/mempool').catch(() => ({ txs: [] }));
       const hit = (mp.txs || []).find(t => t.txid === txid);
       if (!hit || !hit.tx) throw e;
-      d = { tx: { txid, height: null, timestamp: hit.ts ? hit.ts / 1000 : null,
+      d = { tx: { txid, height: null, timestamp: hit.ts || null,
                   tx: hit.tx, data_json: JSON.stringify(hit.tx) } };
     }
     const row = d.tx || {};
-    const raw = row.tx || row.data_json ? (typeof row.data_json === 'string' ? JSON.parse(row.data_json) : row.tx) : {};
+    let raw = {};
+    if (row.tx && typeof row.tx === 'object') raw = row.tx;
+    else if (typeof row.data_json === 'string') { try { raw = JSON.parse(row.data_json); } catch (e) {} }
     if (!raw.version && !raw.inputs) { el.innerHTML = '<div class="empty">Transaction not found</div>'; return; }
     const ins = raw.inputs || [], outs = raw.outputs || [], sigs = raw.signatures || [];
     // resolve input prevouts for amounts/owners (best-effort)
@@ -840,15 +843,14 @@ loadConservation();
 route();
 setInterval(loadStats, 10000);
 setInterval(loadConservation, 30000);
-// smooth epoch countdown bar
+// smooth epoch countdown — ticks locally off the last fetched window,
+// no extra requests (was 2 req/s per open tab before)
 setInterval(() => {
-  fetch(BASE + '/epochs/current').then(r => r.json()).then(ep => {
-    if (ep.window && ep.window[1] > ep.window[0]) {
-      const frac = Math.min(1, Math.max(0, (ep.window[1] - Date.now() / 1000) / (ep.window[1] - ep.window[0])));
-      const el = document.getElementById('k-epochbar');
-      if (el) el.style.width = (frac * 100).toFixed(1) + '%';
-    }
-  }).catch(() => {});
+  if (!epochWin) return;
+  const el = document.getElementById('k-epochbar');
+  if (!el) return;
+  const frac = Math.min(1, Math.max(0, (epochWin.e - Date.now() / 1000) / (epochWin.e - epochWin.s)));
+  el.style.width = (frac * 100).toFixed(1) + '%';
 }, 500);
 </script>
 </body>

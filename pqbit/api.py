@@ -210,7 +210,7 @@ def chain_blocks():
     the stored payload; supports offset pagination."""
     try:
         limit = min(max(int(request.args.get("limit", 25)), 1), 100)
-        offset = max(int(request.args.get("offset", 0)), 0)
+        offset = min(max(int(request.args.get("offset", 0)), 0), 10_000_000)
     except (TypeError, ValueError):
         limit, offset = 25, 0
     total = _db().query_one("SELECT COUNT(*) c FROM blocks")["c"]
@@ -227,11 +227,13 @@ def chain_blocks():
             cb = json.loads(r["coinbase_json"] or "{}")
             meta = cb.get("meta") or {}
             b["epoch"] = cb.get("epoch", r["epoch_index"])
-            b["epoch_miners"] = int(cb.get("epoch_miners") or 0)
             eminers = meta.get("epoch_miners") or []
             b["epoch_shares"] = sum(int(m.get("share_count", 0) or 0)
                                     for m in eminers
                                     if isinstance(m, dict))
+            em = cb.get("epoch_miners")
+            b["epoch_miners"] = len(em) if isinstance(em, list) \
+                else int(em or 0)
             b["epoch_pot"] = cb.get("epoch_pot")
             b["miner"] = cb.get("miner")
             pqb = sum(int(p.get("amount", 0)) for p in
@@ -548,10 +550,14 @@ def tx_send():
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
+_RICHLIST_CACHE = {"ts": 0.0, "data": None}
+
+
 @bp.get("/richlist")
 def richlist():
     """Top addresses by unspent balance. Aggregated in Python — SQLite
-    SUM(int64) would overflow (issued supply exceeds int64 by design)."""
+    SUM(int64) would overflow (issued supply exceeds int64 by design).
+    15s cache: each call scans the full UTXO set (~14k rows)."""
     try:
         limit = min(max(int(request.args.get("limit", 25)), 1), 100)
         asset = str(request.args.get("asset", "PQB")).upper()
@@ -559,6 +565,14 @@ def richlist():
         limit, asset = 25, "PQB"
     if asset not in ("PQB", "RHD"):
         return jsonify({"ok": False, "error": "asset must be PQB or RHD"}), 400
+    now = time.time()
+    if (_RICHLIST_CACHE["data"] and _RICHLIST_CACHE["data"]["asset"] == asset
+            and now - _RICHLIST_CACHE["ts"] < 15):
+        cached = _RICHLIST_CACHE["data"]
+        return jsonify({"ok": True, "asset": asset,
+                        "addresses": cached["addresses"][:limit],
+                        "total_addresses": cached["total_addresses"],
+                        "total_utxos": cached["total_utxos"]})
     agg = {}
     n_utxos = 0
     for r in _db().query(
@@ -566,10 +580,15 @@ def richlist():
             (asset,)):
         n_utxos += 1
         agg[r["owner"]] = agg.get(r["owner"], 0) + int(r["amount"])
-    top = sorted(agg.items(), key=lambda kv: -kv[1])[:limit]
+    top = sorted(agg.items(), key=lambda kv: -kv[1])[:100]
+    _RICHLIST_CACHE["ts"] = now
+    _RICHLIST_CACHE["data"] = {
+        "asset": asset,
+        "addresses": [{"owner": o, "balance": b} for o, b in top],
+        "total_addresses": len(agg),
+        "total_utxos": n_utxos}
     return jsonify({"ok": True, "asset": asset,
-                    "addresses": [{"owner": o, "balance": b}
-                                  for o, b in top],
+                    "addresses": _RICHLIST_CACHE["data"]["addresses"][:limit],
                     "total_addresses": len(agg),
                     "total_utxos": n_utxos})
 
