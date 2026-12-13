@@ -1140,6 +1140,11 @@ def auth_challenge():
     now = time.time()
     for n in [k for k, v in _AUTH_CHALLENGES.items() if v[1] < now]:
         _AUTH_CHALLENGES.pop(n, None)
+    # hard cap: expired-sweep alone can't bound memory if an attacker
+    # floods challenges faster than the TTL drains them
+    if len(_AUTH_CHALLENGES) >= 50000:
+        return jsonify({"ok": False,
+                        "error": "challenge store full"}), 503
     nonce = secrets.token_hex(24)
     _AUTH_CHALLENGES[nonce] = (addr, now + _AUTH_CHALLENGE_TTL)
     # canonical JSON string — clients sign its UTF-8 bytes exactly

@@ -9,6 +9,7 @@ price comes from a median-of-N oracle set (CoinGecko, mempool.space,
 Kraken, CoinCap, Blockchain.info, CoinPaprika) with outlier rejection,
 cached ORACLE_CACHE_SECONDS.
 """
+import json
 import os
 import threading
 import time
@@ -175,10 +176,30 @@ def _scan_deposits_locked(db, chain):
     # a crash between claim and payout would strand a deposit in
     # 'processing' forever — recycle anything stale (>10 min) back to
     # 'payout_failed' so the claim below retries it next pass
-    db.execute(
-        "UPDATE btc_deposits SET status='payout_failed' "
-        "WHERE status='processing' AND ts<?",
-        (int(time.time()) - 600,))
+    for stale in db.query(
+            "SELECT txid,vout,credit_addr,pqb_amount FROM btc_deposits"
+            " WHERE status='processing' AND ts<?",
+            (int(time.time()) - 600,)):
+        if stale.get("credit_addr") and stale.get("pqb_amount"):
+            if _payout_landed(db, chain, stale["credit_addr"],
+                              int(stale["pqb_amount"])):
+                db.execute(
+                    "UPDATE btc_deposits SET status='credited'"
+                    " WHERE txid=? AND vout=?",
+                    (stale["txid"], stale["vout"]))
+                continue
+        else:
+            db.execute(
+                "UPDATE btc_deposits SET status='needs_review'"
+                " WHERE txid=? AND vout=? AND status='processing'",
+                (stale["txid"], stale["vout"]))
+            admin.audit(db, "system", "btc_deposit_needs_review",
+                        {"txid": stale["txid"], "vout": stale["vout"]})
+            continue
+        db.execute(
+            "UPDATE btc_deposits SET status='payout_failed'"
+            " WHERE txid=? AND vout=? AND status='processing'",
+            (stale["txid"], stale["vout"]))
 
     credited = 0
     req_confs = _required_confs(db)
@@ -260,16 +281,18 @@ def _scan_deposits_locked(db, chain):
             # claim the deposit atomically BEFORE paying out — two
             # concurrent scans must not both credit the same txo
             claimed = db.execute(
-                "UPDATE btc_deposits SET status='processing' "
+                "UPDATE btc_deposits SET status='processing', ts=?,"
+                " credit_addr=? "
                 "WHERE txid=? AND vout=? AND status IN "
                 "('seen','ignored','payout_failed')",
-                (txid, vout["n"]))
+                (int(time.time()), credit_addr, txid, vout["n"]))
             if claimed.rowcount == 0:
                 claimed = db.execute(
                     "INSERT OR IGNORE INTO btc_deposits"
-                    "(txid,vout,amount_sat,status,ts) "
-                    "VALUES(?,?,?,'processing',?)",
-                    (txid, vout["n"], sat, int(time.time())))
+                    "(txid,vout,amount_sat,status,credit_addr,ts) "
+                    "VALUES(?,?,?,'processing',?,?)",
+                    (txid, vout["n"], sat, credit_addr,
+                     int(time.time())))
             if claimed.rowcount == 0:
                 continue                      # already claimed/credited
             q = quote_btc_to_pqb(db, sat)
@@ -291,6 +314,13 @@ def _scan_deposits_locked(db, chain):
                             {"txid": txid, "vout": vout["n"],
                              "sat": sat, "pqb_units": q["pqb_units"]})
                 continue
+            # persist the intended payout BEFORE sending — the stale-
+            # claim recovery uses (credit_addr, pqb_amount) to verify on
+            # chain whether a crashed send actually landed
+            db.execute(
+                "UPDATE btc_deposits SET pqb_amount=? "
+                "WHERE txid=? AND vout=?",
+                (q["pqb_units"], txid, vout["n"]))
             # Real payout: signed on-chain tx from the payout vault —
             # never mints unbacked UTXOs.  Vault is admin-tunable via the
             # 'btc_payout_vault' param (default Treasury; set to 'Creator'
@@ -325,6 +355,80 @@ def _scan_deposits_locked(db, chain):
 def _payout_vault(db) -> str:
     """Genesis vault wallet that funds BTC purchases (default Treasury)."""
     return admin.get_param(db, "btc_payout_vault") or "Treasury"
+
+
+def _input_owner(db, inp) -> str | None:
+    """Owner address of a tx input's prevout. utxos rows can be pruned
+    (PRUNE_SPENT_UTXOS) and inputs can reference unconfirmed mempool
+    txs, so fall back to the prev tx's recorded outputs."""
+    u = db.query_one(
+        "SELECT owner FROM utxos WHERE txid=? AND vout=?",
+        (inp.get("txid"), inp.get("vout")))
+    if u:
+        return u["owner"]
+    for table in ("txs", "mempool"):
+        r = db.query_one(f"SELECT data_json FROM {table} WHERE txid=?",
+                         (inp.get("txid"),))
+        if not r:
+            continue
+        try:
+            ptx = json.loads(r["data_json"])
+            vout = int(inp.get("vout"))
+            outs = ptx.get("outputs") or []
+            if 0 <= vout < len(outs):
+                return outs[vout].get("owner")
+        except Exception:
+            pass
+    return None
+
+
+def _payout_landed(db, chain, credit_addr: str, pqb_units: int) -> bool:
+    """True if a vault-funded PQB payout of exactly `pqb_units` to
+    `credit_addr` already exists in mempool or recent confirmed txs.
+    Used to dedupe crashed 'processing' deposit claims — matching on
+    (all-vault inputs, precise amount, recipient) makes false positives
+    effectively impossible, and a missed match just falls back to the
+    pre-fix retry behaviour."""
+    w = admin_send.vault_wallet(_payout_vault(db)) or {}
+    vault_addr = w.get("address")
+    if not vault_addr:
+        return False
+    candidates = []
+    for r in db.query("SELECT data_json FROM mempool"):
+        try:
+            candidates.append(json.loads(r["data_json"]))
+        except Exception:
+            pass
+    for r in db.query(
+            "SELECT data_json FROM txs ORDER BY timestamp DESC LIMIT 2000"):
+        try:
+            candidates.append(json.loads(r["data_json"]))
+        except Exception:
+            pass
+    for t in candidates:
+        try:
+            outs = t.get("outputs") or []
+            hit = False
+            for o in outs:
+                try:
+                    if o.get("owner") == credit_addr \
+                            and o.get("asset", "PQB") == "PQB" \
+                            and int(o.get("amount") or 0) == pqb_units:
+                        hit = True
+                        break
+                except (TypeError, ValueError):
+                    continue
+            if not hit:
+                continue
+            ins = t.get("inputs") or []
+            if not ins:
+                continue
+            owners = {_input_owner(db, i) for i in ins}
+            if owners and all(o == vault_addr for o in owners):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 # ── Deposit intents (memo-less BTC purchases) ────────────────────────
