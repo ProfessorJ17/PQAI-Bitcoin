@@ -124,6 +124,20 @@ def treasury_address(db) -> str:
         "PQB_BTC_TREASURY", "")
 
 
+def donation_address(db) -> str:
+    """Separate spendable address for donations — deliberately NOT the
+    purchase treasury, so 'purchase BTC is never spent' stays pure while
+    donations can fund ops/upgrades."""
+    return db.get_setting("btc_donation") or os.environ.get(
+        "PQB_BTC_DONATION", "")
+
+
+def set_donation(db, admin_uid, addr):
+    db.set_setting("btc_donation", addr)
+    admin.audit(db, admin_uid, "btc_donation_set", {"addr": addr})
+    return {"ok": True}
+
+
 def set_treasury(db, admin_uid, addr):
     db.set_setting("btc_treasury", addr)
     admin.audit(db, admin_uid, "btc_treasury_set", {"addr": addr})
@@ -254,7 +268,7 @@ def _scan_deposits_locked(db, chain):
             existing = db.query_one(
                 "SELECT status FROM btc_deposits WHERE txid=? AND vout=?",
                 key)
-            if existing and existing["status"] == "credited":
+            if existing and existing["status"] in ("credited", "donated"):
                 # Reorg watch: if this tx's confirmations dropped below
                 # the required count AFTER we paid out, the BTC may be
                 # gone while the PQB is gone too — flag for admin review.
@@ -267,7 +281,7 @@ def _scan_deposits_locked(db, chain):
                     reorg_checked.add(txid)
                     db.execute(
                         "UPDATE btc_deposits SET status='reorg_suspect' "
-                        "WHERE txid=? AND status='credited'",
+                        "WHERE txid=? AND status IN ('credited','donated')",
                         (txid,))
                     admin.audit(db, "system", "btc_reorg_suspect",
                                 {"txid": txid, "confs": confs,
@@ -424,7 +438,65 @@ def _scan_deposits_locked(db, chain):
                     " matched_txid=?, matched_vout=? WHERE id=?",
                     (txid, vout["n"], intent_row["id"]))
             credited += 1
-    return {"ok": True, "credited": credited, "treasury_sats": funded}
+    donations = _scan_donations(db, req_confs, tip_h)
+    return {"ok": True, "credited": credited, "treasury_sats": funded,
+            "donations": donations}
+
+
+def _scan_donations(db, req_confs, tip_h):
+    """Watch the donation address — every confirmed output there is a
+    donation by definition (no purchase matching, no PQB payout). Rows
+    land in btc_deposits with terminal status 'donated' so dashboard
+    totals can sum them separately from purchases."""
+    addr = donation_address(db)
+    if not addr:
+        return {"ok": True, "address": "", "new": 0}
+    try:
+        txs = requests.get(
+            f"{config.BTC_API_BASE}/address/{addr}/txs", timeout=15).json()
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    n = 0
+    for tx in txs:
+        txid = tx.get("txid")
+        status = tx.get("status", {})
+        confs = status.get("confirmed") and \
+            (status.get("block_height") and
+             max(0, tip_h - status["block_height"] + 1) or 0) or 0
+        for vout in tx.get("vout", []):
+            if vout.get("scriptpubkey_address") != addr:
+                continue
+            n_vout = vout.get("n")
+            if n_vout is None:
+                continue
+            try:
+                sat = int(vout.get("value") or 0)
+            except Exception:
+                continue
+            if sat <= 0:
+                continue
+            existing = db.query_one(
+                "SELECT status FROM btc_deposits WHERE txid=? AND vout=?",
+                (txid, n_vout))
+            if existing and existing["status"] == "donated":
+                if tip_h > 0 and confs < req_confs:
+                    db.execute(
+                        "UPDATE btc_deposits SET status='reorg_suspect'"
+                        " WHERE txid=? AND vout=? AND status='donated'",
+                        (txid, n_vout))
+                    admin.audit(db, "system", "btc_donation_reorg",
+                                {"txid": txid, "vout": n_vout,
+                                 "confs": confs})
+                continue
+            if confs < req_confs:
+                continue
+            cur = db.execute(
+                "INSERT INTO btc_deposits(txid,vout,amount_sat,status,"
+                "ts) VALUES(?,?,?,'donated',?) "
+                "ON CONFLICT(txid,vout) DO NOTHING",
+                (txid, n_vout, sat, int(time.time())))
+            n += cur.rowcount
+    return {"ok": True, "address": addr, "new": n}
 
 
 def _payout_vault(db) -> str:

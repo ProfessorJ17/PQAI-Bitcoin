@@ -1242,6 +1242,25 @@ def btc_deposit():
                     "confirmations": config.BTC_CONFIRMATIONS_REQUIRED})
 
 
+@bp.get("/btc/donation")
+def btc_donation():
+    """Public donation address + running totals — kept separate from
+    the purchase treasury so the two books never commingle."""
+    db = _db()
+    totals = db.query_one(
+        "SELECT COUNT(*) c, COALESCE(SUM(amount_sat),0) sats "
+        "FROM btc_deposits WHERE status='donated'")
+    flagged = db.query_one(
+        "SELECT COUNT(*) c, COALESCE(SUM(amount_sat),0) sats "
+        "FROM btc_deposits WHERE status='reorg_suspect' "
+        "AND credit_addr IS NULL")
+    return jsonify({"ok": True,
+                    "donation_address": btc_rails.donation_address(db),
+                    "count": totals["c"], "total_sats": totals["sats"],
+                    "flagged": flagged["c"],
+                    "confirmations": config.BTC_CONFIRMATIONS_REQUIRED})
+
+
 @bp.post("/btc/quote")
 def btc_quote():
     ip = _client_ip()
@@ -1559,6 +1578,15 @@ def admin_freeze():
 def admin_btc_treasury():
     body = request.get_json(force=True)
     return jsonify(btc_rails.set_treasury(
+        _db(), g.uid, body.get("address", "")))
+
+
+@bp.post("/admin/btc_donation")
+@auth.verify_token
+@auth.require_admin_mofn
+def admin_btc_donation():
+    body = request.get_json(force=True)
+    return jsonify(btc_rails.set_donation(
         _db(), g.uid, body.get("address", "")))
 
 

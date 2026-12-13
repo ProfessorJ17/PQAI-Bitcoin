@@ -681,6 +681,15 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
           </div>
         </div>
       </div>
+      <!-- Donations — separate spendable BTC address, tracked apart
+           from the never-spent purchase treasury -->
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><h3 class="p">Support the Network</h3><span class="badge p">Donations</span></div>
+        <div class="card-sub">BTC donations fund upgrades and operations. Tracked separately from the purchase treasury, which is never spent.</div>
+        <div id="donationBox" style="margin-top:10px;font-size:12.5px;line-height:1.7">
+          <span style="color:var(--text-faint)">Loading…</span>
+        </div>
+      </div>
     </div>
 
     <!-- ── P2P MARKET ── -->
@@ -2371,9 +2380,31 @@ function switchMktTab(name){
   });
   if(name==='p2p')loadP2PListings();
   if(name==='sell'){loadMyListings();updateSellSuggest();}
+  if(name==='buy')loadDonations();
+}
+
+async function loadDonations(){
+  const box=$('donationBox');if(!box)return;
+  try{
+    const d=await pubGet('/btc/donation');
+    if(!d||d.ok===false)throw new Error('unavailable');
+    const addr=d.donation_address||'';
+    const sats=Number(d.total_sats||0);
+    const btc=(sats/1e8).toFixed(8).replace(/0+$/,'').replace(/\.$/,'.0');
+    box.innerHTML=addr
+      ?`Donate BTC (spendable ops fund):<br>
+        <span class="mono" style="color:var(--orange-soft);word-break:break-all">${esc(addr)}</span>
+        <button class="btn btn-ghost btn-sm" style="margin-left:8px" onclick="copyText('${esc(addr)}','Donation address')">Copy</button><br>
+        <span style="color:var(--text-faint)">No memo needed — every confirmed output here counts as a donation.</span><br>
+        <b style="color:var(--green)">₿ ${btc}</b> received across <b>${d.count||0}</b> donation${(d.count||0)===1?'':'s'}${d.flagged?` · <span style="color:var(--red)">${d.flagged} flagged</span>`:''}`
+      :`<span style="color:var(--text-faint)">No donation address configured yet.</span>`;
+  }catch(e){
+    box.innerHTML='<span style="color:var(--text-faint)">Donation info unavailable.</span>';
+  }
 }
 
 async function loadMarketplace(){
+  loadDonations();
   // load credit info
   try{
     if(!state.rhdInfo)state.rhdInfo=await api('/rhd/info');
