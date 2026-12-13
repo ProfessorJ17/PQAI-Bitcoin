@@ -229,7 +229,9 @@ class Chain:
                 conn.execute(
                     "INSERT INTO utxos(txid,vout,owner,amount,asset,"
                     "height) VALUES(?,?,?,?,?,0)",
-                    ("GENESIS", i, p["owner"], p["amount"],
+                    ("GENESIS", i,
+                     crypto.canonical_address(p["owner"]) or p["owner"],
+                     p["amount"],
                      p.get("asset", ASSET_PQB)))
             for k, v in (("genesis_hash", block["hash"]),
                          ("genesis_ts", str(ts)),
@@ -290,6 +292,9 @@ class Chain:
         """Validate a PoP share for the CURRENT open epoch."""
         if not crypto.is_address(miner):
             return {"ok": False, "error": "invalid miner address"}
+        # canonical spelling — a QBC-aliased miner would otherwise flow
+        # into pending_payouts/payout UTXOs verbatim and be unspendable
+        miner = crypto.canonical_address(miner) or miner
         epoch = self.current_epoch()
         h = self._share_hash(epoch, miner, nonce)
         valid = h < self._share_target()
@@ -454,6 +459,15 @@ class Chain:
             if tx.get("chain") is not None \
                     and tx.get("chain") != config.CHAIN_ID:
                 return None, "chain_id mismatch"
+            # canonicalize legacy-prefix (QBC) output owners BEFORE the
+            # txid is computed — the digest is identical but the stored
+            # spelling must be the PQB canonical form or the UTXO can
+            # never be spent (signer check emits PQB-prefixed addresses)
+            for o in tx.get("outputs") or []:
+                if isinstance(o, dict):
+                    ca = crypto.canonical_address(o.get("owner"))
+                    if ca:
+                        o["owner"] = ca
             sans = self._tx_sans_sigs(tx)
             try:
                 if len(crypto.canonical(sans)) > config.MAX_TX_SANS_BYTES:
@@ -992,7 +1006,9 @@ class Chain:
                 self.db.conn.execute(
                     "INSERT INTO utxos(txid,vout,owner,amount,asset,height)"
                     " VALUES(?,?,?,?,?,?)",
-                    (txid, 0, p["owner"], p["amount"], p["asset"], height))
+                    (txid, 0,
+                     crypto.canonical_address(p["owner"]) or p["owner"],
+                     p["amount"], p["asset"], height))
             # flushed liabilities leave pending_payouts in the SAME commit
             # as their UTXOs — a crash between them can't burn issued coins
             for r in pending_rows or []:
@@ -1435,7 +1451,9 @@ class Chain:
                         for a in meta.get("frozen") or []:
                             conn.execute(
                                 "INSERT INTO settings(key,value) "
-                                "VALUES(?,?)", (f"frozen:{a}", "1"))
+                                "VALUES(?,?)",
+                                (f"frozen:{crypto.canonical_address(a) or a}",
+                                 "1"))
                         # payout UTXOs (same deterministic txids as producer)
                         for i, p in enumerate(payouts):
                             ptx = crypto.h3(crypto.canonical(
@@ -1443,7 +1461,10 @@ class Chain:
                             conn.execute(
                                 "INSERT INTO utxos(txid,vout,owner,amount,"
                                 "asset,height) VALUES(?,?,?,?,?,?)",
-                                (ptx, 0, p["owner"], p["amount"],
+                                (ptx, 0,
+                                 crypto.canonical_address(p["owner"])
+                                 or p["owner"],
+                                 p["amount"],
                                  p.get("asset", ASSET_PQB), h))
                         # confirm txs: validate against evolving UTXO set,
                         # then write — all inside this transaction
@@ -1482,7 +1503,9 @@ class Chain:
                             conn.execute(
                                 "INSERT INTO pending_payouts(miner,asset,"
                                 "amount,last_epoch) VALUES(?,?,?,?)",
-                                (r["miner"], r.get("asset", ASSET_PQB),
+                                (crypto.canonical_address(r["miner"])
+                                 or r["miner"],
+                                 r.get("asset", ASSET_PQB),
                                  r["amount"], r.get("last_epoch", h)))
 
                     conn.execute(
@@ -1574,7 +1597,9 @@ class Chain:
                     for a in meta.get("frozen") or []:
                         conn.execute(
                             "INSERT INTO settings(key,value) "
-                            "VALUES(?,?)", (f"frozen:{a}", "1"))
+                            "VALUES(?,?)",
+                            (f"frozen:{crypto.canonical_address(a) or a}",
+                             "1"))
                     for k in ("issued", "carry", "fee_pool", "epoch_cursor"):
                         if meta.get(k) is not None:
                             conn.execute(
@@ -1587,7 +1612,9 @@ class Chain:
                         conn.execute(
                             "INSERT INTO pending_payouts(miner,asset,"
                             "amount,last_epoch) VALUES(?,?,?,?)",
-                            (r["miner"], r.get("asset", ASSET_PQB),
+                            (crypto.canonical_address(r["miner"])
+                             or r["miner"],
+                             r.get("asset", ASSET_PQB),
                              r["amount"], r.get("last_epoch", fork_height)))
                 else:
                     # genesis fork point: premine state, empty liabilities
@@ -1794,6 +1821,7 @@ class Chain:
                 "block": block}
 
     def balance(self, address: str, asset: str = ASSET_PQB) -> int:
+        address = crypto.canonical_address(address) or address
         r = self.db.query_one(
             "SELECT COALESCE(SUM(amount),0) s FROM utxos "
             "WHERE owner=? AND asset=? AND spent=0",
@@ -1801,6 +1829,7 @@ class Chain:
         return r["s"]
 
     def utxos_of(self, address: str, asset: str = ASSET_PQB):
+        address = crypto.canonical_address(address) or address
         return self.db.query(
             "SELECT txid,vout,amount,height FROM utxos "
             "WHERE owner=? AND asset=? AND spent=0", (address, asset))

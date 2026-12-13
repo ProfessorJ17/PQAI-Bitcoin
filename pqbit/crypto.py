@@ -219,6 +219,24 @@ def is_address(addr: str) -> bool:
     return False
 
 
+def canonical_address(addr: str):
+    """-> canonical PQB-prefixed spelling of any valid address (PQB or
+    legacy QBC alias), else None. The two prefixes decode to the same
+    20-byte digest, but owner strings are stored VERBATIM — a QBC-
+    spelled UTXO owner could never be spent (the signer check compares
+    against address_from_pubkey, which always emits the PQB prefix),
+    permanently burning the coins. Every owner-write boundary must
+    store the canonical spelling."""
+    if not isinstance(addr, str):
+        return None
+    for p in (config.ADDRESS_PREFIX, config.LEGACY_PREFIX):
+        if addr.startswith(p) and len(p) + 10 < len(addr) <= len(p) + 64:
+            payload = b58check_decode(addr[len(p):])
+            if payload is not None and len(payload) == 20:
+                return config.ADDRESS_PREFIX + b58check_encode(payload)
+    return None
+
+
 def address_from_pubkeys(pubkeys: list, threshold: int) -> str:
     """Deterministic M-of-N multisig address: hash of the sorted pubkey
     set + threshold, same PQB encoding as single-sig addresses. The

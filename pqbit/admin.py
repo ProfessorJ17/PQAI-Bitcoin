@@ -88,6 +88,10 @@ def freeze_address(db, admin_uid: str, address: str, frozen: bool):
 
 
 def is_frozen(db, address: str) -> bool:
+    # canonical spelling — freeze keys are stored canonical, so a QBC-
+    # aliased lookup must not slip past a freeze
+    from . import crypto as _c
+    address = _c.canonical_address(address) or address
     return db.get_setting(f"frozen:{address}") == "1"
 
 

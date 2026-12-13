@@ -37,10 +37,14 @@ def _event(kind, ref=None, amount=None):
 
 def _user_addr(db, uid):
     """uid -> wallet address. 'pqk:' sessions ARE the address (key-only
-    login); Firebase uids resolve via the user_addr setting."""
+    login); Firebase uids resolve via the user_addr setting. Always
+    returns the canonical PQB spelling — QBC aliases would otherwise
+    mismatch listing/funding/balance lookups downstream."""
     if uid and uid.startswith("pqk:"):
-        return uid[4:]
-    return db.get_setting(f"user_addr:{uid}")
+        addr = uid[4:]
+    else:
+        addr = db.get_setting(f"user_addr:{uid}")
+    return crypto.canonical_address(addr) or addr
 
 
 def _follower_forward(path: str, payload: dict, epoch=None,
