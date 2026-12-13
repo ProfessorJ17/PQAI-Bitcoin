@@ -369,7 +369,7 @@ class Mesh:
     def eligible_peer_urls(self):
         """Alive peers allowed to win the writer lease — share-relay
         targets so the designated writer always has the full share set."""
-        return [url for url, rec in self.peers.items()
+        return [url for url, rec in list(self.peers.items())
                 if rec.get("state") and self.alive(rec)
                 and self._eligible_rec(url, rec)]
 
@@ -401,7 +401,10 @@ class Mesh:
         if (not auth or len(self_keys) >= self._required_proofs()):
             nid = NODE_ID
             out.append((_score(nid, self_keys), nid, self.self_url))
-        for url, rec in self.peers.items():
+        # snapshot: learn() mutates self.peers from the sync thread
+        # while request threads compute leases — a live dict would
+        # raise "changed size during iteration" mid-lease
+        for url, rec in list(self.peers.items()):
             if not (rec.get("state") and self.alive(rec)):
                 continue
             prov = set()
@@ -467,7 +470,7 @@ class Mesh:
         last-known tip would otherwise keep winning 'best' and every
         sync tick would waste timeouts pulling from a corpse."""
         best_url, best_key = None, None
-        for url, rec in self.peers.items():
+        for url, rec in list(self.peers.items()):
             st = rec["state"]
             if not st or not st.get("ok") or not self.alive(rec):
                 continue
