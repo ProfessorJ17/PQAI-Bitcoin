@@ -141,6 +141,16 @@ Then, **out-of-band** (Signal/Keybase, not this chat):
   producer sigs are excluded from block hashes so upgrades don't fork.
 - **Monitoring:** settlement lag (`/chain/stats` epoch vs wall clock),
   `/p2p/verify` conservation, peer count in `/p2p/peers`.
+- **Auto-start (Windows):** the node must come back after reboots even
+  when nobody logs in. Run once, elevated:
+  `powershell -ExecutionPolicy Bypass -File deploy\windows\install_pqb_tasks.ps1`
+  It registers `PQB-Node`, `PQB-Node-Keepalive`, `PQB-Monitor`,
+  `PQB-Tunnel` with **S4U** logon (run whether or not logged on; no
+  password stored) + boot triggers, and makes them battery-proof.
+  Alternative if S4U is unavailable: enable Windows auto-logon — the
+  existing InteractiveToken tasks then fire at logon.
+- **Linux:** `deploy/pqbit.service` (systemd) already starts at boot;
+  enable with `systemctl enable pqbit`.
 
 ## 7. What you are NOT getting (yet)
 
