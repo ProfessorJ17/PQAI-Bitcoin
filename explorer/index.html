@@ -180,6 +180,7 @@ let hideEmpty = false;         // blocks filter
 let richAsset = 'PQB';
 let richData = null;           // client-paginated rich list cache
 let epochWin = null;           // {s,e} epoch window for local countdown tick
+let _rc = 0;                  // route sequence — stale async renders must not clobber newer views
 
 async function j(url) {
   const r = await fetch(url);
@@ -219,7 +220,11 @@ function parseHash() {
   const h = (location.hash || '#/').slice(1);
   const [path, qs] = h.split('?');
   const params = {};
-  (qs || '').split('&').forEach(kv => { const [k,v] = kv.split('='); if (k) params[k] = decodeURIComponent(v || ''); });
+  (qs || '').split('&').forEach(kv => {
+    const [k, v] = kv.split('=');
+    if (!k) return;
+    try { params[k] = decodeURIComponent(v || ''); } catch (e) { params[k] = v || ''; }
+  });
   const seg = path.split('/').filter(Boolean);
   return { seg, params };
 }
@@ -241,11 +246,14 @@ function setTabVisual(name) {
 }
 
 function route() {
+  _rc++;
   const { seg, params } = parseHash();
   const head = seg[0] || 'blocks';
-  if (head === 'block' && seg[1]) return renderBlock(parseInt(seg[1], 10));
-  if (head === 'tx' && seg[1]) return renderTx(decodeURIComponent(seg[1]));
-  if (head === 'address' && seg[1]) return renderAddress(decodeURIComponent(seg[1]));
+  let arg = '';
+  try { arg = seg[1] ? decodeURIComponent(seg[1]) : ''; } catch (e) { arg = ''; }
+  if (head === 'block' && seg[1]) return renderBlock(parseInt(arg, 10));
+  if (head === 'tx' && seg[1]) return renderTx(arg);
+  if (head === 'address' && seg[1]) return renderAddress(arg);
   const tab = ['blocks','txs','epochs','rich','audit','light'].includes(head) ? head : 'blocks';
   setTabVisual(tab);
   if (tab === 'blocks') return loadBlocks(curPage('blocks'));
@@ -344,8 +352,10 @@ function pager(tabName, page, size, total, buildHref) {
 
 // ── Blocks tab ──────────────────────────────────────────
 async function loadBlocks(pg, flashAbove) {
+  const my = _rc;
   const el = document.getElementById('content');
-  el.innerHTML = '<div class="empty">Loading…</div>';
+  if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Loading…</div>';
   const { page, size } = pg || curPage('blocks');
   try {
     const d = await j(`${BASE}/chain/blocks?limit=${size}&offset=${(page - 1) * size}`);
@@ -365,6 +375,7 @@ async function loadBlocks(pg, flashAbove) {
         <td>${b.sigset ? `<span class="tag info">${esc(b.sigset)}</span>` : '<span class="tag muted">—</span>'}</td>
       </tr>`;
     }).join('');
+    if (my !== _rc) return;
     el.innerHTML = `<div class="toolbar">
         <label><input type="checkbox" ${hideEmpty ? 'checked' : ''} onchange="hideEmpty=this.checked;route()"> Hide empty / carry blocks</label>
         <span style="font-size:.75rem;color:var(--muted)">Blocks with txs or PoP payouts only</span>
@@ -373,13 +384,16 @@ async function loadBlocks(pg, flashAbove) {
         <th>Height</th><th>Epoch</th><th>Age</th><th>Txs</th><th>Miners</th><th>Reward (PQB)</th><th>Block Hash</th><th>Sigset</th>
       </tr></thead><tbody>${rows || '<tr><td colspan="8" class="empty">No blocks</td></tr>'}</tbody></table></div>
       ${pager('blocks', page, size, d.total || 0)}`;
-  } catch (e) { el.innerHTML = `<div class="empty">Failed to load blocks: ${esc(e.message)}</div>`; }
+  } catch (e) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">Failed to load blocks: ${esc(e.message)}</div>`; }
 }
 
 // ── Transactions tab ────────────────────────────────────
 async function loadTxs(pg) {
+  const my = _rc;
   const el = document.getElementById('content');
-  el.innerHTML = '<div class="empty">Loading…</div>';
+  if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Loading…</div>';
   const { page, size } = pg || curPage('txs');
   try {
     const [conf, mp, cstats] = await Promise.all([
@@ -400,17 +414,21 @@ async function loadTxs(pg) {
         <td title="${esc(tsAbs(t.timestamp))}">${t.timestamp ? timeAgo(t.timestamp) : '—'}</td>
         <td class="num">${t.amount != null ? coin(t.amount * COIN) + ' PQB' : '—'}</td>
       </tr>`).join('');
+    if (my !== _rc) return;
     el.innerHTML = `<div class="tbl-wrap"><table><thead><tr>
         <th>TxID</th><th>Status</th><th>Block</th><th>Age</th><th>Amount</th>
       </tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">No transactions</td></tr>'}</tbody></table></div>
       ${pager('txs', page, size, cstats.totalTx || 0)}`;
-  } catch (e) { el.innerHTML = `<div class="empty">Failed to load transactions: ${esc(e.message)}</div>`; }
+  } catch (e) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">Failed to load transactions: ${esc(e.message)}</div>`; }
 }
 
 // ── Epochs tab ──────────────────────────────────────────
 async function loadEpochs(pg) {
+  const my = _rc;
   const el = document.getElementById('content');
-  el.innerHTML = '<div class="empty">Loading…</div>';
+  if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Loading…</div>';
   const { page, size } = pg || curPage('epochs');
   try {
     const d = await j(`${BASE}/chain/blocks?limit=${size}&offset=${(page - 1) * size}`);
@@ -430,22 +448,27 @@ async function loadEpochs(pg) {
         <td title="${esc(tsAbs(b.timestamp))}">${timeAgo(b.timestamp)}</td>
       </tr>`;
     }).join('');
+    if (my !== _rc) return;
     el.innerHTML = `<div class="tbl-wrap"><table><thead><tr>
         <th>Epoch</th><th>Status</th><th>Unique Miners</th><th>Total Shares</th><th>Epoch Pot</th><th>Split / Miner</th><th>Block</th><th>Age</th>
       </tr></thead><tbody>${rows || '<tr><td colspan="8" class="empty">No settled epochs</td></tr>'}</tbody></table></div>
       ${pager('epochs', page, size, d.total || 0)}`;
-  } catch (e) { el.innerHTML = `<div class="empty">Failed to load epochs: ${esc(e.message)}</div>`; }
+  } catch (e) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">Failed to load epochs: ${esc(e.message)}</div>`; }
 }
 
 // ── Rich list tab ───────────────────────────────────────
 async function loadRich(pg) {
+  const my = _rc;
   const el = document.getElementById('content');
   const { page, size } = pg || curPage('rich');
   if (!richData || richData.asset !== richAsset) {
+    if (my !== _rc) return;
     el.innerHTML = '<div class="empty">Loading…</div>';
     try {
       richData = await j(`${BASE}/richlist?asset=${richAsset}&limit=100`);
-    } catch (e) { el.innerHTML = `<div class="empty">Failed: ${esc(e.message)}</div>`; return; }
+    } catch (e) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">Failed: ${esc(e.message)}</div>`; return; }
   }
   const all = richData.addresses || [];
   const slice = all.slice((page - 1) * size, page * size);
@@ -458,7 +481,8 @@ async function loadRich(pg) {
       <td class="num" style="color:var(--muted);font-size:.72rem">${fmt(a.balance)} base</td>
     </tr>`;
   }).join('');
-  el.innerHTML = `<div class="toolbar">
+  if (my !== _rc) return;
+    el.innerHTML = `<div class="toolbar">
       <label>Asset:
         <select onchange="richAsset=this.value;richData=null;goHash('rich',{p:1,s:${size}})" style="background:var(--panel);border:1px solid var(--border);color:var(--text);padding:5px 10px;border-radius:7px">
           <option value="PQB" ${richAsset==='PQB'?'selected':''}>PQB</option>
@@ -475,31 +499,39 @@ async function loadRich(pg) {
 
 // ── Conservation tab ────────────────────────────────────
 async function loadAudit() {
+  const my = _rc;
   const el = document.getElementById('content');
-  el.innerHTML = '<div class="empty">Running conservation audit…</div>';
+  if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Running conservation audit…</div>';
   try {
     const v = await j(BASE + '/p2p/verify');
     const c = v.checks || {};
     const rows = Object.entries(c).map(([k, val]) =>
       `<span class="k">${esc(k)}</span><span class="v" style="color:${k.endsWith('_ok') ? (val ? 'var(--green)' : 'var(--red)') : 'inherit'}">${esc(typeof val === 'object' ? JSON.stringify(val) : val)}</span>`).join('');
+    if (my !== _rc) return;
     el.innerHTML = `<div class="detail"><h3>Ledger Conservation Audit</h3>
       <p style="font-size:.82rem;color:var(--muted);margin-bottom:12px">Verifies hash-linkage across all ${fmt(c.blocks_verified)} blocks, epoch-cursor consistency, and the conservation invariant <b>issued == unspent UTXOs + pending payouts + fee pool + mempool</b>.</p>
       <div class="kv">${rows}</div></div>
       <div class="detail"><h3>Raw response</h3><pre class="json">${esc(JSON.stringify(v, null, 2))}</pre></div>
       <div class="pager"><button onclick="loadAudit()">↻ Re-run audit</button></div>`;
-  } catch (e) { el.innerHTML = `<div class="empty">Audit failed: ${esc(e.message)}</div>`; }
+  } catch (e) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">Audit failed: ${esc(e.message)}</div>`; }
 }
 
 // ── Block detail ────────────────────────────────────────
 async function renderBlock(height) {
+  const my = _rc;
   const el = document.getElementById('content');
   setTabVisual('blocks');
-  el.innerHTML = '<div class="empty">Loading block…</div>';
-  if (!Number.isInteger(height) || height < 0) { el.innerHTML = '<div class="empty">Bad height</div>'; return; }
+  if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Loading block…</div>';
+  if (!Number.isInteger(height) || height < 0) { if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Bad height</div>'; return; }
   try {
     const d = await j(`${BASE}/chain/block/${height}`);
     const b = d.block;
-    if (!b) { el.innerHTML = '<div class="empty">Block not found</div>'; return; }
+    if (!b) { if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Block not found</div>'; return; }
     const cb = b.coinbase || {};
     const cbMeta = cb.meta || {};
     const eminers = cbMeta.epoch_miners || cb.epoch_miners_detail || (Array.isArray(cb.epoch_miners) ? cb.epoch_miners : []);
@@ -519,6 +551,7 @@ async function renderBlock(height) {
       return `<tr><td class="mono"><a href="#/tx/${encodeURIComponent(tid)}">${esc(trunc(tid,10,6))}</a></td>
         <td class="num">${ins}→${outs}</td><td class="num">${td.outputs ? coin((td.outputs||[]).reduce((s,o)=>s+(o.asset==='PQB'?o.amount:0),0)) : '—'}</td></tr>`;
     }).join('');
+    if (my !== _rc) return;
     el.innerHTML = `<div class="detail-nav">
         ${height > 0 ? `<a href="#/block/${height-1}">← Block ${fmt(height-1)}</a>` : ''}
         <a href="#/block/${height+1}">Block ${fmt(height+1)} →</a>
@@ -545,15 +578,19 @@ async function renderBlock(height) {
         ${txs.length ? `<div class="tbl-wrap"><table><thead><tr><th>Txid</th><th>In→Out</th><th>Amount (PQB)</th></tr></thead><tbody>${txRows}</tbody></table></div>` : '<div class="empty">No transactions — PoP checkpoint block</div>'}
       </div>
       <details class="raw"><summary>Raw block JSON</summary><pre class="json">${esc(JSON.stringify(b, null, 2))}</pre></details>`;
-  } catch (e) { el.innerHTML = `<div class="empty">Failed to load block: ${esc(e.message)}</div>`; }
+  } catch (e) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">Failed to load block: ${esc(e.message)}</div>`; }
 }
 
 // ── Transaction detail ──────────────────────────────────
 async function renderTx(txid) {
+  const my = _rc;
   const el = document.getElementById('content');
   setTabVisual('txs');
-  el.innerHTML = '<div class="empty">Loading transaction…</div>';
-  if (!/^[0-9a-f]{64}$/i.test(txid || '')) { el.innerHTML = '<div class="empty">Invalid txid</div>'; return; }
+  if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Loading transaction…</div>';
+  if (!/^[0-9a-f]{64}$/i.test(txid || '')) { if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Invalid txid</div>'; return; }
   txid = txid.toLowerCase();
   try {
     let d;
@@ -571,7 +608,8 @@ async function renderTx(txid) {
     let raw = {};
     if (row.tx && typeof row.tx === 'object') raw = row.tx;
     else if (typeof row.data_json === 'string') { try { raw = JSON.parse(row.data_json); } catch (e) {} }
-    if (!raw.version && !raw.inputs) { el.innerHTML = '<div class="empty">Transaction not found</div>'; return; }
+    if (!raw.version && !raw.inputs) { if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Transaction not found</div>'; return; }
     const ins = raw.inputs || [], outs = raw.outputs || [], sigs = raw.signatures || [];
     // resolve input prevouts for amounts/owners (best-effort)
     const inputInfo = await Promise.all(ins.slice(0, 20).map(async inp => {
@@ -596,6 +634,7 @@ async function renderTx(txid) {
         <span class="amt">${coin(o.amount)} ${esc(o.asset || 'PQB')}</span></div>`).join('') || '<div class="empty" style="padding:14px">No outputs</div>';
     const sigsets = [...new Set(sigs.map(s => s.sigset).filter(Boolean))];
     const conf = row.height != null ? 'confirmed' : 'pending';
+    if (my !== _rc) return;
     el.innerHTML = `<div class="detail-nav">
         ${row.height ? `<a href="#/block/${row.height}">← Block ${fmt(row.height)}</a>` : ''}
         <a href="#/txs">All transactions</a>
@@ -618,17 +657,21 @@ async function renderTx(txid) {
         <div class="detail" style="margin-bottom:0"><h3>Outputs (${outs.length})</h3>${outRows}</div>
       </div>
       <details class="raw"><summary>Raw canonical JSON + signatures</summary><pre class="json">${esc(JSON.stringify(raw, null, 2))}</pre></details>`;
-  } catch (e) { el.innerHTML = `<div class="empty">Transaction not found or failed: ${esc(e.message)}</div>`; }
+  } catch (e) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">Transaction not found or failed: ${esc(e.message)}</div>`; }
 }
 
 // ── Address detail ──────────────────────────────────────
 async function renderAddress(addr) {
+  const my = _rc;
   const el = document.getElementById('content');
   setTabVisual('rich');
-  el.innerHTML = '<div class="empty">Loading address…</div>';
+  if (my !== _rc) return;
+    el.innerHTML = '<div class="empty">Loading address…</div>';
   try {
     const d = await j(`${BASE}/address/${encodeURIComponent(addr)}`);
-    if (!d.ok) { el.innerHTML = `<div class="empty">${esc(d.error || 'not found')}</div>`; return; }
+    if (!d.ok) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">${esc(d.error || 'not found')}</div>`; return; }
     const b = d.balances || {};
     const ms = d.multisig;
     const badge = ms ? `<span class="tag warn">${ms.threshold}-of-${ms.pubkeys.length} Multisig Vault</span>` : '<span class="tag info">Single-Sig ML-DSA</span>';
@@ -650,6 +693,7 @@ async function renderAddress(addr) {
         <td class="num">${h.received ? '+' + coin(h.received) : '—'}</td>
         <td class="num">${h.sent ? '−' + coin(h.sent) : '—'}</td>
         <td>${(h.assets || []).map(a => `<span class="tag ${a === 'RHD' ? 'rhd' : 'pqb'}">${esc(a)}</span>`).join(' ')}</td></tr>`).join('');
+    if (my !== _rc) return;
     el.innerHTML = `<div class="detail"><h3>Address</h3>
         <div class="kv">
           <span class="k">Address</span><span class="v">${esc(d.address)} ${copyBtn(d.address)}</span>
@@ -666,7 +710,8 @@ async function renderAddress(addr) {
       ${d.history_total > hist.length ? `<div class="pager"><span class="pginfo">showing latest ${hist.length} of ${d.history_total}</span></div>` : ''}`;
     document.getElementById('utxoHost').innerHTML = utxoRowsHtml(utxos.slice(0, UTXO_PAGE)) + utxoPager();
     window._addrUtxos = utxos;
-  } catch (e) { el.innerHTML = `<div class="empty">Address lookup failed: ${esc(e.message)}</div>`; }
+  } catch (e) { if (my !== _rc) return;
+    el.innerHTML = `<div class="empty">Address lookup failed: ${esc(e.message)}</div>`; }
 }
 function utxoRowsHtml(list) {
   return `<div class="tbl-wrap"><table><thead><tr><th>UTXO</th><th>Height</th><th>Amount</th></tr></thead><tbody>` +
@@ -735,6 +780,7 @@ async function lcVerifyProducer(h, M, cons) {
 const lcHost = () => document.getElementById('content');
 async function lcSync() {
   const el = lcHost();
+  const my = _rc;
   el.innerHTML = '<div class="empty">Verifying headers in your browser…</div>';
   try {
     const M = await lcMldsaLib();
@@ -764,6 +810,7 @@ async function lcSync() {
       if (since >= (d.tip_height || 0) || hs.length < 500) break;
     }
     lcSave({ height: since, last_hash: lastHash });
+    if (my !== _rc) return;
     el.innerHTML = `<div class="detail"><h3>Light client synced — headers verified locally</h3><div class="kv">
       <span class="k">Verified height</span><span class="v"><b>${fmt(since)}</b></span>
       <span class="k">New headers</span><span class="v">${fmt(done)}</span>
@@ -772,6 +819,7 @@ async function lcSync() {
       <span class="k">Note</span><span class="v">Header fields (tx_root, coinbase) are bound by the block hash — fetch a tx proof to bind them fully. First sync anchors to the pinned genesis hash (TOFU).</span>
     </div></div>` + lcProofForm();
   } catch (e) {
+    if (my !== _rc) return;
     el.innerHTML = `<div class="empty">Light-client sync failed: ${esc(e.message)}</div>` + lcProofForm();
   }
 }
