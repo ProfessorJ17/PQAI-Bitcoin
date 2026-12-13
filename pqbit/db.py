@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS btc_deposits (
     status TEXT NOT NULL DEFAULT 'seen',   -- seen|credited|ignored
     credit_addr TEXT,
     pqb_amount INTEGER,
+    payout_txid TEXT,                      -- on-chain payout attribution
     ts INTEGER NOT NULL,
     PRIMARY KEY (txid, vout)
 );
@@ -147,8 +148,8 @@ CREATE INDEX IF NOT EXISTS idx_btc_intents_open
 
 -- ── P2P Marketplace ──────────────────────────────────────────────────
 -- A listing is an escrow commitment: seller locks coins on creation,
--- buyer pays USD via Stripe, we take 33.01% tax to Treasury, seller
--- gets 66.99% of face value as PQB (oracle price) or direct on-chain.
+-- buyer pays USD via Stripe, we take 3.301% tax to Treasury, seller
+-- gets 96.699% of face value as PQB (oracle price) or direct on-chain.
 CREATE TABLE IF NOT EXISTS market_listings (
     id          TEXT PRIMARY KEY,            -- uuid4 hex, used in URLs
     seller_uid  TEXT NOT NULL,               -- Firebase UID
@@ -174,8 +175,8 @@ CREATE TABLE IF NOT EXISTS market_sales (
     asset           TEXT NOT NULL,
     amount          INTEGER NOT NULL,        -- base units transferred to buyer
     price_usd       REAL NOT NULL,           -- gross buyer paid (USD)
-    tax_usd         REAL NOT NULL,           -- 33.01% kept as Treasury revenue
-    seller_net_usd  REAL NOT NULL,           -- 66.99% — what seller receives
+    tax_usd         REAL NOT NULL,           -- 3.301% kept as Treasury revenue
+    seller_net_usd  REAL NOT NULL,           -- 96.699% — what seller receives
     seller_uid      TEXT NOT NULL,
     seller_addr     TEXT NOT NULL,
     buyer_uid       TEXT NOT NULL,
@@ -224,6 +225,11 @@ class DB:
                 if col not in cols:
                     self.conn.execute(
                         f"ALTER TABLE market_listings ADD COLUMN {col} {ddl}")
+            dep_cols = {r[1] for r in self.conn.execute(
+                "PRAGMA table_info(btc_deposits)")}
+            if "payout_txid" not in dep_cols:
+                self.conn.execute(
+                    "ALTER TABLE btc_deposits ADD COLUMN payout_txid TEXT")
             wp_cols = {r[1] for r in self.conn.execute(
                 "PRAGMA table_info(webhook_processed)")}
             if "status" not in wp_cols:

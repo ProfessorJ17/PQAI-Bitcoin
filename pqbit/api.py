@@ -842,12 +842,12 @@ def stripe_webhook():
 
 
 # ──────────────────────────────────────────────────────────────────────
-# P2P Marketplace — user-to-user PQB/RHD listings with 33.01 % tax
+# P2P Marketplace — user-to-user PQB/RHD listings with 3.301 % tax
 # ──────────────────────────────────────────────────────────────────────
 # Tax flow:
 #   buyer pays gross USD via Stripe
-#   33.01 % → Treasury (platform revenue, funds PQB/Stripe operations)
-#   66.99 % → seller net (recorded as payout obligation in events table)
+#   3.301 % → Treasury (platform revenue, funds PQB/Stripe operations)
+#   96.699 % → seller net (recorded as payout obligation in events table)
 #   buyer receives full asset amount on-chain from Treasury escrow
 # ──────────────────────────────────────────────────────────────────────
 
@@ -914,7 +914,7 @@ def market_list():
             amount_units = int(
                 (Decimal(str(body.get("amount", 0))) *
                  Decimal(config.COIN)).to_integral_value())
-    except (TypeError, ValueError, InvalidOperation):
+    except (TypeError, ValueError, InvalidOperation, OverflowError):
         return jsonify({"ok": False, "error": "bad amount or price"}), 400
 
     addr = _user_addr(_db(), g.uid)

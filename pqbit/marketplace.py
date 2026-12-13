@@ -19,7 +19,7 @@ Design constraints
   only while status == 'open' (not yet reserved by a buyer payment intent).
 - Race safety: status changes go through compare-and-swap SQL so two
   concurrent buyers can't both complete the same listing.
-- Tax constant: PLATFORM_TAX_RATE = 0.3301  (33.01 %).
+- Tax constant: PLATFORM_TAX_RATE = 0.03301  (3.301 %).
 """
 
 import time
@@ -727,14 +727,17 @@ def _record_sale(db, row: dict, buyer_txid: str, now: int = None):
          row["buyer_uid"],  row["buyer_addr"],
          buyer_txid,        row["stripe_session"],
          now))
-    db.execute(
-        "INSERT INTO events(kind,ref,amount,ts)"
-        " VALUES('marketplace_tax',?,?,?)",
-        (row["id"], int(float(tax_usd) * 100), now))   # cents
-    db.execute(
-        "INSERT INTO events(kind,ref,amount,ts)"
-        " VALUES('marketplace_seller_net',?,?,?)",
-        (row["id"], int(float(net_usd) * 100), now))   # cents
+    # events have no unique key — guard with NOT EXISTS so the crash-
+    # recovery path (which re-runs _record_sale for the same listing)
+    # can't double-count tax/net revenue
+    for kind, cents in (("marketplace_tax", int(float(tax_usd) * 100)),
+                        ("marketplace_seller_net",
+                         int(float(net_usd) * 100))):
+        db.execute(
+            "INSERT INTO events(kind,ref,amount,ts)"
+            " SELECT ?,?,?,? WHERE NOT EXISTS"
+            " (SELECT 1 FROM events WHERE kind=? AND ref=?)",
+            (kind, row["id"], cents, now, kind, row["id"]))
 
 
 def settle_sale(db, chain, listing_id: str,

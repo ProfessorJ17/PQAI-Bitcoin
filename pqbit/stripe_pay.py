@@ -4,6 +4,7 @@ Webhook-verified crediting only — never trust the client return URL.
 Needs env: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
            STRIPE_PRICE_RHD (optional fixed Price ID for $5 RHD).
 """
+import json
 import os
 import time
 
@@ -14,7 +15,7 @@ from . import admin, config
 
 def _app_url() -> str:
     return os.environ.get("PQB_APP_URL",
-                          "https://app.welcome-back.online").rstrip("/")
+                          "https://pqb.caimeo-ai.online").rstrip("/")
 
 
 def _init():
@@ -168,12 +169,28 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
             except Exception:
                 cc = 0
             uid = md.get("uid")
+            # Idempotent refund: Stripe can redeliver events (lost 200,
+            # dashboard resend) — without a claim key a duplicate
+            # 'expired' delivery would restore the credit TWICE.
+            # Claim-then-restore: a crash between them under-refunds
+            # (safe direction, admin can restore manually) — never
+            # double-credits.
             if cc > 0 and uid:
                 from . import redeem as _redeem
-                _redeem.restore_credit_cents(db, uid, cc)
-                admin.audit(db, "stripe", "credit_refund_expired",
-                            {"uid": uid, "cents": cc,
-                             "session": sess.get("id")})
+                ck = "stripe_exp_credit:" + str(sess.get("id"))
+                claim = db.execute(
+                    "INSERT OR IGNORE INTO settings(key,value)"
+                    " VALUES(?,?)", (ck, str(uid)))
+                if claim.rowcount == 1:
+                    try:
+                        _redeem.restore_credit_cents(db, uid, cc)
+                    except Exception:
+                        db.execute(
+                            "DELETE FROM settings WHERE key=?", (ck,))
+                        raise
+                    admin.audit(db, "stripe", "credit_refund_expired",
+                                {"uid": uid, "cents": cc,
+                                 "session": sess.get("id")})
         # marketplace: release the listing reservation so it doesn't
         # stay locked 'reserved' forever after an abandoned checkout
         if md.get("kind") == "marketplace_buy":
@@ -218,6 +235,8 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
     # reclaim — the old claim-then-lose design permanently dropped paid
     # purchases on any restart mid-webhook.
     now = int(time.time())
+    was_reclaim = False
+    orig_claim_ts = now
     claim = db.execute(
         "INSERT OR IGNORE INTO webhook_processed(event_id,kind,ts,status)"
         " VALUES(?,?,?,'processing')", (sess["id"], kind, now))
@@ -233,12 +252,14 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
             # non-2xx -> Stripe retries later; by then the winner has
             # either finished ('done') or gone stale and been reclaimed
             return {"ok": False, "error": "credit in progress"}, 409
+        orig_claim_ts = int(row["ts"])
         reclaim = db.execute(
             "UPDATE webhook_processed SET ts=?,kind=? "
             "WHERE event_id=? AND status='processing'",
             (now, kind, sess["id"]))
         if reclaim.rowcount == 0:
             return {"ok": True, "duplicate": True}, 200
+        was_reclaim = True
 
     def _release():
         db.execute("DELETE FROM webhook_processed WHERE event_id=?",
@@ -266,9 +287,29 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
         # reclaim-after-crash dedupe: if the first attempt already paid
         # out (rhodiate_mints/events row exists for this session) but
         # died before marking the claim done, re-minting would DOUBLE-PAY.
-        if db.query_one(
-                "SELECT 1 x FROM rhodium_mints WHERE ref=?",
-                (sess["id"],)):
+        # On a reclaim also verify ON CHAIN — the marker rows are written
+        # AFTER the send commits, so a crash inside that gap leaves no
+        # marker at all. sess.created floors the search so a customer's
+        # earlier identical purchase can't false-match.
+        rhd_amt = qty * config.COIN
+        sess_floor = int(sess.get("created") or orig_claim_ts)
+        minted = db.query_one(
+            "SELECT 1 x FROM rhodium_mints WHERE ref=?", (sess["id"],))
+        landed = (not minted) and was_reclaim and _treasury_payout_landed(
+            db, addr, rhd_amt, config.ASSET_RHD, sess_floor)
+        if minted or landed:
+            if landed:
+                # backfill the audit markers the crashed attempt never
+                # reached — the on-chain payout is proven, the ledger
+                # rows are bookkeeping
+                db.execute(
+                    "INSERT INTO rhodium_mints(to_addr,amount,ref,ts)"
+                    " VALUES(?,?,?,?)",
+                    (addr, rhd_amt, sess["id"], now))
+                db.execute(
+                    "INSERT INTO events(kind,ref,amount,ts)"
+                    " VALUES('rhd_sale',?,?,?)",
+                    (sess["id"], qty, now))
             admin.audit(db, "stripe", "rhd_credit_recovered",
                         {"uid": uid, "session": sess["id"]})
             _done()
@@ -295,10 +336,20 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
             _release()
             return {"ok": False, "error": "bad pqb_amount"}, 400
         # same reclaim dedupe as rhd: a completed-then-crashed attempt
-        # already wrote its 'trade' event — don't pay twice.
-        if db.query_one(
-                "SELECT 1 x FROM events WHERE kind='trade' AND ref=?",
-                (sess["id"],)):
+        # already wrote its 'trade' event — don't pay twice. Reclaims
+        # additionally verify on chain (markers post-date the send).
+        sess_floor = int(sess.get("created") or orig_claim_ts)
+        traded = db.query_one(
+            "SELECT 1 x FROM events WHERE kind='trade' AND ref=?",
+            (sess["id"],))
+        landed = (not traded) and was_reclaim and _treasury_payout_landed(
+            db, addr, amount, config.ASSET_PQB, sess_floor)
+        if traded or landed:
+            if landed:
+                db.execute(
+                    "INSERT INTO events(kind,ref,amount,ts)"
+                    " VALUES('trade',?,?,?)",
+                    (sess["id"], amount, now))
             admin.audit(db, "stripe", "pqb_credit_recovered",
                         {"uid": uid, "session": sess["id"]})
             _done()
@@ -370,7 +421,7 @@ def create_marketplace_checkout(buyer_uid: str, buyer_email: str,
                                 amount_coin: float) -> dict:
     """Stripe checkout for a P2P listing.
     Buyer pays the full gross price_usd.
-    33.01 % tax is applied server-side in handle_webhook on confirmation.
+    3.301 % tax is applied server-side in handle_webhook on confirmation.
     """
     _init()
     if not stripe.api_key:
@@ -389,7 +440,7 @@ def create_marketplace_checkout(buyer_uid: str, buyer_email: str,
                     "name": f"PQB Marketplace — {label}",
                     "description": (
                         f"P2P listing {listing_id[:8]}… · "
-                        f"33.01 % platform tax included"
+                        f"3.301 % platform tax included"
                     ),
                 }},
                 "quantity": 1}],
@@ -406,6 +457,65 @@ def create_marketplace_checkout(buyer_uid: str, buyer_email: str,
         return {"ok": True, "checkoutUrl": sess.url, "session": sess.id}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+def _treasury_payout_landed(db, addr: str, amount: int,
+                            asset: str, since_ts: int) -> bool:
+    """True if a Treasury->addr transfer of exactly `amount` `asset`
+    exists in mempool or recent confirmed txs, admitted at/after
+    `since_ts`. Reclaim dedupe for the crash window between the chain
+    commit and the rhodium_mints/events marker write — without it a
+    stale 'processing' webhook retry would mint twice. `since_ts` is
+    this session's ORIGINAL claim time: a customer's earlier identical
+    purchase predates it and can't false-match."""
+    from . import admin_send
+    from .btc_rails import _input_owner
+    w = admin_send.vault_wallet("Treasury") or {}
+    treasury = w.get("address")
+    if not treasury:
+        return False
+    floor = (since_ts or 0) - 30
+    candidates = []
+    for r in db.query("SELECT data_json,ts FROM mempool"):
+        try:
+            candidates.append((json.loads(r["data_json"]),
+                               int(r["ts"] or 0)))
+        except Exception:
+            pass
+    for r in db.query(
+            "SELECT data_json,timestamp FROM txs"
+            " ORDER BY timestamp DESC LIMIT 2000"):
+        try:
+            candidates.append((json.loads(r["data_json"]),
+                               int(r["timestamp"] or 0)))
+        except Exception:
+            pass
+    for t, tts in candidates:
+        if floor and tts and tts < floor:
+            continue
+        try:
+            outs = t.get("outputs") or []
+            hit = False
+            for o in outs:
+                try:
+                    if o.get("owner") == addr \
+                            and o.get("asset", config.ASSET_PQB) == asset \
+                            and int(o.get("amount") or 0) == amount:
+                        hit = True
+                        break
+                except (TypeError, ValueError):
+                    continue
+            if not hit:
+                continue
+            ins = t.get("inputs") or []
+            if not ins:
+                continue
+            owners = {_input_owner(db, i) for i in ins}
+            if owners and all(o == treasury for o in owners):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def _mint_rhd(chain, db, to_addr, whole_tokens: int, ref: str):

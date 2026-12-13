@@ -181,12 +181,21 @@ def _scan_deposits_locked(db, chain):
             " WHERE status='processing' AND ts<?",
             (int(time.time()) - 600,)):
         if stale.get("credit_addr") and stale.get("pqb_amount"):
-            if _payout_landed(db, chain, stale["credit_addr"],
-                              int(stale["pqb_amount"])):
+            landed_txid = _payout_landed(
+                db, chain, stale["credit_addr"],
+                int(stale["pqb_amount"]), int(stale.get("ts") or 0))
+            # a landed tx can only satisfy ONE deposit — without the
+            # attribution check a same-batch repeat deposit (same addr,
+            # same oracle-priced amount) would false-match the FIRST
+            # deposit's payout and never get paid
+            if landed_txid and not db.query_one(
+                    "SELECT 1 x FROM btc_deposits WHERE payout_txid=?"
+                    " AND (txid!=? OR vout!=?)",
+                    (landed_txid, stale["txid"], stale["vout"])):
                 db.execute(
-                    "UPDATE btc_deposits SET status='credited'"
-                    " WHERE txid=? AND vout=?",
-                    (stale["txid"], stale["vout"]))
+                    "UPDATE btc_deposits SET status='credited',"
+                    " payout_txid=? WHERE txid=? AND vout=?",
+                    (landed_txid, stale["txid"], stale["vout"]))
                 continue
         else:
             db.execute(
@@ -336,8 +345,10 @@ def _scan_deposits_locked(db, chain):
                 continue
             db.execute(
                 "UPDATE btc_deposits SET status='credited',"
-                " credit_addr=?, pqb_amount=? WHERE txid=? AND vout=?",
-                (credit_addr, q["pqb_units"], txid, vout["n"]))
+                " credit_addr=?, pqb_amount=?, payout_txid=?"
+                " WHERE txid=? AND vout=?",
+                (credit_addr, q["pqb_units"],
+                 payout.get("txid"), txid, vout["n"]))
             db.execute(
                 "INSERT INTO events(kind,ref,amount,ts) VALUES('btc_deposit',"
                 "?,?,?)",
@@ -382,30 +393,41 @@ def _input_owner(db, inp) -> str | None:
     return None
 
 
-def _payout_landed(db, chain, credit_addr: str, pqb_units: int) -> bool:
-    """True if a vault-funded PQB payout of exactly `pqb_units` to
-    `credit_addr` already exists in mempool or recent confirmed txs.
-    Used to dedupe crashed 'processing' deposit claims — matching on
-    (all-vault inputs, precise amount, recipient) makes false positives
-    effectively impossible, and a missed match just falls back to the
-    pre-fix retry behaviour."""
+def _payout_landed(db, chain, credit_addr: str, pqb_units: int,
+                   since_ts: int = 0) -> str:
+    """-> txid of a vault-funded PQB payout of exactly `pqb_units` to
+    `credit_addr` created at/after `since_ts`, else "". Used to dedupe
+    crashed 'processing' deposit claims — matching on (all-vault
+    inputs, precise amount, recipient, freshness) plus the caller's
+    payout_txid attribution check makes false positives effectively
+    impossible: `since_ts` excludes the customer's EARLIER identical
+    payouts, which a repeat depositor would otherwise false-match."""
     w = admin_send.vault_wallet(_payout_vault(db)) or {}
     vault_addr = w.get("address")
     if not vault_addr:
-        return False
-    candidates = []
-    for r in db.query("SELECT data_json FROM mempool"):
+        return ""
+    # the payout tx is always created AFTER the claim — a small skew
+    # allowance for clock differences, nothing more (a wide window
+    # would let same-batch repeat deposits false-match)
+    floor = (since_ts or 0) - 30
+    candidates = []   # (txid, tx_dict, admitted_or_block_ts)
+    for r in db.query("SELECT txid,data_json,ts FROM mempool"):
         try:
-            candidates.append(json.loads(r["data_json"]))
+            candidates.append((r["txid"], json.loads(r["data_json"]),
+                               int(r["ts"] or 0)))
         except Exception:
             pass
     for r in db.query(
-            "SELECT data_json FROM txs ORDER BY timestamp DESC LIMIT 2000"):
+            "SELECT txid,data_json,timestamp FROM txs"
+            " ORDER BY timestamp DESC LIMIT 2000"):
         try:
-            candidates.append(json.loads(r["data_json"]))
+            candidates.append((r["txid"], json.loads(r["data_json"]),
+                               int(r["timestamp"] or 0)))
         except Exception:
             pass
-    for t in candidates:
+    for txid, t, tts in candidates:
+        if floor and tts and tts < floor:
+            continue
         try:
             outs = t.get("outputs") or []
             hit = False
@@ -425,10 +447,10 @@ def _payout_landed(db, chain, credit_addr: str, pqb_units: int) -> bool:
                 continue
             owners = {_input_owner(db, i) for i in ins}
             if owners and all(o == vault_addr for o in owners):
-                return True
+                return str(txid)
         except Exception:
             continue
-    return False
+    return ""
 
 
 # ── Deposit intents (memo-less BTC purchases) ────────────────────────
