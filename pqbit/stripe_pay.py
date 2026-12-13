@@ -331,13 +331,13 @@ def handle_webhook(payload: bytes, sig_header: str, chain, db):
         if not res.get("ok"):
             # reclaim-after-crash edge: the first attempt may have
             # settled on-chain then died before marking the claim done.
-            # If the listing is already 'settled' against THIS session,
+            # If the listing is already 'sold' against THIS session,
             # the sale is complete — don't release the claim into an
             # endless settle-fail/retry loop.
             lrow = db.query_one(
                 "SELECT status,stripe_session FROM market_listings "
                 "WHERE id=?", (listing_id,))
-            if lrow and lrow["status"] == "settled" \
+            if lrow and lrow["status"] == "sold" \
                     and (not lrow["stripe_session"]
                          or lrow["stripe_session"] == sess.get("id")):
                 admin.audit(db, "stripe", "mkt_sale_recovered",

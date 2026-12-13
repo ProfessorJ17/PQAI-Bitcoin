@@ -162,7 +162,7 @@ def create_app(db_path=None):
                     _btc_fail_ts[0] = time.time()
                     app.logger.warning("btc scan failed: %s", e)
             try:
-                _mkt_sync.sync_escrow(db)
+                _mkt_sync.sync_escrow(db, chain)
             except Exception as e:
                 if time.time() - _btc_fail_ts[0] > 300:
                     _btc_fail_ts[0] = time.time()

@@ -219,7 +219,8 @@ class DB:
             cols = {r[1] for r in self.conn.execute(
                 "PRAGMA table_info(market_listings)")}
             for col, ddl in (("escrow_txid", "TEXT"),
-                             ("escrow_vout", "INTEGER")):
+                             ("escrow_vout", "INTEGER"),
+                             ("settle_txid", "TEXT")):
                 if col not in cols:
                     self.conn.execute(
                         f"ALTER TABLE market_listings ADD COLUMN {col} {ddl}")

@@ -92,6 +92,12 @@ def b58check_encode(payload: bytes) -> str:
 
 
 def b58check_decode(s: str):
+    # length cap BEFORE decode: _b58decode builds a bigint with one
+    # multiply per char — a multi-MB "address" would pin a worker
+    # thread for minutes (quadratic bigint growth). Real payloads are
+    # ~40 chars; 128 is generous headroom.
+    if not isinstance(s, str) or not s or len(s) > 128:
+        return None
     try:
         raw = _b58decode(s)
     except (ValueError, TypeError):
@@ -203,7 +209,7 @@ def is_address(addr: str) -> bool:
     for p in (config.ADDRESS_PREFIX, config.LEGACY_PREFIX):
         # loose length pre-filter only — the payload-length check below
         # is authoritative (leading-zero digests encode shorter)
-        if addr.startswith(p) and len(addr) > len(p) + 10:
+        if addr.startswith(p) and len(p) + 10 < len(addr) <= len(p) + 64:
             payload = b58check_decode(addr[len(p):])
             # payload must be exactly the 20-byte address digest —
             # a shorter/longer payload would pass checksum+length

@@ -339,7 +339,7 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
                 "SELECT COALESCE(SUM(amount),0) s FROM market_listings"
                 " WHERE seller_uid=? AND asset=? AND ("
                 "   status='funding'"
-                "   OR (status IN ('open','reserved')"
+                "   OR (status IN ('open','reserved','expired','settling')"
                 "       AND escrow_txid IS NULL))",
                 (seller_uid, asset))["s"]
             avail = bal - int(committed)
@@ -361,7 +361,8 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
     # market_listings with 'funding' rows (DB bloat + public-listing spam)
     live = db.query_one(
         "SELECT COUNT(*) c FROM market_listings"
-        " WHERE seller_uid=? AND status IN ('funding','open','reserved')",
+        " WHERE seller_uid=? AND status IN ('funding','open','reserved',"
+        "'expired','settling')",
         (seller_uid,))["c"]
     if live >= 50:
         return {"ok": False,
@@ -402,7 +403,100 @@ def create_listing(db, chain, seller_uid: str, seller_addr: str,
     }
 
 
-def sync_escrow(db) -> dict:
+SETTLE_STALE_SECONDS = 600
+
+
+def _settle_tx_landed(chain, db, row) -> str:
+    """-> buyer txid if an escrow->buyer transfer for this listing is
+    already on chain/mempool, else "". Used by crash recovery when the
+    settle_txid marker was lost between the chain commit and the DB
+    write — searching the chain is the only way to know the send
+    happened (the two live on different connections, so no shared
+    transaction is possible)."""
+    src = _escrow_addr_for(db, row)
+    want = {(row["buyer_addr"], int(row["amount"]), row["asset"])}
+    for tbl in ("mempool", "txs"):
+        rows = db.query(
+            f"SELECT txid,data_json FROM {tbl} ORDER BY rowid DESC LIMIT 5000")
+        for r in rows:
+            try:
+                tx = json.loads(r["data_json"])
+            except Exception:
+                continue
+            try:
+                hits = {(o.get("owner"),
+                         int(o.get("amount") or 0),
+                         o.get("asset", config.ASSET_PQB))
+                        for o in tx.get("outputs", [])}
+            except (TypeError, ValueError):
+                continue
+            if not want & hits:
+                continue
+            # confirm the tx actually spent FROM the escrow vault —
+            # an unrelated payment to the buyer of the same amount
+            # must not count as our settle. UTXO rows can be pruned
+            # (PRUNE_SPENT_UTXOS), so fall back to the prev tx's
+            # recorded outputs for input ownership.
+            for inp in tx.get("inputs", []):
+                owner = None
+                ut = db.query_one(
+                    "SELECT owner FROM utxos WHERE txid=? AND vout=?",
+                    (inp.get("txid"), inp.get("vout")))
+                if ut:
+                    owner = ut["owner"]
+                else:
+                    prev = db.query_one(
+                        "SELECT data_json FROM txs WHERE txid=?",
+                        (inp.get("txid"),))
+                    if prev:
+                        try:
+                            ptx = json.loads(prev["data_json"])
+                            vout = int(inp.get("vout"))
+                            pouts = ptx.get("outputs") or []
+                            if 0 <= vout < len(pouts):
+                                owner = pouts[vout].get("owner")
+                        except Exception:
+                            pass
+                if owner == src:
+                    return r["txid"]
+    return ""
+
+
+def _recover_stale_settles(db, chain):
+    """Crash recovery for listings stuck in 'settling' >10min.
+
+    settle_sale claims 'settling' before the irreversible escrow send.
+    If the node dies mid-settle:
+      - settle_txid recorded  -> send landed; finalize as 'sold'
+      - marker lost but the tx is on chain/mempool -> same
+      - neither                  -> send never happened; revert to
+        'expired' so the session can still settle or the seller can
+        cancel+refund. Never blindly re-send: that could double-pay
+        the buyer from the pooled escrow."""
+    stale = db.query(
+        "SELECT * FROM market_listings WHERE status='settling'"
+        " AND updated_ts<?", (_now() - SETTLE_STALE_SECONDS,))
+    for row in stale:
+        txid = row.get("settle_txid") or _settle_tx_landed(chain, db, row)
+        if txid:
+            if not row.get("settle_txid"):
+                db.execute(
+                    "UPDATE market_listings SET settle_txid=?,"
+                    " updated_ts=? WHERE id=? AND status='settling'",
+                    (txid, _now(), row["id"]))
+            _record_sale(db, row, txid)
+            db.execute(
+                "UPDATE market_listings SET status='sold', updated_ts=?"
+                " WHERE id=? AND status='settling'",
+                (_now(), row["id"]))
+        else:
+            db.execute(
+                "UPDATE market_listings SET status='expired',"
+                " updated_ts=? WHERE id=? AND status='settling'",
+                (_now(), row["id"]))
+
+
+def sync_escrow(db, chain) -> dict:
     """Match confirmed deposits into the Escrow vault to 'funding' listings.
 
     A deposit UTXO (owner = escrow vault, unspent) is attributed to a
@@ -413,6 +507,7 @@ def sync_escrow(db) -> dict:
 
     Idempotent: matched listings flip to 'open' so they never rematch.
     """
+    _recover_stale_settles(db, chain)
     esc_addr = escrow_address(db)
     # bound the scan — the escrow address is permissionlessly depositable,
     # so unbounded growth would slow every sync call (2 queries per UTXO)
@@ -456,6 +551,8 @@ def cancel_listing(db, chain, seller_uid: str, listing_id: str) -> dict:
     - 'open' (funded, escrowed): refund the escrowed coins back to the
       seller automatically, then mark cancelled.  If the refund tx
       fails the listing stays open so funds are never stranded silently.
+    - 'expired' (checkout lapsed, async payment may still land): same
+      escrow refund — the seller decides no late payment is coming.
     """
     row = db.query_one(
         "SELECT * FROM market_listings WHERE id=?", (listing_id,))
@@ -463,7 +560,7 @@ def cancel_listing(db, chain, seller_uid: str, listing_id: str) -> dict:
         return {"ok": False, "error": "listing not found"}
     if row["seller_uid"] != seller_uid:
         return {"ok": False, "error": "not your listing"}
-    if row["status"] not in ("funding", "open"):
+    if row["status"] not in ("funding", "open", "expired"):
         return {"ok": False,
                 "error": f"cannot cancel — listing is '{row['status']}'"}
 
@@ -476,28 +573,29 @@ def cancel_listing(db, chain, seller_uid: str, listing_id: str) -> dict:
     # the escrow pool twice for one listing.
     claimed = db.execute(
         "UPDATE market_listings SET status='cancelled', updated_ts=?"
-        " WHERE id=? AND status IN ('funding','open')",
+        " WHERE id=? AND status IN ('funding','open','expired')",
         (_now(), listing_id))
     if claimed.rowcount == 0:
         return {"ok": False,
                 "error": "listing status changed — try again"}
 
-    if row["status"] == "open" and row["escrow_txid"]:
+    if row["status"] in ("open", "expired") and row["escrow_txid"]:
         # funded — return the escrowed coins, from whichever vault
         # actually holds this listing's deposit
         ref = _escrow_send(db, chain, _escrow_addr_for(db, row),
                            row["seller_addr"], row["amount"], row["asset"])
         if not ref.get("ok"):
-            # refund failed — reopen so funds aren't stranded and the
-            # seller can retry (nothing else can claim a 'cancelled'
-            # row, so this revert can't race a reservation)
+            # refund failed — restore the pre-cancel status so funds
+            # aren't stranded and the seller can retry (nothing else
+            # can claim a 'cancelled' row, so this revert can't race
+            # a reservation or a late async-payment settle)
             db.execute(
-                "UPDATE market_listings SET status='open', updated_ts=?"
+                "UPDATE market_listings SET status=?, updated_ts=?"
                 " WHERE id=? AND status='cancelled'",
-                (_now(), listing_id))
+                (row["status"], _now(), listing_id))
             return {"ok": False,
                     "error": f"escrow refund failed: {ref.get('error')} — "
-                             "listing restored to open, try again or "
+                             "listing restored, try again or "
                              "contact admin"}
         db.execute(
             "INSERT INTO events(kind,ref,amount,ts) VALUES('escrow_refund',"
@@ -505,7 +603,7 @@ def cancel_listing(db, chain, seller_uid: str, listing_id: str) -> dict:
             (listing_id, row["amount"], _now()))
 
     return {"ok": True, "id": listing_id, "status": "cancelled",
-            "refunded": row["status"] == "open"}
+            "refunded": row["status"] in ("open", "expired")}
 
 
 def get_listings(db, asset: str = None, status: str = "open",
@@ -607,6 +705,38 @@ def reserve_listing(db, listing_id: str, buyer_uid: str,
     return {"ok": True}
 
 
+def _record_sale(db, row: dict, buyer_txid: str, now: int = None):
+    """Write the market_sales row + tax/seller-net ledger events for a
+    completed escrow->buyer transfer. Shared by settle_sale and the
+    stale-'settling' crash recovery in sync_escrow — the listing row
+    carries every field needed, so recovery reconstructs identical
+    records (INSERT OR REPLACE keeps it idempotent)."""
+    now = now or _now()
+    price_usd = Decimal(str(row["price_usd"]))
+    tax_usd   = (price_usd * PLATFORM_TAX_RATE).quantize(Decimal("0.0001"))
+    net_usd   = (price_usd * SELLER_NET_RATE ).quantize(Decimal("0.0001"))
+    db.execute(
+        "INSERT OR REPLACE INTO market_sales"
+        "(id,asset,amount,price_usd,tax_usd,seller_net_usd,"
+        " seller_uid,seller_addr,buyer_uid,buyer_addr,"
+        " seller_txid,stripe_session,ts)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (row["id"], row["asset"], row["amount"],
+         float(price_usd), float(tax_usd), float(net_usd),
+         row["seller_uid"], row["seller_addr"],
+         row["buyer_uid"],  row["buyer_addr"],
+         buyer_txid,        row["stripe_session"],
+         now))
+    db.execute(
+        "INSERT INTO events(kind,ref,amount,ts)"
+        " VALUES('marketplace_tax',?,?,?)",
+        (row["id"], int(float(tax_usd) * 100), now))   # cents
+    db.execute(
+        "INSERT INTO events(kind,ref,amount,ts)"
+        " VALUES('marketplace_seller_net',?,?,?)",
+        (row["id"], int(float(net_usd) * 100), now))   # cents
+
+
 def settle_sale(db, chain, listing_id: str,
                 session_id: str = None) -> dict:
     """Complete a sale after Stripe payment confirmed.
@@ -637,14 +767,32 @@ def settle_sale(db, chain, listing_id: str,
     # only a 'reserved' listing has a buyer+session attached — an 'open'
     # row has NULL buyer fields, so settling it would send escrowed
     # coins to a NULL address (and retry-loop the webhook forever)
-    if row["status"] != "reserved":
+    # 'expired' = checkout window lapsed but an async payment may still
+    # settle later — the ORIGINAL session must be allowed to complete.
+    if row["status"] not in ("reserved", "expired"):
         return {"ok": False,
                 "error": f"listing status is '{row['status']}' — cannot settle"}
     # the webhook must belong to the session that reserved this listing —
     # otherwise a stale/foreign session id could settle someone else's sale
-    if session_id and row.get("stripe_session") \
-            and row["stripe_session"] != session_id:
-        return {"ok": False, "error": "stripe session mismatch"}
+    if row.get("stripe_session"):
+        if not session_id or row["stripe_session"] != session_id:
+            return {"ok": False, "error": "stripe session mismatch"}
+    prev_status = row["status"]
+
+    # Claim the settle BEFORE any irreversible step: 'settling' blocks
+    # seller cancel/refund AND competing settles for the whole
+    # check+send+record window — otherwise a cancel landing mid-send
+    # could refund the seller while this send still pays the buyer,
+    # spending the pooled escrow twice for one deposit. A crash leaves
+    # a stale 'settling' row; sync_escrow recovers it (verifying on
+    # chain whether the escrow->buyer tx actually landed).
+    claimed = db.execute(
+        "UPDATE market_listings SET status='settling', updated_ts=?"
+        " WHERE id=? AND status IN ('reserved','expired')",
+        (_now(), listing_id))
+    if claimed.rowcount == 0:
+        return {"ok": False,
+                "error": "listing status changed — cannot settle"}
 
     # Re-verify the coins are still backing this sale. v2 escrow: the
     # seller's deposit sits in the pooled Escrow vault — settlement
@@ -662,7 +810,7 @@ def settle_sale(db, chain, listing_id: str,
         if chain.balance(src, row["asset"]) < row["amount"]:
             db.execute(
                 "UPDATE market_listings SET status='settle_failed',"
-                " updated_ts=? WHERE id=? AND status IN ('open','reserved')",
+                " updated_ts=? WHERE id=?",
                 (_now(), listing_id))
             return {"ok": False,
                     "error": "escrow vault underfunded — listing voided"}
@@ -677,14 +825,14 @@ def settle_sale(db, chain, listing_id: str,
                 "SELECT COALESCE(SUM(amount),0) s FROM market_listings"
                 " WHERE seller_uid=? AND asset=? AND id!=? AND ("
                 "   status='funding'"
-                "   OR (status IN ('open','reserved')"
+                "   OR (status IN ('open','reserved','expired','settling')"
                 "       AND escrow_txid IS NULL))",
                 (row["seller_uid"], row["asset"], listing_id))["s"]
             need += int(other)
         if chain.balance(row["seller_addr"], row["asset"]) < need:
             db.execute(
                 "UPDATE market_listings SET status='settle_failed',"
-                " updated_ts=? WHERE id=? AND status IN ('open','reserved')",
+                " updated_ts=? WHERE id=?",
                 (_now(), listing_id))
             return {"ok": False,
                     "error": "seller no longer holds the listed coins — "
@@ -704,45 +852,31 @@ def settle_sale(db, chain, listing_id: str,
     send_res = _escrow_send(db, chain, _escrow_addr_for(db, row),
                             buyer_addr, amount, asset)
     if not send_res.get("ok"):
+        # revert the claim so a Stripe retry can re-settle — the send
+        # never happened, nothing was spent
+        db.execute(
+            "UPDATE market_listings SET status=?, updated_ts=?"
+            " WHERE id=? AND status='settling'",
+            (prev_status, _now(), listing_id))
         return {
             "ok": False,
             "error": f"escrow→buyer transfer failed: {send_res.get('error')}",
         }
 
     buyer_txid = send_res.get("txid", "")
-
-    # ── Record completed sale ─────────────────────────────────────────
-    now = _now()
+    # durable marker BEFORE the bookkeeping rows: if we die between the
+    # chain commit and the market_sales insert, sync_escrow's stale-
+    # 'settling' recovery finds this txid and finalizes as 'sold'
+    # instead of double-sending.
     db.execute(
-        "INSERT OR REPLACE INTO market_sales"
-        "(id,asset,amount,price_usd,tax_usd,seller_net_usd,"
-        " seller_uid,seller_addr,buyer_uid,buyer_addr,"
-        " seller_txid,stripe_session,ts)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (listing_id, asset, amount,
-         float(price_usd), float(tax_usd), float(net_usd),
-         row["seller_uid"], row["seller_addr"],
-         row["buyer_uid"],  buyer_addr,
-         buyer_txid,        row["stripe_session"],
-         now))
-
-    # ── Log Treasury revenue ──────────────────────────────────────────
+        "UPDATE market_listings SET settle_txid=?, updated_ts=?"
+        " WHERE id=? AND status='settling'",
+        (buyer_txid, _now(), listing_id))
+    _record_sale(db, row, buyer_txid, now=_now())
     db.execute(
-        "INSERT INTO events(kind,ref,amount,ts)"
-        " VALUES('marketplace_tax',?,?,?)",
-        (listing_id, int(float(tax_usd) * 100), now))   # amount in cents
-
-    # ── Log seller payout obligation (admin settles via Stripe/PQB) ──
-    db.execute(
-        "INSERT INTO events(kind,ref,amount,ts)"
-        " VALUES('marketplace_seller_net',?,?,?)",
-        (listing_id, int(float(net_usd) * 100), now))   # amount in cents
-
-    # ── Close listing ─────────────────────────────────────────────────
-    db.execute(
-        "UPDATE market_listings"
-        " SET status='sold', updated_ts=? WHERE id=?",
-        (now, listing_id))
+        "UPDATE market_listings SET status='sold', updated_ts=?"
+        " WHERE id=? AND status='settling'",
+        (_now(), listing_id))
 
     return {
         "ok":            True,
@@ -759,12 +893,17 @@ def settle_sale(db, chain, listing_id: str,
 
 
 def release_reservation(db, listing_id: str, session_id: str) -> dict:
-    """Return a 'reserved' listing to 'open' when its Stripe checkout
-    expired unpaid — otherwise the listing would be locked forever
-    (sellers can't cancel 'reserved', buyers never pay)."""
+    """Expire a 'reserved' listing when its Stripe checkout expired unpaid.
+
+    -> 'expired', NOT 'open': async payment methods (bank debit etc.) can
+    still complete AFTER the session window and fire
+    checkout.session.async_payment_succeeded — the buyer DID pay, so the
+    original session must remain able to settle. 'expired' blocks new
+    reservations/browse but keeps buyer_addr + stripe_session for the
+    late settle; the seller can cancel it for a refund once sure no
+    payment is coming."""
     cur = db.execute(
-        "UPDATE market_listings SET status='open', buyer_uid=NULL,"
-        " buyer_addr=NULL, stripe_session=NULL, updated_ts=?"
+        "UPDATE market_listings SET status='expired', updated_ts=?"
         " WHERE id=? AND status='reserved' AND stripe_session=?",
         (_now(), listing_id, session_id))
     return {"ok": cur.rowcount == 1}
