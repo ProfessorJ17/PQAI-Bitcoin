@@ -349,12 +349,10 @@ class Mesh:
         # self is a candidate only if it could actually produce a valid
         # block: enough LOCAL writer secrets to meet WRITER_THRESHOLD
         # (same bar peers must prove via writer_proofs)
-        if (not auth
-                or len(self._self_writer_keys())
-                >= self._required_proofs()):
+        self_keys = self._self_writer_keys()
+        if (not auth or len(self_keys) >= self._required_proofs()):
             nid = NODE_ID
-            out.append((_score(nid, self._self_writer_keys()),
-                        nid, self.self_url))
+            out.append((_score(nid, self_keys), nid, self.self_url))
         for url, rec in self.peers.items():
             if not (rec.get("state") and self.alive(rec)):
                 continue
@@ -375,7 +373,13 @@ class Mesh:
         cands = self._candidates(epoch)
         if not cands:
             return ""
-        return min(cands, key=lambda c: c[0])[1]
+        # full-tuple min: key-derived identities make score TIES
+        # expected (same keyset -> same score), and key=c[0] alone
+        # would resolve them by iteration order — self is always
+        # appended first, so every node would pick ITSELF and the mesh
+        # would fork every epoch. (score, node_id, url) is identical
+        # on every node, so the tiebreak is deterministic.
+        return min(cands)[1]
 
     def writer_id(self, epoch=None):
         """Writer for `epoch` (defaults to epoch hint — display only)."""
