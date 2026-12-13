@@ -197,8 +197,18 @@ class Mesh:
                 rec["fail"] += 1
                 continue
             try:
-                st = requests.get(url + "/api/pqbit/p2p/state",
-                                  timeout=timeout).json()
+                # bounded read: gossiped peers are semi-trusted — an
+                # unbounded .json() lets a malicious peer OOM the node
+                # with a giant state body every tick
+                with requests.get(url + "/api/pqbit/p2p/state",
+                                  timeout=timeout, stream=True) as r:
+                    chunks, total = [], 0
+                    for chunk in r.iter_content(65536):
+                        total += len(chunk)
+                        if total > 2_000_000:
+                            raise ValueError("state response too large")
+                        chunks.append(chunk)
+                    st = json.loads(b"".join(chunks))
                 if st.get("ok"):
                     rec["state"] = st
                     rec["seen"] = now
