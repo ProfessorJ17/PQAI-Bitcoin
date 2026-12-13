@@ -34,7 +34,7 @@ Most "post-quantum" cryptocurrency proposals are ECDSA + a PQ scheme in parallel
 
 ### 1.4 PQAI — AI-assisted attack resilience
 
-Beyond quantum, PQB is designed against AI-assisted cryptanalysis:
+"PQAI" denotes a **design posture, not an AI component**: no model participates in consensus, validation, signing, or the money path — anyone auditing the code will find none. PQB is designed against AI-assisted cryptanalysis:
 
 - Conservative NIST-standardized primitives only — no novel math
 - Strict canonical encodings (byte-identical Python↔JS serialization)
