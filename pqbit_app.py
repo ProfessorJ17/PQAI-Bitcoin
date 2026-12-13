@@ -253,6 +253,14 @@ def create_app(db_path=None):
             return send_from_directory(SPA_DIR, fname)
         return send_from_directory(SPA_DIR, "index.html")
 
+    @app.route("/explorer")
+    @app.route("/explorer/")
+    @app.route("/explorer/index.html")
+    def explorer():
+        from flask import send_from_directory
+        return send_from_directory(
+            os.path.join(BASE_DIR, "explorer"), "index.html")
+
     @app.route("/mldsa.mjs")
     def mldsa_js():
         """Vendored ML-DSA WASM module for client-side signing —
@@ -266,6 +274,16 @@ def create_app(db_path=None):
         from flask import send_from_directory
         return send_from_directory(os.path.join(BASE_DIR, "dist"),
                                    "PQBMiner.exe")
+
+    @app.route("/assets/<path:fname>")
+    def site_assets(fname):
+        """GH-Pages-style /assets/* (mldsa.mjs etc.) so /explorer/ works
+        identically when served by Flask."""
+        from flask import send_from_directory
+        if ".." in fname:
+            return jsonify({"error": "bad path"}), 400
+        return send_from_directory(
+            os.path.join(BASE_DIR, "newbitcoin", "assets"), fname)
 
     @app.route("/newbitcoin/assets/<path:fname>")
     def brand_assets(fname):

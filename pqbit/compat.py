@@ -268,11 +268,12 @@ def chain_blocks():
 def chain_transactions():
     try:
         limit = min(int(request.args.get("limit", 10)), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
     except (TypeError, ValueError):
-        limit = 10
+        limit, offset = 10, 0
     rows = _db().query(
         "SELECT txid,data_json,height,timestamp FROM txs "
-        "ORDER BY height DESC LIMIT ?", (limit,))
+        "ORDER BY height DESC LIMIT ? OFFSET ?", (limit, offset))
     out = []
     for r in rows:
         try:

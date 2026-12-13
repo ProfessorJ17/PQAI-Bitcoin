@@ -205,16 +205,51 @@ def chain_tip():
 
 @bp.get("/chain/blocks")
 def chain_blocks():
+    """Newest-first block directory for explorers. Enriched with coinbase
+    summary (epoch pot, miner count, PQB reward) and tx count parsed from
+    the stored payload; supports offset pagination."""
     try:
-        limit = min(int(request.args.get("limit", 20)), 100)
+        limit = min(max(int(request.args.get("limit", 25)), 1), 100)
+        offset = max(int(request.args.get("offset", 0)), 0)
     except (TypeError, ValueError):
-        limit = 20
+        limit, offset = 25, 0
+    total = _db().query_one("SELECT COUNT(*) c FROM blocks")["c"]
     rows = _db().query(
-        "SELECT height,hash,prev_hash,epoch_index,timestamp,coinbase_json "
-        "FROM blocks ORDER BY height DESC LIMIT ?", (limit,))
+        "SELECT height,hash,prev_hash,epoch_index,timestamp,coinbase_json,"
+        "data_json FROM blocks ORDER BY height DESC LIMIT ? OFFSET ?",
+        (limit, offset))
+    out = []
     for r in rows:
-        r.pop("coinbase_json", None)
-    return jsonify({"ok": True, "blocks": rows})
+        b = {"height": r["height"], "hash": r["hash"],
+             "prev_hash": r["prev_hash"], "epoch_index": r["epoch_index"],
+             "timestamp": r["timestamp"]}
+        try:
+            cb = json.loads(r["coinbase_json"] or "{}")
+            meta = cb.get("meta") or {}
+            b["epoch"] = cb.get("epoch", r["epoch_index"])
+            b["epoch_miners"] = int(cb.get("epoch_miners") or 0)
+            eminers = meta.get("epoch_miners") or []
+            b["epoch_shares"] = sum(int(m.get("share_count", 0) or 0)
+                                    for m in eminers
+                                    if isinstance(m, dict))
+            b["epoch_pot"] = cb.get("epoch_pot")
+            b["miner"] = cb.get("miner")
+            pqb = sum(int(p.get("amount", 0)) for p in
+                      (cb.get("payouts") or [])
+                      if p.get("asset", "PQB") == "PQB")
+            b["reward"] = pqb
+        except Exception:
+            pass
+        try:
+            data = json.loads(r["data_json"])
+            b["txs"] = len(data.get("txs") or [])
+            prod = data.get("producer") or {}
+            b["sigset"] = prod.get("sigset") or prod.get("scheme") or ""
+        except Exception:
+            b["txs"] = 0
+        out.append(b)
+    return jsonify({"ok": True, "blocks": out, "total": total,
+                    "limit": limit, "offset": offset})
 
 
 @bp.get("/chain/headers")
@@ -513,12 +548,124 @@ def tx_send():
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
+@bp.get("/richlist")
+def richlist():
+    """Top addresses by unspent balance. Aggregated in Python — SQLite
+    SUM(int64) would overflow (issued supply exceeds int64 by design)."""
+    try:
+        limit = min(max(int(request.args.get("limit", 25)), 1), 100)
+        asset = str(request.args.get("asset", "PQB")).upper()
+    except (TypeError, ValueError):
+        limit, asset = 25, "PQB"
+    if asset not in ("PQB", "RHD"):
+        return jsonify({"ok": False, "error": "asset must be PQB or RHD"}), 400
+    agg = {}
+    n_utxos = 0
+    for r in _db().query(
+            "SELECT owner,amount FROM utxos WHERE spent=0 AND asset=?",
+            (asset,)):
+        n_utxos += 1
+        agg[r["owner"]] = agg.get(r["owner"], 0) + int(r["amount"])
+    top = sorted(agg.items(), key=lambda kv: -kv[1])[:limit]
+    return jsonify({"ok": True, "asset": asset,
+                    "addresses": [{"owner": o, "balance": b}
+                                  for o, b in top],
+                    "total_addresses": len(agg),
+                    "total_utxos": n_utxos})
+
+
+@bp.get("/address/<address>")
+def address_detail(address):
+    """Explorer address view: balances, unspent outputs, multisig
+    registration, and bounded confirmed-tx history."""
+    if not crypto.is_address(address):
+        return jsonify({"ok": False, "error": "bad address"}), 400
+    addr = crypto.canonical_address(address) or address
+    db, chain = _db(), _chain()
+    ms = db.query_one(
+        "SELECT address,threshold,pubkeys FROM multisig_scripts "
+        "WHERE address=?", (addr,))
+    utxos = []
+    for asset in ("PQB", "RHD"):
+        for u in chain.utxos_of(addr, asset):
+            utxos.append({"txid": u["txid"], "vout": u["vout"],
+                          "amount": u["amount"], "asset": asset,
+                          "height": u["height"]})
+    utxos.sort(key=lambda u: -u["height"])
+    utxo_total = len(utxos)
+    utxos = utxos[:500]
+    # History: outputs paying this address (bounded scan) plus confirmed
+    # spends of its UTXOs (spent_by -> spending txid).
+    txids = set()
+    for r in db.query("SELECT txid,data_json FROM txs "
+                      "ORDER BY height DESC LIMIT 500"):
+        try:
+            d = json.loads(r["data_json"])
+        except Exception:
+            continue
+        for o in d.get("outputs") or []:
+            if o.get("owner") == addr:
+                txids.add(r["txid"])
+                break
+    spent_rows = db.query(
+        "SELECT DISTINCT spent_by AS txid FROM utxos "
+        "WHERE owner=? AND spent=1 AND spent_by IN "
+        "(SELECT txid FROM txs)", (addr,))
+    for r in spent_rows:
+        txids.add(r["txid"])
+    hist = []
+    if txids:
+        q = ",".join("?" for _ in txids)
+        for r in db.query(
+                f"SELECT txid,height,timestamp,data_json FROM txs "
+                f"WHERE txid IN ({q}) ORDER BY height DESC LIMIT 200",
+                tuple(txids)):
+            try:
+                d = json.loads(r["data_json"])
+            except Exception:
+                continue
+            sent = sum(int(o.get("amount", 0)) for o in
+                       (d.get("outputs") or [])
+                       if o.get("owner") != addr)
+            recv = sum(int(o.get("amount", 0)) for o in
+                       (d.get("outputs") or [])
+                       if o.get("owner") == addr)
+            hist.append({"txid": r["txid"], "height": r["height"],
+                         "timestamp": r["timestamp"],
+                         "received": recv, "sent": sent,
+                         "assets": sorted({o.get("asset", "PQB")
+                                           for o in
+                                           (d.get("outputs") or [])})})
+    return jsonify({"ok": True, "address": addr,
+                    "balances": {"PQB": chain.balance(addr, "PQB"),
+                                 "RHD": chain.balance(addr, "RHD")},
+                    "multisig": ({"threshold": ms["threshold"],
+                                  "pubkeys": json.loads(ms["pubkeys"])}
+                                 if ms else None),
+                    "utxos": utxos, "utxo_total": utxo_total,
+                    "history": hist[:200], "history_total": len(hist)})
+
+
 @bp.get("/tx/<txid>")
 def tx_get(txid):
     row = _db().query_one("SELECT * FROM txs WHERE txid=?", (txid,))
     if not row:
         return jsonify({"ok": False, "error": "not found"}), 404
-    return jsonify({"ok": True, "tx": row})
+    out = dict(row)
+    try:
+        raw = json.loads(out.get("data_json") or "{}")
+    except Exception:
+        raw = {}
+    # annotate each output with its current UTXO spend state so the UI
+    # can render UNSPENT/SPENT badges without extra lookups
+    spent = {r["vout"]: r for r in _db().query(
+        "SELECT vout,spent,spent_by FROM utxos WHERE txid=?", (txid,))}
+    for i, o in enumerate(raw.get("outputs") or []):
+        st = spent.get(i)
+        o["spent"] = bool(st and st["spent"])
+        o["spent_by"] = st["spent_by"] if st else None
+    out["tx"] = raw
+    return jsonify({"ok": True, "tx": out})
 
 
 @bp.get("/mempool")
