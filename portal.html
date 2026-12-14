@@ -1625,6 +1625,10 @@ window.addEventListener('DOMContentLoaded',()=>{
   // Multisig vault balances refresh every 30s (independent of wallet tab)
   refreshMsigBalances();
   setInterval(refreshMsigBalances,30000);
+  // Single-sig wallet balance/UTXOs too — otherwise incoming transfers
+  // stay invisible until a manual reload.
+  refreshWalletBalance();
+  setInterval(refreshWalletBalance,30000);
   loadCaps();
 
   // Auth state: restore session only if user was ALREADY signed in
@@ -2147,6 +2151,19 @@ async function renderMsig(){
 
 // Live-update vault balances without re-rendering the list — called on
 // an interval so deposits/sends reflect without a page reload.
+// Lightweight wallet balance/UTXO poll — merges fresh balances into
+// state.wallet and re-renders the affected bits without a full reload.
+async function refreshWalletBalance(){
+  if(!state.wallet||!state.wallet.address)return;
+  try{
+    const w=await api('/wallet/me');
+    if(!w||w.ok===false||!w.address)return;
+    state.wallet.balances=w.balances;
+    if(w.utxos)state.wallet.utxos=w.utxos;
+    renderKpis();renderUtxos();sendAssetChanged();renderWalletImpl();
+  }catch(e){}
+}
+
 async function refreshMsigBalances(){
   if(vaultState()==='locked'){state.msigTotals={};renderKpis();return;}
   state.msigTotals=state.msigTotals||{};
