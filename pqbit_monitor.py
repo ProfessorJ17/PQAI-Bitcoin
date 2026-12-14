@@ -146,7 +146,7 @@ def _restart_node():
         subprocess.Popen(
             [sys.executable.replace("python.exe", "pythonw.exe"),
              os.path.join(BASE, "pqbit_watchdog.py"),
-             "--miner", "PQBP9RNDTspDx7iDrgYc91z3dgBiM6SQeqmx",
+             "--miner", "PQBG9bxrdcnqbUTVTfsxqyhTpJFpD1P6UhMA",
              "--threads", "1"],
             cwd=BASE,
             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
