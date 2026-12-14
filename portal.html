@@ -2142,6 +2142,9 @@ async function renderMsig(){
   }));
   box.querySelectorAll('.msig-export').forEach(b=>b.addEventListener('click',()=>msigExport(b.dataset.v)));
   box.querySelectorAll('.msig-del').forEach(b=>b.addEventListener('click',()=>{
+    const t=(state.msigTotals||{})[b.dataset.v];
+    const funded=t&&(parseFloat(t.PQB)>0||parseFloat(t.RHD)>0);
+    if(funded){toast('Vault holds a balance — send funds out before removing, or they become unspendable','error',5000);return;}
     if(confirm('Remove this vault from this device? The vault record (member pubkeys + threshold) is deleted — only remove it if the balance is zero, or funds become unspendable. Member seeds remain in wallet key storage.')){
       msigDelete(b.dataset.v).then(renderMsig);
     }
@@ -2179,7 +2182,7 @@ async function refreshMsigBalances(){
         let funded=false;
         try{funded=(BigInt(b.PQB.raw||0)>0n)||(BigInt(b.RHD.raw||0)>0n);}catch(e){}
         const del=document.querySelector('.msig-del[data-v="'+v.address+'"]');
-        if(del){del.disabled=funded;del.title=funded?'Vault holds a balance — send funds out first, or they become unspendable':'';del.style.opacity=funded?'0.4':'';}
+        if(del){del.disabled=funded;del.textContent=funded?'Funded':'Remove';del.title=funded?'Vault holds a balance — send funds out first, or they become unspendable':'';del.style.opacity=funded?'0.4':'';}
       }
     }catch(e){}
   }
