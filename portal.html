@@ -566,7 +566,7 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
           <div class="skel skel-card"></div>
         </div>
         <div class="card">
-          <div class="card-head"><h3 class="g">Your Miner Address</h3><span class="badge g" id="browserMineStatus">⛏️ starting…</span></div>
+          <div class="card-head"><h3 class="g">Your Wallet Address</h3><span class="badge g" id="browserMineStatus">⛏️ starting…</span></div>
           <div class="addr-row">
             <span class="a-label">ADDR</span>
             <span class="a-val" id="minerAddr">—</span>
@@ -574,6 +574,7 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button>
           </div>
+          <div style="font-size:11.5px;color:var(--text-faint);margin-top:6px">Node's built-in miner pays: <span id="nodeMinerPayout" style="color:var(--green);font-family:var(--font-m)">…</span></div>
           <div style="font-size:12px;color:var(--text-faint);margin-top:8px">Browser shares this session: <span style="color:var(--green);font-family:var(--font-m)" id="mineShareCount">0</span></div>
         </div>
         <div class="card">
@@ -1742,6 +1743,8 @@ async function refreshTicker(){
     countUp($('tkEpoch'),stats.epoch||0);
     countUp($('tkMiners'),(epoch&&epoch.recent_miners?epoch.recent_miners.length:undefined)??stats.epoch_active_miners??0);
     $('nodeId').textContent='block #'+(stats.height||0);
+    const np=$('nodeMinerPayout');
+    if(np)np.textContent=(epoch&&epoch.recent_miners&&epoch.recent_miners[0])||'—';
   }
   if(rate&&rate.ok!==false){
     state.rate=rate;
