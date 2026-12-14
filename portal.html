@@ -2146,7 +2146,7 @@ async function refreshMsigBalances(){
       const el=document.getElementById('msigBal-'+v.address.slice(-6));
       if(el&&b&&b.ok!==false&&b.PQB)el.textContent=unitsToCoin(String(b.PQB.raw||0),4)+' PQB';
       if(b&&b.ok!==false&&b.PQB&&b.RHD)
-        state.msigTotals[v.address]={pqb:b.PQB.coin||'0',rhd:b.RHD.coin||'0'};
+        state.msigTotals[v.address]={PQB:b.PQB.coin||'0',RHD:b.RHD.coin||'0'};
     }catch(e){}
   }
   renderKpis();
