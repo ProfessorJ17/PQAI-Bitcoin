@@ -1545,6 +1545,8 @@ window.addEventListener('DOMContentLoaded',()=>{
     if(!p||!p.classList.contains('active')||_miningBusy)return;
     _miningBusy=true;try{await loadMining(true);}finally{_miningBusy=false;}
   },30000);
+  // Multisig vault balances refresh every 30s (independent of wallet tab)
+  setInterval(refreshMsigBalances,30000);
   loadCaps();
 
   // Auth state: restore session only if user was ALREADY signed in
@@ -2030,13 +2032,7 @@ async function renderMsig(){
         <div class="rbox msig-res"></div>
       </div>
     </div>`).join('');
-  for(const v of vaults){
-    try{
-      const b=await pubGet('/wallet/'+v.address+'/balance');
-      const el=document.getElementById('msigBal-'+v.address.slice(-6));
-      if(el&&b&&b.ok!==false&&b.PQB)el.textContent=unitsToCoin(String(b.PQB.raw||0),4)+' PQB';
-    }catch(e){}
-  }
+  refreshMsigBalances();
   box.querySelectorAll('.msig-send').forEach(b=>b.addEventListener('click',()=>{
     const f=box.querySelector('.msig-sendform[data-v="'+b.dataset.v+'"]');
     if(f)f.style.display=f.style.display==='none'?'block':'none';
@@ -2048,6 +2044,19 @@ async function renderMsig(){
     }
   }));
   box.querySelectorAll('.msig-go').forEach(b=>b.addEventListener('click',()=>msigSendFrom(b)));
+}
+
+// Live-update vault balances without re-rendering the list — called on
+// an interval so deposits/sends reflect without a page reload.
+async function refreshMsigBalances(){
+  if(vaultState()==='locked')return;
+  for(const v of msigList()){
+    try{
+      const b=await pubGet('/wallet/'+v.address+'/balance');
+      const el=document.getElementById('msigBal-'+v.address.slice(-6));
+      if(el&&b&&b.ok!==false&&b.PQB)el.textContent=unitsToCoin(String(b.PQB.raw||0),4)+' PQB';
+    }catch(e){}
+  }
 }
 
 async function createMsig(){
