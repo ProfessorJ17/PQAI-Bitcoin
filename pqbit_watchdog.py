@@ -40,7 +40,27 @@ def _write_pid(name, pid):
         f.write(str(pid))
 
 
-def _spawn(cmd, name):
+def _boost_priority(pid, above_normal=True):
+    """Windows: raise child above NORMAL so CPU-hungry co-tenants
+    (e.g. offline key-search workers) can't starve the node into
+    Cloudflare 524s. No-op elsewhere."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ABOVE_NORMAL = 0x00008000
+        PROCESS_SET_INFORMATION = 0x0200
+        h = ctypes.windll.kernel32.OpenProcess(
+            PROCESS_SET_INFORMATION, False, pid)
+        if h:
+            ctypes.windll.kernel32.SetPriorityClass(
+                h, ABOVE_NORMAL if above_normal else 0x20)
+            ctypes.windll.kernel32.CloseHandle(h)
+    except Exception:
+        pass
+
+
+def _spawn(cmd, name, above_normal=True):
     # child output used to go to the void (pythonw has no console) —
     # crashes were undiagnosable. Tee stdout+stderr into data/logs/.
     log_path = os.path.join(DATA, "logs", name + ".log")
@@ -52,6 +72,7 @@ def _spawn(cmd, name):
                              stderr=subprocess.STDOUT, env=env)
     finally:
         log.close()          # child holds its own dup'd handle
+    _boost_priority(p.pid, above_normal)
     _write_pid(name, p.pid)
     print(f"[watchdog] started {name} pid={p.pid}", flush=True)
     return p
