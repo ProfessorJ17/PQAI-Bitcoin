@@ -40,3 +40,9 @@ service-account*.json
 *.p8
 id_rsa*
 *.keystore
+
+# local secret/diagnostic files — never commit
+mnemonic.txt
+passphrase.txt
+pqb_tunnel_token.txt
+pqbit_tunnel_token.txt
