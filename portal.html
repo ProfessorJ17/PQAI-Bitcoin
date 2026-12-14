@@ -1546,6 +1546,7 @@ window.addEventListener('DOMContentLoaded',()=>{
     _miningBusy=true;try{await loadMining(true);}finally{_miningBusy=false;}
   },30000);
   // Multisig vault balances refresh every 30s (independent of wallet tab)
+  refreshMsigBalances();
   setInterval(refreshMsigBalances,30000);
   loadCaps();
 
@@ -1842,10 +1843,20 @@ function renderUtxos(){
 $('utxoPrev').onclick=()=>{state.utxoPage--;renderUtxos();};
 $('utxoNext').onclick=()=>{state.utxoPage++;renderUtxos();};
 
+// Dashboard KPIs = wallet + every local multisig vault, both assets.
+function _totalBalance(asset){
+  let sum=0n;
+  const w=state.wallet;
+  if(w&&w.address){try{sum+=BigInt(coinToUnits(bal(w,asset)||'0'));}catch(e){}}
+  for(const t of Object.values(state.msigTotals||{})){
+    try{sum+=BigInt(coinToUnits(t[asset]||'0'));}catch(e){}
+  }
+  return unitsToCoin(sum.toString(),4);
+}
 function renderKpis(){
   const w=state.wallet;
-  if($('kpiPQB'))$('kpiPQB').innerHTML=w&&w.address?`<span class="g">${esc(fmtBal(bal(w,'PQB')))}</span><span style="font-size:12px;color:var(--text-faint)"> PQB</span>`:'<span style="color:var(--text-faint)">—</span>';
-  if($('kpiRHD'))$('kpiRHD').innerHTML=w&&w.address?`<span class="o">${esc(fmtBal(bal(w,'RHD')))}</span><span style="font-size:12px;color:var(--text-faint)"> RHD</span>`:'<span style="color:var(--text-faint)">—</span>';
+  if($('kpiPQB'))$('kpiPQB').innerHTML=w&&w.address?`<span class="g">${esc(_totalBalance('PQB'))}</span><span style="font-size:12px;color:var(--text-faint)"> PQB</span>`:'<span style="color:var(--text-faint)">—</span>';
+  if($('kpiRHD'))$('kpiRHD').innerHTML=w&&w.address?`<span class="o">${esc(_totalBalance('RHD'))}</span><span style="font-size:12px;color:var(--text-faint)"> RHD</span>`:'<span style="color:var(--text-faint)">—</span>';
 }
 
 function renderSecInfo(){
@@ -2049,14 +2060,18 @@ async function renderMsig(){
 // Live-update vault balances without re-rendering the list — called on
 // an interval so deposits/sends reflect without a page reload.
 async function refreshMsigBalances(){
-  if(vaultState()==='locked')return;
+  if(vaultState()==='locked'){state.msigTotals={};renderKpis();return;}
+  state.msigTotals=state.msigTotals||{};
   for(const v of msigList()){
     try{
       const b=await pubGet('/wallet/'+v.address+'/balance');
       const el=document.getElementById('msigBal-'+v.address.slice(-6));
       if(el&&b&&b.ok!==false&&b.PQB)el.textContent=unitsToCoin(String(b.PQB.raw||0),4)+' PQB';
+      if(b&&b.ok!==false&&b.PQB&&b.RHD)
+        state.msigTotals[v.address]={pqb:b.PQB.coin||'0',rhd:b.RHD.coin||'0'};
     }catch(e){}
   }
+  renderKpis();
 }
 
 async function createMsig(){
