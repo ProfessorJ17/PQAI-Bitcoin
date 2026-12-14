@@ -3273,7 +3273,7 @@ async function loadExplorerBlocks(append){
       <td><a class="txlink mono trunc" href="${API_ORIGIN}/explorer/" target="_blank" rel="noopener" title="${esc(b.hash)}" style="max-width:150px">${esc(truncHash(b.hash))}</a></td>
       <td style="color:var(--purple-soft)">#${esc(b.epoch_index??'—')}</td>
       <td>${esc(b.txCount??0)}</td>
-      <td style="color:var(--orange)">${esc(typeof b.reward==='number'?b.reward.toFixed(6):'—')}</td>
+      <td style="color:var(--orange)">${esc(typeof b.reward==='number'?unitsToCoin(b.reward,6):'—')}</td>
       <td>${esc(fmtTime(b.timestamp))}</td></tr>`).join('');
     if(append)$('exBlocksBody').innerHTML+=rows;
     else $('exBlocksBody').innerHTML=rows||'<tr><td colspan="6" style="color:var(--text-faint);padding:11px 14px">No blocks</td></tr>';
