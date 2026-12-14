@@ -93,6 +93,11 @@ ORACLE_CACHE_SECONDS = 30
 # rather than converting deposits at a stale rate.
 ORACLE_MAX_STALE_SECONDS = 24 * 3600
 RHD_PRICE_USD = 5.00                        # Rhodium token price (Stripe)
+PQB_USD_PRICE = 0.005                       # oracle floor for PQB sales/BTC
+                                           # conversion — MUST exist: admin
+                                           # param falls back here; without
+                                           # it get_param returns None and
+                                           # every price endpoint 500s
 
 # --- RHD redemption ("$5 of PQB, anytime" voucher) ---
 # User burns RHD to the provably-unspendable burn address, then redeems:
