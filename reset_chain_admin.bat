@@ -18,7 +18,10 @@ schtasks /change /tn "PQB-Node-Keepalive" /disable >nul 2>&1
 schtasks /change /tn "PQB-Monitor" /disable >nul 2>&1
 
 echo [2/5] Killing PQB pythonw processes (node+miner+watchdog)...
-taskkill /F /IM pythonw.exe >nul 2>&1
+REM Only kill pythonw processes whose command line belongs to this
+REM project — a blanket taskkill /IM pythonw.exe would murder unrelated
+REM Python apps running on the same machine.
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | Where-Object { $_.CommandLine -match 'BitCoin|pqbit' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 timeout /t 3 /nobreak >nul
 
 echo [3/5] Archiving chain DB (kept as .pre-reset-%TS% — NOT deleted)...

@@ -1367,10 +1367,14 @@ async function forgetDevice(){
 // Silent unlock on page load when this device was remembered.
 async function autoUnlockVault(){
   if(vaultState()!=='locked')return;
+  // Read phase: transient IndexedDB/localStorage failures must NOT
+  // revoke the remembered key — only a genuine decrypt failure means
+  // the stored key no longer opens this vault envelope.
+  let key,env;
+  try{key=await idbGet('vaultKey');env=_lsJson(LS_VAULT);}
+  catch(e){return;}
+  if(!key||key.type!=='secret'||!env.ct)return;
   try{
-    const key=await idbGet('vaultKey');
-    if(!key||key.type!=='secret')return;
-    const env=_lsJson(LS_VAULT);if(!env.ct)return;
     await _unlockWithKey(key,env);
     _deviceRemembered=true;
     renderVaultBox();renderMsig();refreshMsigBalances();renderWallet&&renderWallet();
@@ -2263,17 +2267,23 @@ async function msigSendFrom(btn){
     if(change>0n)outputs.push({owner:vaddr,amount:change.toString(),asset:'PQB'});
     const txSans={chain:chainId,inputs:ins,outputs};
     const signatures=[];
+    // Any `threshold` members with seeds on this device can sign —
+    // not just members[0..t-1]. Missing early members don't block
+    // a spend as long as enough other members are present.
+    const usable=vault.members
+      .map(m=>({m,rec:skGet(m.addr)}))
+      .filter(x=>x.rec&&x.rec.seed);
+    const signers=usable.slice(0,vault.threshold);
+    if(signers.length<vault.threshold){
+      show('err-box',`<div class="rl">✕ Missing member keys</div><div class="rv">need ${vault.threshold} signers, only ${usable.length} member seed(s) on this device (${vault.members.length-usable.length} missing — export/import member keys or restore from backup)</div>`);
+      btn.disabled=false;btn.textContent=origLabel;return;
+    }
     for(let i=0;i<ins.length;i++){
       const msgBytes=strToBytes(canonicalize({tx:txSans,i}));
       const entries=[];
-      for(let j=0;j<vault.threshold;j++){
-        const m=vault.members[j];
-        const rec=skGet(m.addr);
-        if(!rec||!rec.seed){
-          show('err-box',`<div class="rl">✕ Missing member key</div><div class="rv">member ${j+1} (${esc(truncHash(m.addr,12))}) has no seed on this device</div>`);
-          btn.disabled=false;btn.textContent=origLabel;return;
-        }
-        btn.innerHTML=`<span class="spin g"></span> Signing input ${i+1}/${ins.length} · member ${j+1}/${vault.threshold}…`;
+      for(let j=0;j<signers.length;j++){
+        const{m,rec}=signers[j];
+        btn.innerHTML=`<span class="spin g"></span> Signing input ${i+1}/${ins.length} · member ${j+1}/${signers.length}…`;
         const sigHex=await pqLocalSign(rec.seed,vault.sigset,msgBytes);
         entries.push({sigset:vault.sigset,pubkey:m.pk,sig:sigHex});
       }

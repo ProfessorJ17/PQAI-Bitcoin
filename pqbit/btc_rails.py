@@ -132,9 +132,22 @@ def donation_address(db) -> str:
         "PQB_BTC_DONATION", "")
 
 
+def _btc_addr_eq(a: str, b: str) -> bool:
+    """BTC address equality: bech32 (bc1…) is case-insensitive per
+    BIP173 (uniform case required, but upper/lowercase are equivalent);
+    base58 (1…/3…) is case-sensitive."""
+    if a[:2].lower() == "bc" and b[:2].lower() == "bc":
+        return a.lower() == b.lower()
+    return a == b
+
+
 def set_donation(db, admin_uid, addr):
     addr = (addr or "").strip()
-    if addr == treasury_address(db):
+    # Normalize bech32 to lowercase — explorers/API return lowercase, so
+    # an uppercase BC1… entry would otherwise never match on-chain.
+    if addr[:2].lower() == "bc":
+        addr = addr.lower()
+    if addr and _btc_addr_eq(addr, treasury_address(db)):
         return {"ok": False,
                 "error": "donation address must differ from the "
                          "purchase treasury"}
@@ -273,8 +286,25 @@ def _scan_deposits_locked(db, chain):
                 continue
             key = (txid, n)
             existing = db.query_one(
-                "SELECT status FROM btc_deposits WHERE txid=? AND vout=?",
-                key)
+                "SELECT status, credit_addr FROM btc_deposits "
+                "WHERE txid=? AND vout=?", key)
+            if existing and existing["status"] == "reorg_suspect":
+                # Reconconfirmed after a reorg: the BTC is back and any
+                # payout already made stays valid — restore the terminal
+                # status. credit_addr distinguishes purchases ('credited')
+                # from donations ('donated'). The claim guard above makes
+                # re-processing impossible, so this is display-only repair.
+                if tip_h > 0 and confs >= req_confs:
+                    restore = "credited" if existing["credit_addr"] \
+                        else "donated"
+                    db.execute(
+                        "UPDATE btc_deposits SET status=? "
+                        "WHERE txid=? AND vout=? AND status='reorg_suspect'",
+                        (restore, txid, vout["n"]))
+                    admin.audit(db, "system", "btc_reorg_recovered",
+                                {"txid": txid, "vout": vout["n"],
+                                 "restored": restore})
+                continue
             if existing and existing["status"] in ("credited", "donated"):
                 # Reorg watch: if this tx's confirmations dropped below
                 # the required count AFTER we paid out, the BTC may be
@@ -483,8 +513,17 @@ def _scan_donations(db, req_confs, tip_h):
             if sat <= 0:
                 continue
             existing = db.query_one(
-                "SELECT status FROM btc_deposits WHERE txid=? AND vout=?",
-                (txid, n_vout))
+                "SELECT status, credit_addr FROM btc_deposits "
+                "WHERE txid=? AND vout=?", (txid, n_vout))
+            if existing and existing["status"] == "reorg_suspect":
+                if tip_h > 0 and confs >= req_confs:
+                    db.execute(
+                        "UPDATE btc_deposits SET status='donated' "
+                        "WHERE txid=? AND vout=? AND status='reorg_suspect'",
+                        (txid, n_vout))
+                    admin.audit(db, "system", "btc_donation_recovered",
+                                {"txid": txid, "vout": n_vout})
+                continue
             if existing and existing["status"] == "donated":
                 if tip_h > 0 and confs < req_confs:
                     db.execute(
