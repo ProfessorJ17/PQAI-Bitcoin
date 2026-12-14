@@ -210,6 +210,30 @@ def address_from_pubkey(pk: bytes) -> str:
     return config.ADDRESS_PREFIX + b58check_encode(digest)
 
 
+def normalize_vault_addresses(node):
+    """Recompute every stored 'address' from its sibling 'public_key'.
+
+    An address is a pure function of the pubkey, so any stored copy can
+    drift when the address FORMAT changes (checksum algorithm, prefix).
+    genesis_vault.json keeps address fields for convenience; this makes
+    every consumer self-healing instead of trusting the stored spelling.
+    Recurses through nested dicts/lists (admins, writers, escrow and
+    multisig member maps). Mutates and returns `node`."""
+    if isinstance(node, dict):
+        pk, addr = node.get("public_key"), node.get("address")
+        if isinstance(pk, str) and isinstance(addr, str) and pk and addr:
+            try:
+                node["address"] = address_from_pubkey(bytes.fromhex(pk))
+            except Exception:
+                pass
+        for v in node.values():
+            normalize_vault_addresses(v)
+    elif isinstance(node, list):
+        for v in node:
+            normalize_vault_addresses(v)
+    return node
+
+
 def is_address(addr: str) -> bool:
     if not isinstance(addr, str):
         return False

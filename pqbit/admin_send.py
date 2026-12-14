@@ -17,7 +17,8 @@ def vault_wallet(name: str):
     if not os.path.exists(path):
         return None
     try:
-        return json.load(open(path)).get(name)
+        return crypto.normalize_vault_addresses(
+            json.load(open(path))).get(name)
     except Exception:
         return None
 
@@ -25,7 +26,8 @@ def vault_wallet(name: str):
 def load_vault() -> dict:
     try:
         if os.path.exists(config.VAULT_PATH):
-            return json.load(open(config.VAULT_PATH))
+            return crypto.normalize_vault_addresses(
+                json.load(open(config.VAULT_PATH)))
     except Exception:
         pass
     return {}
@@ -102,7 +104,8 @@ def ensure_node_wallet() -> dict:
     try:
         vault = {}
         if os.path.exists(config.VAULT_PATH):
-            vault = json.load(open(config.VAULT_PATH))
+            vault = crypto.normalize_vault_addresses(
+                json.load(open(config.VAULT_PATH)))
         vault["Node"] = w
         tmp = config.VAULT_PATH + ".tmp"
         with open(tmp, "w") as f:

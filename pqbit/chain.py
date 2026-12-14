@@ -85,7 +85,8 @@ class Chain:
             vault = {}
             if os.path.exists(config.VAULT_PATH):
                 try:
-                    vault = json.load(open(config.VAULT_PATH))
+                    vault = crypto.normalize_vault_addresses(
+                        json.load(open(config.VAULT_PATH)))
                 except Exception:
                     vault = {}
             # FAIR_LAUNCH: every coin enters via block rewards only —

@@ -13,5 +13,5 @@ if exist pqbit_node.env (
 )
 REM pythonw has no console — wrap in cmd /c so the watchdog's own
 REM stdout/stderr land in data\logs\watchdog_run.log instead of void.
-start "PQB-Node" /min cmd /c "pythonw pqbit_watchdog.py --miner PQBG9bxrdcnqbUTVTfsxqyhTpJFpD1P6UhMA --threads 1 1>>data\logs\watchdog_run.log 2>&1"
+start "PQB-Node" /min cmd /c "pythonw pqbit_watchdog.py --miner PQBG9bxrdcnqbUTVTfsxqyhTpJFpD1J4NgEc --threads 1 1>>data\logs\watchdog_run.log 2>&1"
 echo PQB watchdog launched (minimized window). Check data\*.pid for PIDs.

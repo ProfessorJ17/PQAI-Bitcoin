@@ -48,10 +48,10 @@ class QCoinApp {
         
         // PQ-Bitcoin genesis wallets (real on-chain addresses)
         this.premine_wallets = {
-            QATOSHI: "PQBJD2GXGp5DwLSj17rzvXvrXEMUs8TfPvjf",
-            Treasury: "PQBAL4UWGpgyNuUdeHpJHULEVeCwuwUv1nDt",
-            Pool: "PQB35MBpSytSrL8ufbznr5R2fK2KSqodGmrJ",
-            Creator: "PQB67dEAJxrLeVufLhm8SX2nSWGfHncstwWf"
+            QATOSHI: "PQBJD2GXGp5DwLSj17rzvXvrXEMUs8TK7seS",
+            Treasury: "PQBAL4UWGpgyNuUdeHpJHULEVeCwuwSgJGHc",
+            Pool: "PQB35MBpSytSrL8ufbznr5R2fK2KSqrXci6Z",
+            Creator: "PQB67dEAJxrLeVufLhm8SX2nSWGfHngKjKHE"
         };
 
         this.setupEventListeners();
