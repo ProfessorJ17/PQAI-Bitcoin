@@ -258,6 +258,8 @@ python pqbit_node.py --watch --miner PQB...   # run under watchdog
 # follower:  PQBIT_ROLE=follower PQBIT_PEERS=https://pqb.caimeo-ai.online
 # mesh:      PQBIT_MESH=1 PQBIT_PEERS=... PQBIT_NODE_ID=PQB-<unique>
 #            PQBIT_MESH_SECRET=<shared>   # authenticates share/tx relay (required for mesh)
+#            NOTE: mesh peers must run the same release — the relay MAC is
+#            versioned ("relay":2) and a mixed-version mesh rejects relays
 #            PQBIT_WRITER_PUBKEYS=<csv>    # authorized block-producer keys
 #            PQBIT_WRITER_THRESHOLD=2     # distinct sigs per block
 ```

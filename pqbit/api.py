@@ -711,7 +711,7 @@ def _relay_mac(miner: str, nonce: int) -> str:
     """HMAC proving a share arrived via a mesh peer (not a client
     forging '_relay' to dodge the per-IP miner cap)."""
     return hmac.new(config.MESH_SECRET.encode(),
-                    crypto.canonical({"relay": 1, "m": miner,
+                    crypto.canonical({"relay": 2, "m": miner,
                                       "n": int(nonce)}),
                     hashlib.sha3_256).hexdigest()
 

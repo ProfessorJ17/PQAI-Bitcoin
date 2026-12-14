@@ -28,7 +28,26 @@ function _wallets() {
 }
 function _saveWallets(w) { localStorage.setItem(WALLETS_KEY, JSON.stringify(w)); }
 
+// Re-key stored wallet records when the address FORMAT changes (the
+// checksum algorithm is part of every address). publicKey is stored
+// plaintext, so the new spelling is derivable without the passphrase.
+// Idempotent — records already in the current format are untouched.
+function migrateWalletAddresses() {
+    if (!window.PQCrypto) return false;
+    const wallets = _wallets();
+    let changed = false;
+    for (const [addr, rec] of Object.entries(wallets)) {
+        if (!rec || !rec.publicKey) continue;
+        let neo = null;
+        try { neo = PQCrypto.addressFromPubkey(rec.publicKey); } catch (e) {}
+        if (neo && neo !== addr) { wallets[neo] = rec; delete wallets[addr]; changed = true; }
+    }
+    if (changed) _saveWallets(wallets);
+    return changed;
+}
+
 function initializeWalletListeners(app) {
+    migrateWalletAddresses();
     const generateWalletBtn = document.getElementById('generateWalletBtn');
     const walletForm = document.getElementById('walletGenerationForm');
     const suggestBtn = document.getElementById('suggestPassphraseBtn');
