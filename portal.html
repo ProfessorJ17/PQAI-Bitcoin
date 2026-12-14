@@ -2136,7 +2136,7 @@ async function renderMsig(){
   }));
   box.querySelectorAll('.msig-export').forEach(b=>b.addEventListener('click',()=>msigExport(b.dataset.v)));
   box.querySelectorAll('.msig-del').forEach(b=>b.addEventListener('click',()=>{
-    if(confirm('Remove this vault from this device? Member keys remain in wallet key storage; on-chain funds are unaffected.')){
+    if(confirm('Remove this vault from this device? The vault record (member pubkeys + threshold) is deleted — only remove it if the balance is zero, or funds become unspendable. Member seeds remain in wallet key storage.')){
       msigDelete(b.dataset.v).then(renderMsig);
     }
   }));
@@ -2153,8 +2153,15 @@ async function refreshMsigBalances(){
       const b=await pubGet('/wallet/'+v.address+'/balance');
       const el=document.getElementById('msigBal-'+v.address.slice(-6));
       if(el&&b&&b.ok!==false&&b.PQB)el.textContent=unitsToCoin(String(b.PQB.raw||0),4)+' PQB';
-      if(b&&b.ok!==false&&b.PQB&&b.RHD)
+      if(b&&b.ok!==false&&b.PQB&&b.RHD){
         state.msigTotals[v.address]={PQB:b.PQB.coin||'0',RHD:b.RHD.coin||'0'};
+        // Never allow removing a funded vault — the member-key mapping is
+        // deleted with it and any balance becomes unspendable.
+        let funded=false;
+        try{funded=(BigInt(b.PQB.raw||0)>0n)||(BigInt(b.RHD.raw||0)>0n);}catch(e){}
+        const del=document.querySelector('.msig-del[data-v="'+v.address+'"]');
+        if(del){del.disabled=funded;del.title=funded?'Vault holds a balance — send funds out first, or they become unspendable':'';del.style.opacity=funded?'0.4':'';}
+      }
     }catch(e){}
   }
   renderKpis();
