@@ -63,7 +63,8 @@ No elliptic curves. No RSA. No classical fallback — the money path doesn't dep
   - *Seed wallets* (24-word BIP39 mnemonic, `pqbit/hd.py`) — seed stays on device; signing happens **client-side in WASM** (`mldsa.mjs`, FIPS 204 ML-DSA)
   - *Legacy wallets* — expanded secret key stored AES-256-GCM encrypted (PBKDF2, 250k iterations) in `localStorage`; signing is server-assisted via `/wallet/sign` over TLS (chain still verifies everything — a hostile signer can only produce invalid txs)
 - **ML-KEM-768** wraps wallet secrets for backup/encryption (`/wallet/kem_key`)
-- **Multisig vaults** — M-of-N (2–15 pubkeys, threshold ≤ N) registered on-chain via `/multisig/register`; spends need `threshold` valid member sigs delivered as `cosigners[]` on each input. Fully client-side in the portal.
+- **Multisig vaults** — M-of-N (2–15 pubkeys on-chain via API, 2–5 in the portal UI, threshold ≤ N) registered on-chain via `/multisig/register`; spends need `threshold` valid member sigs delivered as `cosigners[]` on each input. Fully client-side in the portal. Funded vaults can't be removed from the device UI (would orphan the balance).
+- **Device vault** — all wallet + vault keys are stored as one AES-256-GCM envelope (`pqb_portal_vault`, PBKDF2-SHA512) unlocked by a device passphrase. Optional "remember this device" stores the AES key in IndexedDB as a **non-extractable CryptoKey** — JS can decrypt but can never read the raw key bytes; "Forget this device" revokes it.
 - Address→UID binding requires a **proof-of-ownership signature** (`pqbit-register:<address>`) — no squatting
 
 ---
@@ -88,6 +89,7 @@ Users can sell PQB or RHD to each other directly in the portal:
   - *Memo mode:* `OP_RETURN pqbc:<your-PQB-address>`
   - *Intent mode (memo-less):* `POST /btc/intent {satoshis}` registers an exact-amount match for your wallet; deposits get a random +1..997 sat dust offset so amounts can't be sniped
   - Credited after `BTC_CONFIRMATIONS_REQUIRED` (2) confirmations at the oracle rate — BTC/USD is a **median of 6 sources** (CoinGecko, mempool.space, Kraken, CoinCap, Blockchain.info, CoinPaprika) with 8% outlier rejection and last-good fallback, so no single compromised feed can move the rate
+- **BTC donations** — a *separate* BTC address (`btc_donation` setting / `PQB_BTC_DONATION` env, admin-set via `POST /admin/btc_donation`; must differ from the purchase treasury). The donation scanner records every confirmed output as `donated` — no PQB payout, reorg-watched. Public totals at `GET /btc/donation`; shown in the portal's "Support the Network" card.
 
 ---
 
@@ -120,7 +122,7 @@ pqbit/
 ├── compat.py         # legacy-shape endpoints backed by real chain data
 ├── redeem.py         # RHD burn → credit / on-chain payout (CAS + burn verify)
 ├── stripe_pay.py     # Stripe checkout + webhook (rhd / pqb / marketplace_buy)
-├── btc_rails.py      # BTC deposits → PQB (memo + intent matching), median-of-N oracle
+├── btc_rails.py      # BTC deposits → PQB (memo + intent matching), BTC donation watcher, median-of-N oracle
 ├── admin.py          # params whitelist, freeze set, metrics, audit log, admin M-of-N
 ├── admin_send.py     # genesis-vault signed sends (Treasury payouts, writers), vault multisig
 ├── hd.py             # BIP39 → PBKDF2 → ML-DSA HD derivation (DRBG-serialized)
@@ -171,6 +173,7 @@ install-pqb-tunnel.bat# Cloudflare Tunnel service installer (Windows)
 | GET | `/market/stats` | Platform volume, tax revenue, open count |
 | GET | `/market/price` | Bonding-curve + VWAP market price |
 | GET | `/btc/deposit` | Treasury address + memo format |
+| GET | `/btc/donation` | Donation address + confirmed totals |
 | GET | `/audit` | **Public** admin audit log (rate-limited, read-only) |
 | GET | `/p2p/state` | Node ID, peers, writer lease, writer-key proofs |
 | GET | `/p2p/verify` | Conservation audit across mesh |
@@ -222,6 +225,7 @@ install-pqb-tunnel.bat# Cloudflare Tunnel service installer (Windows)
 | GET | `/admin/audit` | Admin action log (also public at `/audit`) |
 | POST | `/admin/freeze` | Freeze/unfreeze an address — M-of-N |
 | POST | `/admin/btc_treasury` | Set BTC deposit treasury address — M-of-N |
+| POST | `/admin/btc_donation` | Set BTC donation address — M-of-N |
 | POST | `/admin/send` | Signed send from a genesis wallet — M-of-N; vault wallets registered as multisig require both keys on-chain |
 | POST | `/admin/payout` | Legacy alias of `/admin/send` — M-of-N |
 | POST | `/admin/vault_multisig` | Convert Treasury/Pool/etc. to 2-of-2 spend in place — M-of-N |
