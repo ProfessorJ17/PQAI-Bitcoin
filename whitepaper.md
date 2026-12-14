@@ -18,22 +18,22 @@ Shor's algorithm breaks elliptic-curve discrete logarithm (ECDLP) in polynomial 
 
 Hal Finney raised this risk on the bitcoin-dev mailing list in 2011. As of 2026 the migration is still incomplete in all major chains.
 
-### 1.2 Why hybrids are insufficient — and where ~99% of "post-quantum" projects fail
+### 1.2 Why hybrids are insufficient — and where most "post-quantum" projects fail
 
-Most "post-quantum" cryptocurrency proposals are ECDSA + a PQ scheme in parallel. If the classical component breaks, the hybrid provides no protection — the attacker forges the ECDSA component and the PQ component is irrelevant. PQB uses **no classical cryptography in the money path** — not even as a fallback.
+Most "post-quantum" cryptocurrency proposals are ECDSA + a PQ scheme in parallel. If the classical component breaks, the hybrid provides no protection — the attacker forges the classical leg and the PQ component is irrelevant. PQB uses **no classical cryptography in the money path** — not even as a fallback.
 
-The failure modes are specific, and nearly every project commits at least one:
+The failure is never "they used the wrong primitive." It is always the same shape: a classical primitive survives *somewhere* — in the signature scheme, the hash layer, the session tokens, or the custody path — and that residue is the attack surface. The instances are concrete:
 
-| Failure mode | What it looks like | PQB |
+| Failure mode | Mechanism | Where it hides |
 |---|---|---|
-| **Signature hybrid** | ECDSA *and* ML-DSA required per input — forge the weak leg | ❌ no classical signature exists to forge |
-| **PQ signatures, classical leftovers** | ML-DSA txs but SHA-256d addresses, HASH160, RIPEMD, ECDH key exchange | ❌ every hash is SHA3-256/512 — including address payload *and* checksum |
-| **Classical MACs/KDFs in auth** | PQ ledger but HMAC-SHA256 sessions, SHA-256 key derivation | ❌ HMAC-SHA3-256 sessions, SHA3 KDFs |
-| **Server-side keys** | "PQ chain" but wallets/custody held by the operator | ❌ client-side WASM ML-DSA; non-extractable device vault |
-| **Un-upgradable crypto** | Primitive change = contentious hard fork, or never | ❌ `sigset` tags + append-only `verify_all` + admin M-of-N rotation (§2.4) |
-| **Multisig that's actually ECDSA** | Threshold sigs on secp256k1 | ❌ M-of-N ML-DSA vaults, escrow included |
+| **Signature hybrid** | Every input requires a classical leg *and* a PQ leg; forging the classical leg satisfies the check | Dual-signature inputs pairing lattice sigs with ECDSA — the shape every hybrid proposal to date uses |
+| **PQ signatures, classical hash layer** | Signatures are PQ but address derivation, checksums, or commitment hashes still run SHA-256d/SHA-256 | Bitcoin's own HASH160+SHA256d encoding; any chain that inherits its address or merkle format |
+| **Classical MACs in the auth path** | Ledger is PQ but session tokens, API auth, or relay proofs use HMAC-SHA256 | Bearer-token sessions protecting an otherwise-PQ API |
+| **Server-side custody** | "PQ chain" where keys are generated or held by the operator | Hosted-wallet designs where the PQ signature is produced server-side |
+| **Un-upgradable crypto** | Primitive or address format is consensus-hardcoded | Any chain whose sig scheme change requires a contentious fork — or never happens |
+| **Classical multisig** | Threshold signatures built on secp256k1 | Every pre-PQ multisig/vault design |
 
-Even projects that genuinely ship PQ signatures almost always stop there — the address layer, session tokens, backup encryption, and admin tooling remain classical. PQB audited *every* layer (§2.5).
+The map, in one line: **each row is a place classical crypto can hide → §2.5 is the inventory showing none exist in PQB → `/crypto/capabilities` and `/p2p/verify` let a stranger check the claim without trusting this document.**
 
 ### 1.3 Layer comparison
 
@@ -115,6 +115,12 @@ There is **no automatic detection or adoption at the consensus layer**: the `SIG
 - **WebCrypto PBKDF2 (SHA-256/SHA-512)**: the browser crypto API exposes no SHA-3; these are symmetric key-stretching functions for local at-rest encryption, where Grover's quadratic speedup still leaves ~128-bit+ security.
 
 A grep for `secp256k1`, `ECDSA`, `RSA`, `Ed25519`, or `Curve25519` across first-party Python, JavaScript, and HTML returns **zero hits** — the only classical primitives left in the repository are inside vendored third-party libraries that are never invoked, and the documented BTC-rail exception.
+
+**How a stranger checks this without trusting the document:**
+
+- **The registries are the boundary.** Every signable/encapsulatable primitive enters through `SIGSETS`/`KEMSETS` in `pqbit/crypto.py` — four entries total, all NIST PQ. A classical scheme cannot be invoked without appearing in those registries, which change only via reviewed release (§2.4).
+- **Where residue would surface.** If any classical primitive remained, it would have to live in one of: the checksum (`crypto._checksum` — now double-SHA3-256), session/mesh MACs (`auth.py`, `api.py` — HMAC-SHA3-256), address derivation (`crypto.address_from_pubkey`/`address_from_pubkeys`), or the JS mirrors (`portal.html`, `newbitcoin/pqcrypto.js`). All are listed above and all are SHA3.
+- **Live endpoints.** `GET /crypto/capabilities` publishes the live `SIGSETS`/`KEMSETS` registries and `preferred_sigset`; `GET /p2p/verify` recomputes every block hash, prev-hash linkage, and supply conservation from genesis to tip. If someone believes they have found classical residue, these settle it in under a minute.
 
 ---
 
@@ -456,31 +462,23 @@ Production runs on a Windows node exposed via **Cloudflare Tunnel** (`cloudflare
 
 ---
 
-## 12. Structural superiority — ten advantages already in production
+## 12. Three structural properties
 
-These are not roadmap items. Each is live in the codebase today, and each addresses a problem the broader industry has not seriously begun to solve — most chains will need **decades** (or a controversial fork) to reach comparable posture.
+Three claims, each checkable against the running system. Everything else in Appendix C is a consequence of these.
 
-1. **Zero classical residue — not even a fallback.** Every signature, hash, MAC, KEM, and address checksum in the money path is NIST post-quantum or symmetric-safe (§2.5). The dominant "post-quantum chain" design — a classical scheme running in parallel "just in case" — provides *zero* additional safety: the weak leg is the attack surface. PQB deleted it entirely, including the sync-SHA-256 implementations in both web clients.
+### 12.1 Zero classical residue — verified, not asserted
 
-2. **Crypto-agility without forks.** `sigset` tags on every signature + append-only `verify_all` + admin-M-of-N rotation means a future primitive (ML-DSA parameter updates, a NIST alternate, a hash transition) deploys as software + quorum sign-off — history never invalidates, wallets never break. Chains without this face an ECDSA→PQ migration fight that has no precedent for succeeding.
+Every signature, hash, MAC, KEM, and address checksum in the money path is NIST post-quantum or symmetric-safe — and there is **no classical fallback leg**. The dominant "post-quantum chain" design runs a classical scheme in parallel "just in case"; that leg *is* the attack surface, so it provides negative safety. PQB removed it everywhere, including the sync-SHA-256 implementations in both web clients (§2.5 has the complete inventory and the endpoints to check it).
 
-3. **Upgrades that cannot orphan funds.** Canonical serialization is byte-identical Python↔JS, and the v2.0 address-format migration recomputes stored addresses from pubkeys, re-keys local records, and re-registers multisig scripts automatically. Format changes propagate to users without manual key surgery — the property every other chain lacks when it *does* eventually change address formats.
+### 12.2 Crypto-agility without forks
 
-4. **Client-side post-quantum custody.** ML-DSA signing runs in browser WASM; seeds never leave the device; the vault key is a non-extractable AES-GCM CryptoKey in IndexedDB. There is no "PQ ledger with server-held keys" gap — the cryptography and the custody are both PQ.
+Every signature carries a `sigset` tag; `verify_all` is append-only; `preferred_sigset` rotates by admin M-of-N (§2.4). When the PQ landscape shifts — a parameter update, a NIST alternate, a hash transition — the network adopts it as a software release plus quorum sign-off. History never invalidates, wallets never break, and no user funds depend on any single primitive remaining unbroken forever. This is the property that determines whether "post-quantum" survives contact with the next decade, and it is the migration every other chain would need a contentious fork to attempt.
 
-5. **Native PQ multisig.** M-of-N threshold ML-DSA vaults are first-class: deterministic addresses, on-chain script registry, escrow settlement. Multisig on most chains is an afterthought; PQ multisig barely exists anywhere.
+### 12.3 Client-side post-quantum custody
 
-6. **Key-session auth independent of identity providers.** `PQK1.*` challenge–response sessions are HMAC-SHA3-256 over ML-DSA signatures — users can authenticate and transact with zero third-party identity dependency. Firebase is optional plumbing.
+ML-DSA keys are generated, stored, and used entirely in browser WASM — seeds never leave the device, the vault key is a non-extractable CryptoKey, and the v2.0 address migration re-keys stored records and re-registers multisig scripts automatically. There is no "PQ ledger with server-held keys" gap: the cryptography *and* the custody are both post-quantum, and format upgrades cannot orphan user funds.
 
-7. **Governance that is itself post-quantum.** Admin mutations require Firebase identity **plus** ≥2 distinct ML-DSA-87-class signatures from genesis-registered keys plus a single-use nonce, with every action in a public audit log. The attack surface for "compromise the admins" is PQ end-to-end.
-
-8. **Settlement and escrow atomicity.** Payouts, supply counters, and epoch cursors commit in one transaction; marketplace escrow sits in 2-of-2 ML-DSA multisig; payment paths claim-then-verify before retry. Crash windows that have burned other chains simply do not exist here.
-
-9. **Light-client verification in PQ.** SPV clients verify header linkage, producer ML-DSA signatures, and merkle inclusion entirely in-browser — trust-minimized access without trusting the node, using only PQ primitives.
-
-10. **Honest, bounded security claims.** §1.4's PQAI posture: conservative NIST primitives only, deterministic signatures (no nonce reuse), malleability-proof txids, chain-bound replay protection, hard field bounds, and public self-audit history. No "quantum-proof forever" marketing — the design assumes primitives can weaken and builds the rotation path *now* rather than promising impossibility.
-
-**On longevity:** NIST's PQ primitives were selected for multi-decade relevance, and PQB's crypto-agility means the system does not bet the ledger on any single primitive staying unbroken forever — rotation is a quorum operation, not a fork. That is the realistic version of "future-proof": not a claim that mathematics cannot change, but a protocol that survives it without breaking user funds.
+**On longevity:** not a separate claim — it is what §12.2 buys. Rotation is a quorum operation, so the protocol does not bet the ledger on any single primitive staying unbroken; that is the honest version of future-proofing.
 
 ---
 
@@ -491,6 +489,23 @@ See [README.md](./README.md#api-endpoints-base-apipqbit) for the full endpoint t
 ## Appendix B — Running a node
 
 See [deploy/README.md](./deploy/README.md) for the GCP VM runbook.
+
+---
+
+## Appendix C — Structural comparison
+
+The remaining production properties, stated as checkable facts rather than claims. "Typical PQ proposal" describes the common pattern, not any specific project.
+
+| Property | PQB (live) | Typical PQ proposal |
+|---|---|---|
+| Multisig | M-of-N ML-DSA vaults, deterministic addresses, on-chain registry; escrow is 2-of-2 | Rare or absent; where present, often classical-curve threshold schemes |
+| Session auth | `PQK1.*` HMAC-SHA3-256 challenge–response over ML-DSA — no identity-provider dependency | API keys or JWTs; identity-provider dependent |
+| Admin authorization | Firebase identity **+** ≥2 distinct ML-DSA signatures **+** single-use nonce; public audit log | Single-key admin, or multisig on a classical curve |
+| Settlement | Payouts + supply + epoch cursor in one SQLite transaction; claim-then-verify payment paths | Best-effort bookkeeping with crash windows |
+| Marketplace escrow | Funds locked in 2-of-2 ML-DSA multisig until settlement | Custodial, or ECDSA multisig |
+| Light clients | In-browser SPV: header linkage, producer ML-DSA sigs, merkle inclusion — no trusted node | Trust-the-node APIs |
+| Upgrade posture | Crypto rotation via quorum (§12.2); address-format migration self-heals client records | Hard fork required, or format frozen forever |
+| Claims discipline | §1.4 PQAI posture; public self-audit history; documented exceptions | "Quantum-proof" marketing without an inventory |
 
 ---
 
