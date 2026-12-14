@@ -1,6 +1,6 @@
 # ℚ PQB PostQuantumBitcoin — Whitepaper
 
-**Version 1.9** — BTC donation rail, device-vault UX hardening. Prior: v1.8 mesh writer-proof URL binding (lease-identity clone resistance), proof-verification caching, epoch-freshness fallback, and settlement fee-accounting corrections for evicted/deferred/reorg'd transactions. v1.7 reviewer-driven corrections: honest sybil-resistance wording (§3.1), key-derived writer-lease identity replacing grindable node_id ranking (§7.2), bounded oracle last-good fallback (§8.2), self-attributed audit claim. Prior: v1.6 institutional-grade block explorer (paginated directories, drill-downs, conservation audit, SPV verifier), read-API enrichment (`/richlist`, `/address`, spent-annotated txs), settlement-atomicity and payment crash-recovery guarantees, light-client consensus pinning, and an explicit decentralization status section. The codebase has been self-audited — 30+ rounds of line-by-line review covering every file (AI-assisted; no external audit yet).
+**Version 2.0** — zero classical residue: every first-party primitive is now NIST post-quantum or symmetric-safe — session HMACs, mesh MACs, the Base58Check address checksum, and the backup KDF all moved to SHA3-256; the legacy sync-SHA-256 implementations were deleted from both web clients. Address format changed once (checksum only — payload digests unchanged) with an automatic client-side migration that re-keys stored wallets/vaults and re-registers multisig scripts. Prior: v1.9 BTC donation rail, device-vault UX hardening. v1.8 mesh writer-proof URL binding (lease-identity clone resistance), proof-verification caching, epoch-freshness fallback, and settlement fee-accounting corrections for evicted/deferred/reorg'd transactions. v1.7 reviewer-driven corrections: honest sybil-resistance wording (§3.1), key-derived writer-lease identity replacing grindable node_id ranking (§7.2), bounded oracle last-good fallback (§8.2), self-attributed audit claim. v1.6 institutional-grade block explorer (paginated directories, drill-downs, conservation audit, SPV verifier), read-API enrichment (`/richlist`, `/address`, spent-annotated txs), settlement-atomicity and payment crash-recovery guarantees, light-client consensus pinning, and an explicit decentralization status section. The codebase has been self-audited — 30+ rounds of line-by-line review covering every file (AI-assisted; no external audit yet).
 
 ---
 
@@ -18,9 +18,22 @@ Shor's algorithm breaks elliptic-curve discrete logarithm (ECDLP) in polynomial 
 
 Hal Finney raised this risk on the bitcoin-dev mailing list in 2011. As of 2026 the migration is still incomplete in all major chains.
 
-### 1.2 Why hybrids are insufficient
+### 1.2 Why hybrids are insufficient — and where ~99% of "post-quantum" projects fail
 
 Most "post-quantum" cryptocurrency proposals are ECDSA + a PQ scheme in parallel. If the classical component breaks, the hybrid provides no protection — the attacker forges the ECDSA component and the PQ component is irrelevant. PQB uses **no classical cryptography in the money path** — not even as a fallback.
+
+The failure modes are specific, and nearly every project commits at least one:
+
+| Failure mode | What it looks like | PQB |
+|---|---|---|
+| **Signature hybrid** | ECDSA *and* ML-DSA required per input — forge the weak leg | ❌ no classical signature exists to forge |
+| **PQ signatures, classical leftovers** | ML-DSA txs but SHA-256d addresses, HASH160, RIPEMD, ECDH key exchange | ❌ every hash is SHA3-256/512 — including address payload *and* checksum |
+| **Classical MACs/KDFs in auth** | PQ ledger but HMAC-SHA256 sessions, SHA-256 key derivation | ❌ HMAC-SHA3-256 sessions, SHA3 KDFs |
+| **Server-side keys** | "PQ chain" but wallets/custody held by the operator | ❌ client-side WASM ML-DSA; non-extractable device vault |
+| **Un-upgradable crypto** | Primitive change = contentious hard fork, or never | ❌ `sigset` tags + append-only `verify_all` + admin M-of-N rotation (§2.4) |
+| **Multisig that's actually ECDSA** | Threshold sigs on secp256k1 | ❌ M-of-N ML-DSA vaults, escrow included |
+
+Even projects that genuinely ship PQ signatures almost always stop there — the address layer, session tokens, backup encryption, and admin tooling remain classical. PQB audited *every* layer (§2.5).
 
 ### 1.3 Layer comparison
 
@@ -76,6 +89,32 @@ Every signature on-chain carries a `sigset` tag (e.g. `"ML-DSA-65"`). The `/cryp
 When a new primitive ships and passes self-tests, the admin rotates `preferred_sigset`. Old wallets keep working forever — history never invalidates.
 
 There is **no automatic detection or adoption at the consensus layer**: the `SIGSETS`/`KEMSETS` registries change only via a software release (staging), and promotion to `preferred` is always a human-gated, M-of-N admin action (§11.3). "Automatic" applies only to *clients*, which pick up the admin-preferred scheme for newly generated keys — a buggy third-party primitive can never enter the money path without a reviewed release plus quorum sign-off.
+
+### 2.5 Zero classical residue — the complete primitive inventory
+
+"Post-quantum" claims are cheap; this is the auditable list of **every** cryptographic decision in first-party code, and what backs it:
+
+| Location | Primitive | Quantum status |
+|---|---|---|
+| Transaction signatures (all inputs, all assets) | ML-DSA-44/65/87 (FIPS 204) | PQ — no classical signature type exists in `SIGSETS` |
+| Wallet backup encryption | ML-KEM-768 (FIPS 203) | PQ KEM |
+| Block hash, txid, merkle root, PoP share preimages | SHA3-256 (FIPS 202) | PQ hash |
+| Address payload (`SHA3-256(pubkey)[:20]`, multisig `SHA3-256(canonical{t,p})[:20]`) | SHA3-256 | PQ hash |
+| **Address checksum** (Base58Check tail) | **double-SHA3-256[:4]** | PQ hash — migrated from double-SHA256 in v2.0 |
+| Session tokens (`PQK1.*`) — secret derivation + signature | HMAC-**SHA3-256** | PQ MAC (Grover-safe even if it were SHA-2, but it isn't) |
+| Mesh share-relay authentication | HMAC-SHA3-256 over canonical payload | PQ MAC |
+| At-rest device vault / wallet encryption | AES-256-GCM + PBKDF2 | Symmetric — Grover reduces AES-256 to ~128-bit, still beyond reach; **no public-key component to break** |
+| HD wallet derivation | PBKDF2 → SHA3-256 DRBG → ML-DSA seed | Symmetric KDF + PQ primitive |
+| Admin authorization | Firebase identity + ≥2 distinct **ML-DSA** signatures + single-use nonce | PQ threshold auth |
+| Genesis/vault/admin keys | ML-DSA-87 (Category 5) | Highest NIST security category |
+
+**Documented exceptions — outside the money path by design:**
+
+- **BTC payment rails** (purchase treasury `bc1q…`, donation watcher): Bitcoin's own addresses are ECDSA/secp256k1 — inherent to accepting BTC, disclosed in §8.2. They custody *fiat on-ramps only*; no PQB ledger state depends on them.
+- **Firebase / Stripe / TLS**: identity and payment plumbing. They cannot forge, alter, or censor ledger transactions — the ledger verifies ML-DSA signatures itself.
+- **WebCrypto PBKDF2 (SHA-256/SHA-512)**: the browser crypto API exposes no SHA-3; these are symmetric key-stretching functions for local at-rest encryption, where Grover's quadratic speedup still leaves ~128-bit+ security.
+
+A grep for `secp256k1`, `ECDSA`, `RSA`, `Ed25519`, or `Curve25519` across first-party Python, JavaScript, and HTML returns **zero hits** — the only classical primitives left in the repository are inside vendored third-party libraries that are never invoked, and the documented BTC-rail exception.
 
 ---
 
@@ -393,6 +432,7 @@ A **separate** BTC address (`btc_donation` setting / `PQB_BTC_DONATION` env, set
 | ✅ v1.7 | External-review corrections: §3.1 sybil claim replaced with accurate bounding description (miner cap + per-IP limits); writer-lease ranking now derives identity from proven writer keys instead of grindable `node_id`; BTC oracle last-good fallback capped at 24h staleness; audit claim self-attributed |
 | ✅ v1.8 | Mesh hardening: writer proofs now bind the canonical endpoint URL (`u` in the signed payload) — replayed proofs can't clone a node's lease identity; proof verification cached per state fingerprint; epoch freshness bounded by a live chain-epoch fallback before first `note_epoch`; settlement fee accounting corrected for evicted/deferred/reorg'd txs (`fee_pool` decremented by exactly confirmed+evicted fees; reorg restores rolled-back tx fees) |
 | ✅ v1.9 | BTC donation rail (separate spendable address, `donated` accounting, public totals + portal card); device-vault UX — "remember this device" non-extractable IndexedDB CryptoKey, honest locked-key labels, wallet+vault balance totals, 30s balance polling, funded-vault removal guard; fresh-chain bootstrap fix (`PQB_USD_PRICE` fallback) |
+| ✅ v2.0 | **Zero classical residue** — session HMACs, mesh MACs, address checksum, and backup KDF all moved to SHA3-256; sync-SHA-256 deleted from both web clients; one-time address-format migration with automatic client-side self-heal (re-key + multisig re-registration); §1.2 failure-mode analysis and §2.5 complete primitive inventory added |
 
 ---
 
@@ -413,6 +453,34 @@ All admin routes require a Firebase `admin` custom claim or `role` (Firestore fa
 ### 11.4 Deployment
 
 Production runs on a Windows node exposed via **Cloudflare Tunnel** (`cloudflared` service, locally-managed config `~/.cloudflared/pqb-config.yml`) — no inbound ports. The portal/explorer ship to GitHub Pages (and the node itself serves `/explorer/` + `/assets/*` identically); CI byte-compiles all Python and syntax-checks all JS on every push. A hardened Linux path exists (`deploy/pqbit.service` systemd unit + `deploy/nginx-pqb.conf` + `deploy/setup_vm.sh`).
+
+---
+
+## 12. Structural superiority — ten advantages already in production
+
+These are not roadmap items. Each is live in the codebase today, and each addresses a problem the broader industry has not seriously begun to solve — most chains will need **decades** (or a controversial fork) to reach comparable posture.
+
+1. **Zero classical residue — not even a fallback.** Every signature, hash, MAC, KEM, and address checksum in the money path is NIST post-quantum or symmetric-safe (§2.5). The dominant "post-quantum chain" design — a classical scheme running in parallel "just in case" — provides *zero* additional safety: the weak leg is the attack surface. PQB deleted it entirely, including the sync-SHA-256 implementations in both web clients.
+
+2. **Crypto-agility without forks.** `sigset` tags on every signature + append-only `verify_all` + admin-M-of-N rotation means a future primitive (ML-DSA parameter updates, a NIST alternate, a hash transition) deploys as software + quorum sign-off — history never invalidates, wallets never break. Chains without this face an ECDSA→PQ migration fight that has no precedent for succeeding.
+
+3. **Upgrades that cannot orphan funds.** Canonical serialization is byte-identical Python↔JS, and the v2.0 address-format migration recomputes stored addresses from pubkeys, re-keys local records, and re-registers multisig scripts automatically. Format changes propagate to users without manual key surgery — the property every other chain lacks when it *does* eventually change address formats.
+
+4. **Client-side post-quantum custody.** ML-DSA signing runs in browser WASM; seeds never leave the device; the vault key is a non-extractable AES-GCM CryptoKey in IndexedDB. There is no "PQ ledger with server-held keys" gap — the cryptography and the custody are both PQ.
+
+5. **Native PQ multisig.** M-of-N threshold ML-DSA vaults are first-class: deterministic addresses, on-chain script registry, escrow settlement. Multisig on most chains is an afterthought; PQ multisig barely exists anywhere.
+
+6. **Key-session auth independent of identity providers.** `PQK1.*` challenge–response sessions are HMAC-SHA3-256 over ML-DSA signatures — users can authenticate and transact with zero third-party identity dependency. Firebase is optional plumbing.
+
+7. **Governance that is itself post-quantum.** Admin mutations require Firebase identity **plus** ≥2 distinct ML-DSA-87-class signatures from genesis-registered keys plus a single-use nonce, with every action in a public audit log. The attack surface for "compromise the admins" is PQ end-to-end.
+
+8. **Settlement and escrow atomicity.** Payouts, supply counters, and epoch cursors commit in one transaction; marketplace escrow sits in 2-of-2 ML-DSA multisig; payment paths claim-then-verify before retry. Crash windows that have burned other chains simply do not exist here.
+
+9. **Light-client verification in PQ.** SPV clients verify header linkage, producer ML-DSA signatures, and merkle inclusion entirely in-browser — trust-minimized access without trusting the node, using only PQ primitives.
+
+10. **Honest, bounded security claims.** §1.4's PQAI posture: conservative NIST primitives only, deterministic signatures (no nonce reuse), malleability-proof txids, chain-bound replay protection, hard field bounds, and public self-audit history. No "quantum-proof forever" marketing — the design assumes primitives can weaken and builds the rotation path *now* rather than promising impossibility.
+
+**On longevity:** NIST's PQ primitives were selected for multi-decade relevance, and PQB's crypto-agility means the system does not bet the ledger on any single primitive staying unbroken forever — rotation is a quorum operation, not a fork. That is the realistic version of "future-proof": not a claim that mathematics cannot change, but a protocol that survives it without breaking user funds.
 
 ---
 

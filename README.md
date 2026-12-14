@@ -18,10 +18,12 @@ PQB (PostQuantumBitcoin) is a standalone cryptocurrency built on NIST-standardiz
 |---|---|---|
 | Transaction signatures | **ML-DSA-44 / 65 / 87** | FIPS 204 |
 | Key encapsulation (wallet backup) | **ML-KEM-768** | FIPS 203 |
-| All hashing | **SHA3-256 / SHA3-512** | FIPS 202 |
-| Address encoding | Base58Check over SHA3-256 | — |
+| All hashing — incl. address checksum | **SHA3-256 / SHA3-512** (double-SHA3-256 for Base58Check) | FIPS 202 |
+| Session + mesh MACs | **HMAC-SHA3-256** | — |
 
-No elliptic curves. No RSA. No classical fallback — the money path doesn't depend on secp256k1 or P-256 at all. Honest caveat: ML-DSA/ML-KEM are newer primitives with less deployment history than ECDSA; that's the tradeoff for quantum resistance, and the `sigset` registry exists so the network can migrate if a weakness ever emerges.
+**Zero classical residue — never a hybrid.** There is no ECDSA/RSA/secp256k1 leg running "in parallel just in case" — a hybrid's classical component is the attack surface, so PQB has none. A grep for classical primitives across first-party code returns zero hits. The only classical crypto anywhere is *outside* the money path by design: BTC rails (Bitcoin's own ECDSA addresses — an on-ramp, not ledger state), Firebase/Stripe/TLS plumbing, and symmetric at-rest encryption (AES-256-GCM — Grover-safe, no public-key component to break). Full primitive-by-primitive inventory: [whitepaper §2.5](whitepaper.md).
+
+No elliptic curves. No RSA. No classical fallback — the money path doesn't depend on secp256k1 or P-256 at all. Honest caveat: ML-DSA/ML-KEM are newer primitives with less deployment history than ECDSA; that's the tradeoff for quantum resistance, and the `sigset` registry exists so the network can migrate if a weakness ever emerges — rotation is a quorum operation, not a fork.
 
 ---
 
@@ -295,7 +297,8 @@ GCP/Linux alternative: `bash deploy/setup_vm.sh` → systemd `pqbit.service` + `
 - **Canonical addresses** — `QBC`/`PQB` legacy aliases resolve to one canonical spelling at every UTXO/freeze/balance boundary, so an alias output can never become unspendable.
 - **Light-client pin** — the explorer's SPV verifier hard-fails unless the node's asserted writer set matches a pinned `LC_CONSENSUS_PIN` hash — a malicious API node can't talk the verifier into skipping producer-signature checks.
 - **Client-side signing for seed wallets** — mnemonic-derived keys sign in-browser via WASM ML-DSA; the seed never leaves the device. Legacy wallets use server-assisted `/wallet/sign` over TLS (documented v1 tradeoff; the chain verifies every signature regardless).
-- **No classical crypto in the money path** — Firebase/Stripe/TLS are identity and payment plumbing only; they cannot forge ledger transactions.
+- **No classical crypto in the money path** — Firebase/Stripe/TLS are identity and payment plumbing only; they cannot forge ledger transactions. As of v2.0 this extends to *every* first-party primitive: session tokens (HMAC-SHA3-256), mesh relay MACs, the Base58Check address checksum (double-SHA3-256), and the backup KDF are all SHA3 — the last sync-SHA-256 implementations were deleted from both web clients.
+- **Self-healing crypto upgrades** — the v2.0 address-format change shipped with `migrateAddresses()`: stored wallet/vault/member addresses are recomputed from pubkeys, local key records re-keyed, and multisig scripts re-registered automatically on load. Format changes propagate without orphaning funds.
 - **Writer authentication** — blocks above `WRITER_SIG_FROM` require ML-DSA signature(s) from the authorized writer set (`PQBIT_WRITER_PUBKEYS`, `WRITER_THRESHOLD` M-of-N). Genesis hash is pinned (`PQBIT_GENESIS_HASH`) so a malicious first peer can't mint a fake premine.
 - **Epoch-derived writer lease** — in mesh mode the epoch writer is `argmin SHA3(epoch‖key_id)` — key_id derived from proven writer keys, not the operator-chosen node_id — over nodes that advertise authorized writer keys **and** prove possession with fresh ML-DSA signatures bound to their canonical endpoint URL (replayed proofs can't clone a lease identity). Eligibility requires enough distinct proven keys to satisfy `WRITER_THRESHOLD`, so a lease winner can always produce valid blocks. Shares gossip to all eligible peers so the winner holds the full share set.
 - **Admin M-of-N** — sensitive admin mutations need Firebase admin identity **plus** ≥`PQBIT_ADMIN_THRESHOLD` distinct ML-DSA signatures over the request and a single-use `admin_nonce`; a single phished Firebase session or one leaked key can't freeze addresses or move vault funds.
