@@ -141,6 +141,11 @@ def create_app(db_path=None):
         app.logger.warning("Node signer unavailable: %s", e)
     if mesh_mode:
         from pqbit.mesh import mesh
+        if not config.WRITER_PUBKEYS:
+            app.logger.warning(
+                "PQBIT_MESH=1 but PQBIT_WRITER_PUBKEYS is empty — no node "
+                "can win the writer lease or produce blocks. Set the "
+                "authorized writer pubkey set before going multi-node.")
         mesh.set_self_url(os.environ.get(
             "PQBIT_PUBLIC_URL",
             f"http://localhost:{os.environ.get('PQBIT_PORT', '5000')}"))
@@ -499,8 +504,8 @@ def _sync_loop(app, chain, db):
                         "[p2p] import h=%s failed: %s — will retry",
                         b.get("height"), err)
                     break
-            # mempool gossip every ~10 ticks (~20s)
-            if tick % 10 == 0 and states:
+            # mempool gossip every ~5 ticks (~10s)
+            if tick % 5 == 0 and states:
                 for p, _ in states:
                     try:
                         mp = requests.get(p + "/api/pqbit/p2p/mempool",

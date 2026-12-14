@@ -101,8 +101,7 @@ Setup (any OS with Python 3.11+):
 git clone https://github.com/ProfessorJ17/PQAI-Bitcoin.git && cd PQAI-Bitcoin
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Windows
 # .venv/bin/pip install -r requirements.txt                            # Linux
-cp pqbit/.env.example pqbit/.env   # then fill in real values
-cp pqbit_node.env.example pqbit_node.env
+cp pqbit_node.env.example pqbit_node.env   # then fill in real values
 ```
 
 `pqbit_node.env` minimum for a mesh peer:

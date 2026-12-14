@@ -42,11 +42,14 @@ cd pqbit
 pip install -r requirements.txt
 ```
 
-Copy `pqbit/.env.example` → `pqbit/.env` (or create it) with:
+Copy `pqbit_node.env.example` → `pqbit_node.env` (or create `pqbit/.env`) with:
 
 ```ini
 PQBIT_MESH=1
 PQBIT_PEERS=https://<primary-node-url>        # seed peer(s), comma-sep
+PQBIT_GENESIS_HASH=<block-0 hash from primary> # REQUIRED — snapshot
+                                            # bootstrap rejects any DB
+                                            # whose genesis doesn't match
 PQBIT_MESH_SECRET=<shared-secret-from-primary>
 PQBIT_PUBLIC_URL=https://<your-public-url>    # CANONICAL mesh URL —
                                             # writer proofs are bound to
