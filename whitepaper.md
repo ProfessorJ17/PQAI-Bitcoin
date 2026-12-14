@@ -64,7 +64,7 @@ Used for wallet backup encryption and future encrypted P2P channels. ML-KEM-768 
 
 ### 2.3 SHA3-256 (Keccak) — FIPS 202
 
-All hashing: block hashes, transaction IDs, address derivation, PoP share preimages. SHA3 is resistant to length-extension attacks (unlike SHA-256) and provides 128-bit quantum collision resistance (Grover applies to preimage only).
+All hashing: block hashes, transaction IDs, address derivation (incl. the Base58Check checksum — double-SHA3-256), PoP share preimages. SHA3 is resistant to length-extension attacks (unlike SHA-256) and provides 128-bit quantum collision resistance (Grover applies to preimage only).
 
 ### 2.4 Crypto-agility
 

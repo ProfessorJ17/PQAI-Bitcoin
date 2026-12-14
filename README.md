@@ -58,7 +58,7 @@ No elliptic curves. No RSA. No classical fallback — the money path doesn't dep
 
 ## Wallets
 
-- **ML-DSA keys** generated via `/wallet/new`; addresses are `PQB` + Base58Check(SHA3-256(pubkey)[:20])
+- **ML-DSA keys** generated via `/wallet/new`; addresses are `PQB` + Base58Check(SHA3-256(pubkey)[:20], checksum = double-SHA3-256[:4])
 - **Two key modes:**
   - *Seed wallets* (24-word BIP39 mnemonic, `pqbit/hd.py`) — seed stays on device; signing happens **client-side in WASM** (`mldsa.mjs`, FIPS 204 ML-DSA)
   - *Legacy wallets* — expanded secret key stored AES-256-GCM encrypted (PBKDF2, 250k iterations) in `localStorage`; signing is server-assisted via `/wallet/sign` over TLS (chain still verifies everything — a hostile signer can only produce invalid txs)

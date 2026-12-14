@@ -713,7 +713,7 @@ def _relay_mac(miner: str, nonce: int) -> str:
     return hmac.new(config.MESH_SECRET.encode(),
                     crypto.canonical({"relay": 1, "m": miner,
                                       "n": int(nonce)}),
-                    hashlib.sha256).hexdigest()
+                    hashlib.sha3_256).hexdigest()
 
 
 def _relay_mac_ok(miner: str, nonce: int, mac) -> bool:

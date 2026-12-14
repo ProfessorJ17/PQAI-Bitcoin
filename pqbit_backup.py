@@ -46,11 +46,11 @@ KEEP = int(os.environ.get("PQBIT_BACKUP_KEEP", "48"))  # ~2 days hourly
 def _key():
     k = os.environ.get("PQBIT_BACKUP_KEY", "").strip()
     if k:
-        return hashlib.sha256(k.encode()).digest()
+        return hashlib.sha3_256(k.encode()).digest()
     kp = os.path.join(DATA, "backup.key")
     if os.path.exists(kp):
         with open(kp, "rb") as f:
-            return hashlib.sha256(f.read().strip()).digest()
+            return hashlib.sha3_256(f.read().strip()).digest()
     import secrets
     os.makedirs(DATA, exist_ok=True)
     raw = secrets.token_hex(32)
@@ -61,7 +61,7 @@ def _key():
     except OSError:
         pass
     print(f"[backup] generated {kp} — back this up separately!")
-    return hashlib.sha256(raw.encode()).digest()
+    return hashlib.sha3_256(raw.encode()).digest()
 
 
 def _encrypt(blob: bytes, key: bytes) -> bytes:

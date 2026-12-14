@@ -47,8 +47,8 @@ def _session_secret():
             raw = ""
     if not raw:
         return None
-    _secret_cache[0] = hashlib.sha256(
-        b"pqbit-session:" + raw.encode()).digest()
+    _secret_cache[0] = hashlib.sha3_256(
+        b"pqbit-session-v2:" + raw.encode()).digest()
     return _secret_cache[0]
 
 
@@ -61,7 +61,7 @@ def issue_session(address: str) -> str:
         {"a": address, "e": int(time.time()) + _SESSION_TTL},
         separators=(",", ":")).encode()).decode().rstrip("=")
     sig = hmac.new(secret, payload.encode(),
-                   hashlib.sha256).hexdigest()
+                   hashlib.sha3_256).hexdigest()
     return f"PQK1.{payload}.{sig}"
 
 
@@ -73,7 +73,7 @@ def verify_session(token: str):
     try:
         _, payload, sig = token.split(".", 2)
         want = hmac.new(secret, payload.encode(),
-                        hashlib.sha256).hexdigest()
+                        hashlib.sha3_256).hexdigest()
         if not hmac.compare_digest(sig, want):
             return None
         pad = "=" * (-len(payload) % 4)
