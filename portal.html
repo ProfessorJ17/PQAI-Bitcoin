@@ -1884,8 +1884,10 @@ function renderWalletImpl(){
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
     <div class="addr-row"><span class="a-label" style="color:var(--orange)">RHD</span><span class="a-val" style="color:var(--orange-soft)">${esc(w.address)}</span>
       <span class="badge o" style="flex:none;font-size:10px">same addr · asset-tagged</span></div>
-    <div class="kv" style="padding:10px 0 0"><span class="k">PQB balance</span><span class="v" style="color:var(--green)">${esc(pqb)} <span style="color:var(--text-faint);font-size:11px">PQB</span></span></div>
-    <div class="kv"><span class="k">RHD balance</span><span class="v" style="color:var(--orange-soft)">${esc(rhd)} <span style="color:var(--text-faint);font-size:11px">RHD</span></span></div>
+    <div class="kv" style="padding:10px 0 0"><span class="k">PQB balance</span><span class="v" style="color:var(--green)">${esc(pqb)} <span style="color:var(--text-faint);font-size:11px">PQB · this wallet</span></span></div>
+    <div class="kv"><span class="k">RHD balance</span><span class="v" style="color:var(--orange-soft)">${esc(rhd)} <span style="color:var(--text-faint);font-size:11px">RHD · this wallet</span></span></div>
+    <div class="kv"><span class="k">PQB total</span><span class="v" id="wTotPQB" style="color:var(--green)">${esc(_totalBalance('PQB'))} <span style="color:var(--text-faint);font-size:11px">PQB · wallet + vaults</span></span></div>
+    <div class="kv"><span class="k">RHD total</span><span class="v" id="wTotRHD" style="color:var(--orange-soft)">${esc(_totalBalance('RHD'))} <span style="color:var(--text-faint);font-size:11px">RHD · wallet + vaults</span></span></div>
     <div class="kv"><span class="k">Sigset</span><span class="v">${esc((state.walletMeta&&state.walletMeta.sigset)||(vaultState()==='locked'?'(locked)':'—'))}</span></div>
     <div class="kv"><span class="k">Local key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'stored on this device':(vaultState()==='locked'?'on this device — vault locked':'not on this device')}</span></div>`;
   $('minerAddr').textContent=w.address;
@@ -1936,6 +1938,9 @@ function renderKpis(){
   const w=state.wallet;
   if($('kpiPQB'))$('kpiPQB').innerHTML=w&&w.address?`<span class="g">${esc(_totalBalance('PQB'))}</span><span style="font-size:12px;color:var(--text-faint)"> PQB</span>`:'<span style="color:var(--text-faint)">—</span>';
   if($('kpiRHD'))$('kpiRHD').innerHTML=w&&w.address?`<span class="o">${esc(_totalBalance('RHD'))}</span><span style="font-size:12px;color:var(--text-faint)"> RHD</span>`:'<span style="color:var(--text-faint)">—</span>';
+  const wtP=$('wTotPQB'),wtR=$('wTotRHD');
+  if(wtP&&w&&w.address)wtP.innerHTML=`${esc(_totalBalance('PQB'))} <span style="color:var(--text-faint);font-size:11px">PQB · wallet + vaults</span>`;
+  if(wtR&&w&&w.address)wtR.innerHTML=`${esc(_totalBalance('RHD'))} <span style="color:var(--text-faint);font-size:11px">RHD · wallet + vaults</span>`;
 }
 
 function renderSecInfo(){
