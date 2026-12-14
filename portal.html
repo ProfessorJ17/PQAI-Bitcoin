@@ -1938,17 +1938,19 @@ function renderKpis(){
   const w=state.wallet;
   if($('kpiPQB'))$('kpiPQB').innerHTML=w&&w.address?`<span class="g">${esc(_totalBalance('PQB'))}</span><span style="font-size:12px;color:var(--text-faint)"> PQB</span>`:'<span style="color:var(--text-faint)">—</span>';
   if($('kpiRHD'))$('kpiRHD').innerHTML=w&&w.address?`<span class="o">${esc(_totalBalance('RHD'))}</span><span style="font-size:12px;color:var(--text-faint)"> RHD</span>`:'<span style="color:var(--text-faint)">—</span>';
-  const wtP=$('wTotPQB'),wtR=$('wTotRHD');
+  const wtP=$('wTotPQB'),wtR=$('wTotRHD'),sP=$('secPQB'),sR=$('secRHD');
   if(wtP&&w&&w.address)wtP.innerHTML=`${esc(_totalBalance('PQB'))} <span style="color:var(--text-faint);font-size:11px">PQB · wallet + vaults</span>`;
   if(wtR&&w&&w.address)wtR.innerHTML=`${esc(_totalBalance('RHD'))} <span style="color:var(--text-faint);font-size:11px">RHD · wallet + vaults</span>`;
+  if(sP&&w&&w.address)sP.textContent=_totalBalance('PQB');
+  if(sR&&w&&w.address)sR.textContent=_totalBalance('RHD');
 }
 
 function renderSecInfo(){
   const w=state.wallet;
   $('secInfo').innerHTML=w&&w.address?`
-    <div class="kv"><span class="k">PQB</span><span class="v" style="color:var(--green)">${esc(fmtBal(bal(w,'PQB')))}</span></div>
-    <div class="kv"><span class="k">RHD</span><span class="v" style="color:var(--orange-soft)">${esc(fmtBal(bal(w,'RHD')))}</span></div>
-    <div class="kv"><span class="k">UTXOs</span><span class="v">${(w.utxos||[]).length}</span></div>
+    <div class="kv"><span class="k">PQB</span><span class="v" id="secPQB" style="color:var(--green)">${esc(_totalBalance('PQB'))}</span></div>
+    <div class="kv"><span class="k">RHD</span><span class="v" id="secRHD" style="color:var(--orange-soft)">${esc(_totalBalance('RHD'))}</span></div>
+    <div class="kv"><span class="k">UTXOs</span><span class="v">${(w.utxos||[]).length} <span style="color:var(--text-faint);font-size:10.5px">this wallet</span></span></div>
     <div class="kv"><span class="k">Secret key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'on this device':(vaultState()==='locked'?'on this device — vault locked':'not stored')}</span></div>
     <div class="kv"><span class="k">Mnemonic backup</span><span class="v">${backupStore()[w.address]?'encrypted (this device)':'none'}</span></div>`
     :'<div style="color:var(--text-faint);font-size:12.5px">No wallet.</div>';
