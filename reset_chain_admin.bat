@@ -22,17 +22,35 @@ REM Only kill pythonw processes whose command line belongs to this
 REM project — a blanket taskkill /IM pythonw.exe would murder unrelated
 REM Python apps running on the same machine.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | Where-Object { $_.CommandLine -match 'BitCoin|pqbit' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
-timeout /t 3 /nobreak >nul
+powershell -NoProfile -Command "Start-Sleep -Seconds 3"
 
 echo [3/5] Archiving chain DB (kept as .pre-reset-%TS% — NOT deleted)...
 cd /d "%DATA%"
 if exist pqbit_chain.db (
-    ren pqbit_chain.db pqbit_chain.db.pre-reset-%TS%
-    echo     archived pqbit_chain.db
+    set "RENAMED="
+    for /l %%i in (1,1,10) do (
+        if not defined RENAMED (
+            ren pqbit_chain.db pqbit_chain.db.pre-reset-%TS% 2>nul && set "RENAMED=1"
+            if not defined RENAMED ping -n 2 127.0.0.1 >nul
+        )
+    )
+    if defined RENAMED (echo     archived pqbit_chain.db) else (echo     WARNING: archive failed - DB still locked, aborting before restart & goto :eof)
 )
-if exist pqbit_chain.db-wal ren pqbit_chain.db-wal pqbit_chain.db-wal.pre-reset-%TS%
-if exist pqbit_chain.db-shm ren pqbit_chain.db-shm pqbit_chain.db-shm.pre-reset-%TS%
-if exist pqbit_chain.db-journal ren pqbit_chain.db-journal pqbit_chain.db-journal.pre-reset-%TS%
+REM Sidecars must move too — a stale -wal/-shm left beside a fresh DB
+REM can be picked up by SQLite and corrupt the new chain. Same retry,
+REM same abort-if-still-locked policy as the main file.
+for %%F in (wal shm journal) do (
+    if exist pqbit_chain.db-%%F (
+        set "RENAMED_%%F="
+        for /l %%i in (1,1,10) do (
+            if not defined RENAMED_%%F (
+                ren pqbit_chain.db-%%F pqbit_chain.db-%%F.pre-reset-%TS% 2>nul && set "RENAMED_%%F=1"
+                if not defined RENAMED_%%F ping -n 2 127.0.0.1 >nul
+            )
+        )
+        if not defined RENAMED_%%F (echo     WARNING: pqbit_chain.db-%%F still locked - aborting before restart & goto :eof)
+    )
+)
 
 echo [4/5] Restarting node (fresh genesis, Treasury re-seeded with RHD)...
 schtasks /run /tn "PQB-Node"

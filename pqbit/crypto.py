@@ -86,7 +86,7 @@ def _b58decode(s: str) -> bytes:
 
 def _checksum(payload: bytes) -> bytes:
     # SHA3-based address checksum — zero classical primitives in the
-    # address encoding. (Was double-SHA256 pre-v1.9; every address
+    # address encoding. (Was double-SHA256 pre-v2.0; every address
     # changed when this landed, coordinated with a chain reset.)
     return hashlib.sha3_256(hashlib.sha3_256(payload).digest()).digest()[:4]
 
