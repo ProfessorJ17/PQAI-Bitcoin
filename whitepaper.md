@@ -464,7 +464,7 @@ Production runs on a Windows node exposed via **Cloudflare Tunnel** (`cloudflare
 
 ## 12. Three structural properties
 
-Three claims, each checkable against the running system. Everything else in Appendix C is a consequence of these.
+Three claims, ordered by the cost of checking them — the first takes a stranger thirty seconds, and once they've verified one claim themselves the other two read differently. Everything else in Appendix C is a consequence of these.
 
 ### 12.1 Zero classical residue — verified, not asserted
 
@@ -476,7 +476,7 @@ Every signature carries a `sigset` tag; `verify_all` is append-only; `preferred_
 
 ### 12.3 Client-side post-quantum custody
 
-ML-DSA keys are generated, stored, and used entirely in browser WASM — seeds never leave the device, the vault key is a non-extractable CryptoKey, and the v2.0 address migration re-keys stored records and re-registers multisig scripts automatically. There is no "PQ ledger with server-held keys" gap: the cryptography *and* the custody are both post-quantum, and format upgrades cannot orphan user funds.
+ML-DSA keys are generated, stored, and used entirely in browser WASM — seeds never leave the device. The vault passphrase derives an AES-256-GCM key via PBKDF2, imported into WebCrypto with **`extractable: false`**, and persisted to IndexedDB as a structured clone — which preserves the non-extractable flag per the WebCrypto spec. What that enforces, precisely: `subtle.exportKey`/`wrapKey`/`structuredClone`-to-disk all reject the key, so key *bytes* cannot be read out by script, devtools, or extension — only *used* in place for decrypt. What it does not prevent, stated honestly: a same-origin script can still invoke the key while the page is open (any web wallet shares this), and an attacker with full control of the browser profile is outside the model. The v2.0 address migration re-keys stored records and re-registers multisig scripts automatically, so format upgrades cannot orphan user funds.
 
 **On longevity:** not a separate claim — it is what §12.2 buys. Rotation is a quorum operation, so the protocol does not bet the ledger on any single primitive staying unbroken; that is the honest version of future-proofing.
 
