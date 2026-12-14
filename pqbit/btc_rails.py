@@ -133,6 +133,13 @@ def donation_address(db) -> str:
 
 
 def set_donation(db, admin_uid, addr):
+    addr = (addr or "").strip()
+    if addr == treasury_address(db):
+        return {"ok": False,
+                "error": "donation address must differ from the "
+                         "purchase treasury"}
+    if addr and not addr.startswith(("bc1", "1", "3")):
+        return {"ok": False, "error": "not a Bitcoin address"}
     db.set_setting("btc_donation", addr)
     admin.audit(db, admin_uid, "btc_donation_set", {"addr": addr})
     return {"ok": True}
