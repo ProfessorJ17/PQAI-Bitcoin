@@ -957,6 +957,13 @@ footer .flinks{display:flex;gap:18px;flex-wrap:wrap}
     </div>
     <div class="field"><label>Vault passphrase</label><input id="vaultPass" type="password" autocomplete="off"></div>
     <div class="field" id="vaultPass2Wrap" style="display:none"><label>Confirm passphrase</label><input id="vaultPass2" type="password" autocomplete="off"></div>
+    <div class="field" id="vaultRememberWrap" style="display:none;margin-top:2px">
+      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-dim);cursor:pointer">
+        <input type="checkbox" id="vaultRemember" style="accent-color:var(--green)">
+        Remember this device — skip the passphrase on future visits
+      </label>
+      <div style="font-size:10.5px;color:var(--text-faint);margin-top:4px;margin-left:22px">Stores a non-extractable key in this browser's IndexedDB — it can decrypt but never be read out. Anyone using this browser profile could unlock your keys, same as a saved login.</div>
+    </div>
     <div id="vaultErr" class="state-box err" style="display:none;padding:12px;font-size:12.5px;margin-bottom:12px"></div>
     <button class="btn btn-green" id="vaultGo" style="width:100%">Unlock</button>
     <div style="text-align:center;margin-top:10px;font-size:11px;color:var(--text-faint)">Forgot it? Your recovery phrases still restore everything — the vault passphrase only protects keys stored on this device.</div>
@@ -1269,6 +1276,7 @@ const LS_BACKUP='pqb_mnemonic_backups';
 const LS_VAULT='pqb_portal_vault';
 const VAULT_ITER=200000;
 let _vaultOn=!!localStorage.getItem(LS_VAULT);
+let _deviceRemembered=false;
 let _vk=null;                 // AES-GCM CryptoKey — memory only
 let _SK=null,_MSIG=null;      // decrypted maps — memory only
 let _vaultSalt=null,_vaultIter=VAULT_ITER;
@@ -1303,11 +1311,69 @@ async function unlockVault(pass){
   const env=_lsJson(LS_VAULT);
   if(!env.ct)throw new Error('no encrypted vault on this device');
   const key=await _deriveVaultKey(pass,hexToBytes(env.salt),env.iter);
+  await _unlockWithKey(key,env);
+}
+
+async function _unlockWithKey(key,env){
   const pt=await crypto.subtle.decrypt(
     {name:'AES-GCM',iv:hexToBytes(env.iv)},key,hexToBytes(env.ct));
   const d=JSON.parse(new TextDecoder().decode(pt));
   _vk=key;_SK=d.sk||{};_MSIG=d.msig||{};
   _vaultSalt=hexToBytes(env.salt);_vaultIter=env.iter||VAULT_ITER;
+  _vaultOn=true;
+}
+
+// ── "Remember this device": the AES key is stored in IndexedDB as a
+// NON-EXTRACTABLE CryptoKey — structured clone preserves the
+// non-extractable flag, so JS can decrypt with it but can never read
+// the raw key bytes. Passphrase is only needed on new devices or after
+// "Forget this device". ──────────────────────────────────────────────
+function _idb(){
+  return new Promise((res,rej)=>{
+    const r=indexedDB.open('pqb-portal',1);
+    r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('kv'))r.result.createObjectStore('kv');};
+    r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
+  });
+}
+async function idbGet(k){
+  const db=await _idb();
+  return new Promise((res,rej)=>{
+    const g=db.transaction('kv','readonly').objectStore('kv').get(k);
+    g.onsuccess=()=>res(g.result);g.onerror=()=>rej(g.error);
+  });
+}
+async function idbSet(k,v){
+  const db=await _idb();
+  return new Promise((res,rej)=>{
+    const t=db.transaction('kv','readwrite');
+    t.objectStore('kv').put(v,k);t.oncomplete=res;t.onerror=()=>rej(t.error);
+  });
+}
+async function idbDel(k){
+  const db=await _idb();
+  return new Promise((res,rej)=>{
+    const t=db.transaction('kv','readwrite');
+    t.objectStore('kv').delete(k);t.oncomplete=res;t.onerror=()=>rej(t.error);
+  });
+}
+async function rememberDevice(){
+  try{await idbSet('vaultKey',_vk);_deviceRemembered=true;}catch(e){}
+}
+async function forgetDevice(){
+  try{await idbDel('vaultKey');}catch(e){}
+  _deviceRemembered=false;
+}
+// Silent unlock on page load when this device was remembered.
+async function autoUnlockVault(){
+  if(vaultState()!=='locked')return;
+  try{
+    const key=await idbGet('vaultKey');
+    if(!key||key.type!=='secret')return;
+    const env=_lsJson(LS_VAULT);if(!env.ct)return;
+    await _unlockWithKey(key,env);
+    _deviceRemembered=true;
+    renderVaultBox();renderMsig();refreshMsigBalances();renderWallet&&renderWallet();
+  }catch(e){await forgetDevice();}
 }
 
 async function initVault(pass){ // fresh envelope; adopts legacy plaintext
@@ -1334,6 +1400,8 @@ function vaultPrompt(mode){
       :'Your wallet seeds are encrypted on this device. Enter the vault passphrase to use them.';
     $('vaultPass').value='';$('vaultPass2').value='';
     $('vaultPass2Wrap').style.display=mode==='set'?'block':'none';
+    const rw=$('vaultRememberWrap');if(rw)rw.style.display=mode==='unlock'?'block':'none';
+    const rc=$('vaultRemember');if(rc)rc.checked=false;
     $('vaultGo').textContent=mode==='set'?'Encrypt keys':'Unlock';
     const err=$('vaultErr');err.style.display='none';
     ov.style.display='flex';$('vaultPass').focus();
@@ -1360,7 +1428,13 @@ async function ensureVault(){
     for(;;){
       const p=await vaultPrompt('unlock');
       if(p==null)return false;
-      try{await unlockVault(p);renderVaultBox();return true;}
+      try{
+        await unlockVault(p);
+        const rc=$('vaultRemember');
+        if(rc&&rc.checked)await rememberDevice();
+        renderVaultBox();refreshMsigBalances();renderKpis();
+        return true;
+      }
       catch(e){toast('Wrong passphrase','error');}
     }
   }
@@ -1368,7 +1442,8 @@ async function ensureVault(){
     const p=await vaultPrompt('set');
     if(p==null)return false;
     try{await initVault(p);renderVaultBox();
-      toast('Device keys are now encrypted at rest','success');return true;}
+      toast('Device keys are now encrypted at rest','success');
+      refreshMsigBalances();renderKpis();return true;}
     catch(e){toast('Encryption failed: '+e.message,'error');return false;}
   }
   return true; // 'none' — nothing stored yet
@@ -1517,6 +1592,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   $('wipeBtn').addEventListener('click',wipeKeys);
   $('copyMiner').addEventListener('click',()=>{const v=$('minerAddr').textContent;if(v&&v!=='—')copyText(v,'Miner address');});
   renderVaultBox();
+  autoUnlockVault();   // silent unlock if this device was remembered
 
   // marketplace
   $('rhdBuyBtn').addEventListener('click',buyRHD);
@@ -1879,15 +1955,17 @@ function renderVaultBox(){
     locked:'Encrypted — locked (keys in memory only while unlocked)',
     unlocked:'Encrypted — unlocked this session'};
   const col=st==='legacy'?'var(--orange)':st==='unlocked'?'var(--green)':'var(--text-faint)';
-  box.innerHTML=`<div class="kv"><span class="k">Key storage</span><span class="v" style="color:${col};font-size:11.5px">${lbl[st]}</span></div>
+  box.innerHTML=`<div class="kv"><span class="k">Key storage</span><span class="v" style="color:${col};font-size:11.5px">${lbl[st]}${st==='unlocked'&&_deviceRemembered?' · <span style="color:var(--green)">remembered on this device</span>':''}</span></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
       ${st==='legacy'?'<button class="btn btn-green btn-sm" id="vaultEncBtn">Encrypt keys now</button>':''}
       ${st==='locked'?'<button class="btn btn-ghost btn-sm" id="vaultUnlockBtn">Unlock</button>':''}
       ${st==='unlocked'?'<button class="btn btn-ghost btn-sm" id="vaultLockBtn">Lock</button>':''}
+      ${st==='unlocked'&&_deviceRemembered?'<button class="btn btn-ghost btn-sm" id="vaultForgetBtn">Forget this device</button>':''}
     </div>`;
   const eb=$('vaultEncBtn');if(eb)eb.onclick=async()=>{await ensureVault();renderVaultBox();};
   const ub=$('vaultUnlockBtn');if(ub)ub.onclick=async()=>{await ensureVault();renderVaultBox();};
   const lb=$('vaultLockBtn');if(lb)lb.onclick=()=>{lockVault();toast('Device vault locked','info');};
+  const fb=$('vaultForgetBtn');if(fb)fb.onclick=async()=>{await forgetDevice();renderVaultBox();toast('This device will ask for the passphrase next visit','info');};
 }
 
 // wallet stats for KPI (called after sign-in)
