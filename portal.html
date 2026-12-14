@@ -1804,8 +1804,8 @@ function renderWalletImpl(){
       <span class="badge o" style="flex:none;font-size:10px">same addr · asset-tagged</span></div>
     <div class="kv" style="padding:10px 0 0"><span class="k">PQB balance</span><span class="v" style="color:var(--green)">${esc(pqb)} <span style="color:var(--text-faint);font-size:11px">PQB</span></span></div>
     <div class="kv"><span class="k">RHD balance</span><span class="v" style="color:var(--orange-soft)">${esc(rhd)} <span style="color:var(--text-faint);font-size:11px">RHD</span></span></div>
-    <div class="kv"><span class="k">Sigset</span><span class="v">${esc((state.walletMeta&&state.walletMeta.sigset)||'—')}</span></div>
-    <div class="kv"><span class="k">Local key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'stored on this device':'not on this device'}</span></div>`;
+    <div class="kv"><span class="k">Sigset</span><span class="v">${esc((state.walletMeta&&state.walletMeta.sigset)||(vaultState()==='locked'?'(locked)':'—'))}</span></div>
+    <div class="kv"><span class="k">Local key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'stored on this device':(vaultState()==='locked'?'on this device — vault locked':'not on this device')}</span></div>`;
   $('minerAddr').textContent=w.address;
   $('minerCmd').textContent=`PQBMiner.exe --miner ${w.address} --api ${API_ORIGIN}`;
   sendAssetChanged();
@@ -1852,7 +1852,7 @@ function renderSecInfo(){
     <div class="kv"><span class="k">PQB</span><span class="v" style="color:var(--green)">${esc(fmtBal(bal(w,'PQB')))}</span></div>
     <div class="kv"><span class="k">RHD</span><span class="v" style="color:var(--orange-soft)">${esc(fmtBal(bal(w,'RHD')))}</span></div>
     <div class="kv"><span class="k">UTXOs</span><span class="v">${(w.utxos||[]).length}</span></div>
-    <div class="kv"><span class="k">Secret key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'on this device':'not stored'}</span></div>
+    <div class="kv"><span class="k">Secret key</span><span class="v" style="color:${state.walletMeta?'var(--green)':'var(--orange)'}">${state.walletMeta?'on this device':(vaultState()==='locked'?'on this device — vault locked':'not stored')}</span></div>
     <div class="kv"><span class="k">Mnemonic backup</span><span class="v">${backupStore()[w.address]?'encrypted (this device)':'none'}</span></div>`
     :'<div style="color:var(--text-faint);font-size:12.5px">No wallet.</div>';
 }
